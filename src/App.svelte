@@ -1,0 +1,813 @@
+<script>
+  import { invoke } from "@tauri-apps/api/core";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import Icon from "./lib/Icon.svelte";
+  import NumField from "./lib/NumField.svelte";
+  import Panel from "./lib/Panel.svelte";
+  import Dropdown from "./lib/Dropdown.svelte";
+  import Check from "./lib/Check.svelte";
+  import Viewport from "./lib/Viewport.svelte";
+  import ThreadPicker from "./lib/ThreadPicker.svelte";
+  import Modal from "./lib/Modal.svelte";
+
+  const HOOPS = [
+    { name: "EF74 · 100 × 100 mm", w: 100, h: 100 },
+    { name: "EF75 · 130 × 180 mm", w: 130, h: 180 },
+    { name: "EF81 · 160 × 260 mm", w: 160, h: 260 },
+  ];
+  const PRESETS = [
+    { name: "Koszulka (dzianina)", spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3 },
+    { name: "Bluza / polo", spacing: 0.42, stitch_len: 3.5, pull_comp: 0.25 },
+    { name: "Tkanina (płótno, jeans)", spacing: 0.4, stitch_len: 4.0, pull_comp: 0.2 },
+  ];
+  const KIND_LABELS = {
+    auto: "Auto — satyna dla napisów i linii",
+    tatami: "Tatami (pełne wypełnienie)",
+    contour: "Konturowe (wzdłuż brzegu)",
+    gradient: "Gradient (cieniowanie)",
+    fur: "Sierść (postrzępione)",
+    cross: "Kratka (lekkie tło)",
+    satin: "Satyna",
+    running: "Ścieg prosty",
+  };
+  const CARD_MM = [85.6, 53.98];
+  const DEFAULT_PX_MM = 96 / 25.4;
+
+  let params = $state({
+    width_mm: 90, colors: 5, remove_bg: true, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.5,
+    spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true,
+  });
+  let hoopIdx = $state(2);
+  let preset = $state(0);
+  let fabric = $state("#ffffff");
+  let source = $state(null); // { name, is_svg, image, bg_rgb }
+  let out = $state(null);
+  let aspect = $state(1);
+  let selected = $state(null);
+  let view = $state("stitches");
+  let split = $state(false); // oryginał obok haftu
+  let tab = $state("wzor");
+  let busy = $state(false);
+  let status = $state("Gotowy.");
+  let allThreads = $state([]);
+  let owned = $state([]);
+  let settings = $state({ rate_per_1000: 2, base_price: 15, css_px_per_mm: null });
+  let showThreads = $state(false);
+  let showCalib = $state(false);
+  let threadQuery = $state("");
+  let rightW = $state(340);
+  let outlinerH = $state(260);
+  let vp;
+
+  const hoop = $derived(HOOPS[hoopIdx]);
+  const heightMm = $derived(params.width_mm * aspect);
+  const fits = $derived(params.width_mm <= hoop.w && heightMm <= hoop.h);
+  const usable = $derived(owned.length ? allThreads.filter((t) => owned.includes(t.code)) : allThreads);
+  const price = $derived(out ? settings.base_price + (out.stitches / 1000) * settings.rate_per_1000 : 0);
+  const oneToOne = $derived(settings.css_px_per_mm ?? DEFAULT_PX_MM);
+  const obj = $derived(selected != null ? out?.objects?.[selected] : null);
+  const snap = () => $state.snapshot(params);
+
+  // ---- kolejka wywołań backendu: po kolei, kolejne zmiany tego samego rodzaju się scalają ----
+  let queue = [];
+  let running = false;
+  function enqueue(key, fn) {
+    const q = queue.find((q) => q.key === key);
+    if (q) q.fn = fn;
+    else queue.push({ key, fn });
+    pump();
+  }
+  async function pump() {
+    if (running) return;
+    running = busy = true;
+    while (queue.length) {
+      const { fn } = queue.shift();
+      try {
+        const r = await fn();
+        if (r) {
+          out = r;
+          aspect = r.aspect;
+          if (selected != null && selected >= r.objects.length) selected = null;
+          status = r.stitches ? `Gotowe · ${r.objects.length} obiektów` : "Brak ściegów — zmniejsz tolerancję tła?";
+        }
+      } catch (e) {
+        status = "Błąd: " + e;
+      }
+    }
+    running = busy = false;
+  }
+
+  // Każda zmiana ustawień → przeliczenie (po 150 ms spokoju).
+  let timer;
+  $effect(() => {
+    JSON.stringify(params);
+    if (!source) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => enqueue("update", () => invoke("update", { params: snap() })), 150);
+  });
+
+  // ---- plik ----
+  async function open(path = null) {
+    try {
+      const info = await invoke("open_file", { path });
+      if (!info) return;
+      source = info;
+      out = null;
+      selected = null;
+      params.bg_rgb = info.bg_rgb;
+      view = "stitches";
+      status = `Wczytano ${info.name}`;
+      await fitHoop();
+      vp?.fit();
+      enqueue("update", () => invoke("update", { params: snap() }));
+    } catch (e) {
+      status = "Nie udało się otworzyć: " + e;
+    }
+  }
+
+  async function fitHoop() {
+    if (!source) return;
+    aspect = await invoke("get_aspect", { params: snap() });
+    params.width_mm = Math.floor(Math.min(hoop.w - 4, (hoop.h - 4) / aspect));
+  }
+
+  async function save(kind) {
+    try {
+      const rgb = [1, 3, 5].map((i) => parseInt(fabric.slice(i, i + 2), 16));
+      const path = await invoke("save", { kind, fabric: rgb });
+      if (path) status = `Zapisano ${path}`;
+    } catch (e) {
+      status = "Błąd zapisu: " + e;
+    }
+  }
+
+  // ---- obiekty ----
+  function edit(patch) {
+    const i = selected;
+    if (i == null) return;
+    const o = out.objects[i];
+    if ("visible" in patch) o.visible = patch.visible;
+    if ("angle" in patch) o.angle = patch.angle;
+    if ("width" in patch) o.width = patch.width;
+    if ("kind" in patch) o.kind = patch.kind;
+    enqueue(`edit:${i}:${Object.keys(patch)}`, () => invoke("edit_object", { params: snap(), index: i, patch }));
+  }
+
+  function toggleVisible(i) {
+    const v = !out.objects[i].visible;
+    out.objects[i].visible = v;
+    enqueue(`vis:${i}`, () => invoke("edit_object", { params: snap(), index: i, patch: { visible: v } }));
+  }
+
+  function moveObj(dir) {
+    const i = selected;
+    enqueue(`move:${Math.random()}`, () => invoke("move_object", { params: snap(), index: i, dir }));
+    selected = dir === 0 ? null : Math.max(0, Math.min(out.objects.length - 1, i + dir));
+  }
+
+  async function pick(x, y) {
+    selected = await invoke("pick", { x, y });
+    if (selected != null) tab = "obiekt";
+  }
+
+  async function sample(fx, fy) {
+    if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return;
+    params.bg_rgb = await invoke("sample_color", { fx, fy });
+    params.remove_bg = true;
+    status = "Wybrano kolor tła";
+  }
+
+  // ---- nici i ustawienia ----
+  function toggleOwned(code) {
+    owned = owned.includes(code) ? owned.filter((c) => c !== code) : [...owned, code];
+  }
+
+  async function closeThreads() {
+    showThreads = false;
+    await invoke("set_owned", { codes: $state.snapshot(owned) });
+    if (source) enqueue("update", () => invoke("update", { params: snap() }));
+  }
+
+  let settingsTimer;
+  function saveSettings() {
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => invoke("set_settings", { settings: $state.snapshot(settings) }), 400);
+  }
+
+  function applyPreset(i) {
+    const p = PRESETS[i];
+    Object.assign(params, { spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, underlay: true });
+  }
+
+  // ---- start ----
+  $effect(() => {
+    (async () => {
+      const t = await invoke("get_threads");
+      allThreads = t.all;
+      owned = t.owned;
+      settings = await invoke("get_settings");
+      const f = await invoke("startup_file");
+      if (f) open(f);
+    })();
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type === "drop" && e.payload.paths?.length) open(e.payload.paths[0]);
+    });
+    return () => un.then((f) => f());
+  });
+
+  function keys(e) {
+    if (e.ctrlKey && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      open();
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      save("pes");
+    }
+  }
+
+  // ---- przeciąganie granic paneli (pointer capture na samej granicy) ----
+  function startResize(e, apply) {
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const sx = e.clientX, sy = e.clientY;
+    el.onpointermove = (m) => apply(m.clientX - sx, m.clientY - sy);
+    el.onpointerup = el.onlostpointercapture = () => (el.onpointermove = null);
+  }
+  const resizeRight = (e) => {
+    const w0 = rightW;
+    startResize(e, (dx) => (rightW = Math.max(260, Math.min(window.innerWidth - 400, w0 - dx))));
+  };
+  const resizeOutliner = (e) => {
+    const h0 = outlinerH;
+    startResize(e, (_, dy) => (outlinerH = Math.max(80, Math.min(window.innerHeight - 250, h0 + dy))));
+  };
+  const tabs = [
+    { id: "wzor", icon: "hoop", title: "Rozmiar i tamborek" },
+    { id: "obraz", icon: "palette", title: "Kolory i tło" },
+    { id: "material", icon: "shirt", title: "Materiał i ściegi" },
+    { id: "obiekt", icon: "object", title: "Obiekt" },
+    { id: "wynik", icon: "chart", title: "Wynik i cena" },
+  ];
+</script>
+
+<svelte:window onkeydown={keys} />
+
+<div class="app">
+  <!-- Górny pasek -->
+  <header class="topbar">
+    <div class="brand"><Icon name="hoop" size={16} /> Haft</div>
+    <button class="flat" onclick={() => open()} title="Ctrl+O"><Icon name="folder" /> Otwórz</button>
+    <button class="primary" onclick={() => save("pes")} disabled={!out?.stitches} title="Ctrl+S"><Icon name="save" /> Zapisz PES</button>
+    <button class="flat" onclick={() => save("png")} disabled={!out?.stitches}><Icon name="image" /> Podgląd PNG</button>
+    <button class="flat" onclick={() => save("card")} disabled={!out?.stitches}><Icon name="file" /> Karta haftu</button>
+    <div class="sep"></div>
+    <button class="flat" onclick={() => (showThreads = true)}><Icon name="spool" /> Moje nici</button>
+    <button class="flat" onclick={() => (showCalib = true)}><Icon name="ruler" /> Kalibracja ekranu</button>
+    <div class="grow"></div>
+    {#if busy}<div class="spinner"></div>{/if}
+    <span class="dim">{source?.name ?? ""}</span>
+  </header>
+
+  <main>
+    <!-- Narzędzia -->
+    <nav class="area tools">
+      <button class="tool" class:on={view !== "original"} onclick={() => (view = "stitches")} title="Zaznacz obiekt"><Icon name="cursor" size={17} /></button>
+      <button class="tool" class:on={view === "original"} onclick={() => (view = "original")} title="Pipeta tła (widok Oryginał)" disabled={source?.is_svg}><Icon name="pipette" size={17} /></button>
+      <div class="tsep"></div>
+      <button class="tool" onclick={() => vp?.fit()} title="Dopasuj (Home)"><Icon name="fit" size={17} /></button>
+      <button class="tool txt" onclick={() => vp?.actual()} title="Rzeczywisty rozmiar">1:1</button>
+    </nav>
+
+    <!-- Viewport -->
+    <section class="area center">
+      <div class="ahead">
+        <div class="seg">
+          <button class:on={view === "stitches"} onclick={() => (view = "stitches")}>Haft</button>
+          <button class:on={view === "colors"} onclick={() => (view = "colors")}>Kolory</button>
+          <button class:on={view === "original"} onclick={() => (view = "original")}>Oryginał</button>
+        </div>
+        <button class="flat" class:on={split} onclick={() => (split = !split)} disabled={!source?.image}
+          title="Oryginał obok haftu">Obok</button>
+        <div class="grow"></div>
+        <span class="dim">Materiał</span>
+        <input type="color" class="color" bind:value={fabric} />
+        <button class="flat" onclick={() => vp?.fit()}><Icon name="fit" size={13} /> Dopasuj</button>
+        <button class="flat" onclick={() => vp?.actual()}>1:1</button>
+      </div>
+      <div class="split">
+        {#if split && source?.image}
+          <Viewport out={null} view="original" {hoop} {fabric} sourceImage={source.image} {oneToOne} onsample={sample} />
+          <div class="splitbar"></div>
+        {/if}
+        <Viewport bind:this={vp} {out} view={split && view === "original" ? "stitches" : view} {hoop} {fabric}
+          sourceImage={source?.image} {selected} {oneToOne} onpick={pick} onsample={sample} />
+      </div>
+    </section>
+
+    <div class="gutter col" onpointerdown={resizeRight} role="separator"></div>
+
+    <!-- Prawa kolumna -->
+    <aside class="right" style="width:{rightW}px">
+      <section class="area outliner" style="height:{outlinerH}px">
+        <div class="ahead"><Icon name="object" size={13} /> Obiekty <span class="dim small">· kolejność szycia</span></div>
+        <div class="rows">
+          {#each out?.objects ?? [] as o, i}
+            <div class="row" class:sel={selected === i} class:hidden={!o.visible} onclick={() => { selected = i; tab = "obiekt"; }}
+              role="button" tabindex="0" onkeydown={() => {}}>
+              <button class="flat eye" onclick={(e) => { e.stopPropagation(); toggleVisible(i); }}>
+                <Icon name={o.visible ? "eye" : "eyeoff"} size={14} />
+              </button>
+              <span class="swatch" style="background:rgb({o.thread.rgb})"></span>
+              <span class="oname">{o.name}</span>
+              <span class="dim small">{o.stitches}</span>
+            </div>
+          {:else}
+            <div class="dim pad">Brak obiektów</div>
+          {/each}
+        </div>
+      </section>
+
+      <div class="gutter row" onpointerdown={resizeOutliner} role="separator"></div>
+
+      <section class="area props">
+        <div class="tabs">
+          {#each tabs as t}
+            <button class="tab" class:on={tab === t.id} title={t.title} onclick={() => (tab = t.id)}><Icon name={t.icon} size={16} /></button>
+          {/each}
+        </div>
+        <div class="pcontent">
+          {#if tab === "wzor"}
+            <Panel title="Tamborek">
+              <Dropdown bind:value={hoopIdx} options={HOOPS.map((h, i) => ({ value: i, label: h.name }))} />
+            </Panel>
+            <Panel title="Rozmiar wzoru">
+              <NumField label="Szerokość" bind:value={params.width_mm} min={10} max={Math.max(hoop.w, hoop.h)} step={1} unit=" mm" />
+              <div class="kv"><span class="dim">Wysokość</span><span>{heightMm.toFixed(0)} mm</span></div>
+              <button onclick={fitHoop} disabled={!source}><Icon name="fit" size={13} /> Dopasuj do tamborka</button>
+              {#if source && !fits}<div class="warn">Wzór nie mieści się w tamborku</div>{/if}
+            </Panel>
+          {:else if tab === "obraz"}
+            {#if source?.is_svg}
+              <Panel title="SVG">
+                <div class="dim">Kolory i kształty pochodzą z pliku. Zakryte części są wycinane, obrysy szyte satyną albo ściegiem prostym.</div>
+              </Panel>
+            {:else}
+              <Panel title="Kolory">
+                <NumField label="Liczba kolorów" bind:value={params.colors} min={1} max={12} />
+                <NumField label="Min. detal" bind:value={params.detail_mm} min={0.5} max={5} step={0.1} decimals={1} unit=" mm" />
+              </Panel>
+              <Panel title="Tło">
+                <Check bind:checked={params.remove_bg} label="Usuń tło (nie wyszywaj)" />
+                {#if params.remove_bg}
+                  <div class="kv">
+                    <span class="dim">Kolor tła</span>
+                    <span class="row-inline"><span class="swatch" style="background:rgb({params.bg_rgb})"></span>
+                      <button class="flat" onclick={() => (view = "original")}><Icon name="pipette" size={13} /> Wskaż</button></span>
+                  </div>
+                  <NumField label="Tolerancja" bind:value={params.bg_tol} min={1} max={60} />
+                {/if}
+              </Panel>
+            {/if}
+          {:else if tab === "material"}
+            <Panel title="Materiał">
+              <Dropdown bind:value={preset} options={PRESETS.map((p, i) => ({ value: i, label: p.name }))} onchange={applyPreset} />
+            </Panel>
+            <Panel title="Ściegi">
+              <NumField label="Odstęp rzędów" bind:value={params.spacing} min={0.3} max={1} step={0.01} decimals={2} unit=" mm" />
+              <NumField label="Długość ściegu" bind:value={params.stitch_len} min={2} max={6} step={0.1} decimals={1} unit=" mm" />
+              <NumField label="Kompensacja" bind:value={params.pull_comp} min={0} max={0.8} step={0.05} decimals={2} unit=" mm" />
+              <Check bind:checked={params.underlay} label="Podkład (underlay)" />
+            </Panel>
+          {:else if tab === "obiekt"}
+            {#if obj}
+              <Panel title={obj.name}>
+                <div class="kv"><span class="dim">Ściegi</span><span>{obj.stitches}</span></div>
+                <div class="field"><span class="dim">Nić</span>
+                  <ThreadPicker thread={obj.thread} threads={usable} onchange={(code) => edit({ thread_code: code })} />
+                </div>
+                <div class="field"><span class="dim">Ścieg</span>
+                  <Dropdown value={obj.kind} options={obj.kinds.map((k) => ({ value: k, label: KIND_LABELS[k] }))} onchange={(k) => edit({ kind: k })} />
+                </div>
+                {#if obj.width == null && obj.kind !== "contour"}
+                  <NumField label={obj.kind === "gradient" ? "Kierunek" : "Kąt"} value={obj.angle} min={0} max={180} unit="°" onchange={(v) => edit({ angle: v })} />
+                {:else if obj.kind === "satin"}
+                  <NumField label="Szerokość" value={obj.width} min={0.8} max={8} step={0.1} decimals={1} unit=" mm" onchange={(v) => edit({ width: v })} />
+                {/if}
+                <Check checked={obj.visible} label="Widoczny" onchange={(v) => edit({ visible: v })} />
+              </Panel>
+              <Panel title="Kolejność">
+                <div class="btns">
+                  <button onclick={() => moveObj(-1)} disabled={selected === 0}><Icon name="up" size={13} /> Wcześniej</button>
+                  <button onclick={() => moveObj(1)} disabled={selected === out.objects.length - 1}><Icon name="down" size={13} /> Później</button>
+                  <button class="danger" onclick={() => moveObj(0)}><Icon name="trash" size={13} /> Usuń</button>
+                </div>
+              </Panel>
+            {:else}
+              <div class="dim pad">Kliknij obiekt na liście albo na podglądzie.</div>
+            {/if}
+          {:else if tab === "wynik"}
+            <Panel title="Wynik">
+              {#if out}
+                <div class="kv"><span class="dim">Rozmiar</span><span>{out.width_mm.toFixed(0)} × {out.height_mm.toFixed(0)} mm</span></div>
+                <div class="kv"><span class="dim">Ściegi</span><span>{out.stitches.toLocaleString("pl")}</span></div>
+                <div class="kv"><span class="dim">Zmiany nici</span><span>{Math.max(0, out.colors - 1)}</span></div>
+                <div class="kv"><span class="dim">Obcięcia</span><span>{out.trims}</span></div>
+                <div class="kv"><span class="dim">Czas haftu</span><span>~{out.minutes.toFixed(0)} min</span></div>
+                <div class="kv price"><span>Cena</span><span>{price.toFixed(2)} zł</span></div>
+              {:else}
+                <div class="dim">Brak wzoru</div>
+              {/if}
+            </Panel>
+            {#if out?.threads?.length}
+              <Panel title="Kolejność nici">
+                {#each out.threads as t, i}
+                  <div class="trow"><span class="dim">{i + 1}.</span><span class="swatch" style="background:rgb({t.rgb})"></span>{t.code} {t.name}</div>
+                {/each}
+              </Panel>
+            {/if}
+            <Panel title="Cennik" open={false}>
+              <NumField label="Opłata stała" bind:value={settings.base_price} min={0} max={200} step={0.5} decimals={2} unit=" zł" onchange={saveSettings} />
+              <NumField label="Za 1000 ściegów" bind:value={settings.rate_per_1000} min={0} max={20} step={0.1} decimals={2} unit=" zł" onchange={saveSettings} />
+            </Panel>
+          {/if}
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="status">
+    <span>{status}</span>
+    <div class="grow"></div>
+    {#if out?.stitches}
+      <span class="dim">{out.stitches.toLocaleString("pl")} ściegów · {out.colors} nici · ~{out.minutes.toFixed(0)} min · {price.toFixed(2)} zł</span>
+    {/if}
+  </footer>
+</div>
+
+{#if showThreads}
+  <Modal title="Moje nici · Madeira Polyneon" onclose={closeThreads} width={560}>
+    <div class="dim">Zaznacz szpulki, które masz — program dobierze kolory tylko z nich. Nic nie zaznaczone = cała paleta.</div>
+    <div class="row-inline">
+      <input type="search" placeholder="Szukaj…" bind:value={threadQuery} style="flex:1" />
+      <span class="dim">{owned.length} zaznaczonych</span>
+      <button onclick={() => (owned = [])}>Wyczyść</button>
+    </div>
+    <div class="tgrid">
+      {#each allThreads.filter((t) => !threadQuery || t.code.includes(threadQuery) || t.name.toLowerCase().includes(threadQuery.toLowerCase())) as t (t.code)}
+        <button class="tcell flat" class:on={owned.includes(t.code)} onclick={() => toggleOwned(t.code)} title="{t.code} {t.name}">
+          <span class="tsw" style="background:rgb({t.rgb})">{#if owned.includes(t.code)}<Icon name="check" size={12} />{/if}</span>
+          <span class="tcode">{t.code}</span>
+          <span class="tname">{t.name}</span>
+        </button>
+      {/each}
+    </div>
+  </Modal>
+{/if}
+
+{#if showCalib}
+  <Modal title="Kalibracja ekranu" onclose={() => { showCalib = false; saveSettings(); }} width={520}>
+    <div class="dim">Przyłóż kartę płatniczą do ekranu i przeciągnij suwak, aż niebieski prostokąt będzie dokładnie jej wielkości. Potem „1:1” pokaże haft w rzeczywistym rozmiarze.</div>
+    <NumField label="Skala" value={settings.css_px_per_mm ?? DEFAULT_PX_MM} min={2} max={10} step={0.01} decimals={2} unit=" px/mm"
+      onchange={(v) => (settings.css_px_per_mm = v)} />
+    <div class="card" style="width:{CARD_MM[0] * oneToOne}px;height:{CARD_MM[1] * oneToOne}px;border-radius:{3.2 * oneToOne}px">85,6 × 54 mm</div>
+  </Modal>
+{/if}
+
+<style>
+  .app {
+    display: grid;
+    grid-template-rows: 32px minmax(0, 1fr) 24px;
+    grid-template-columns: minmax(0, 1fr);
+    height: 100%;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    background: var(--header);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 700;
+    margin-right: 10px;
+    color: #fff;
+  }
+  .brand :global(svg) {
+    color: var(--accent);
+  }
+  .sep {
+    width: 1px;
+    height: 16px;
+    background: #4a4a4a;
+    margin: 0 6px;
+  }
+  .grow {
+    flex: 1;
+  }
+  main {
+    display: flex;
+    min-height: 0;
+    min-width: 0;
+    padding: 2px;
+    gap: 0;
+  }
+  .area {
+    background: var(--area);
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .ahead {
+    height: 30px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    background: var(--header);
+  }
+  .tools {
+    width: 40px;
+    margin-right: 2px;
+    padding: 6px 4px;
+    gap: 4px;
+    align-items: center;
+  }
+  .tool {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  .tool.on {
+    background: var(--accent);
+  }
+  .tool.txt {
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .tsep {
+    width: 22px;
+    height: 1px;
+    background: #444;
+    margin: 4px 0;
+  }
+  .center {
+    flex: 1;
+    min-width: 0;
+  }
+  .split {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .splitbar {
+    width: 2px;
+    background: var(--widget-dark);
+  }
+  .flat.on {
+    background: var(--accent);
+  }
+  .seg {
+    display: flex;
+    background: var(--widget-dark);
+    border-radius: var(--radius);
+    padding: 1px;
+  }
+  .seg button {
+    background: transparent;
+    border: none;
+    height: 20px;
+  }
+  .seg button.on {
+    background: var(--accent);
+  }
+  .color {
+    width: 34px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid #555;
+    border-radius: var(--radius);
+    background: none;
+    cursor: pointer;
+  }
+  .color::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .color::-webkit-color-swatch {
+    border: none;
+    border-radius: 3px;
+  }
+  .gutter {
+    flex: none;
+    border-radius: 2px;
+    touch-action: none;
+  }
+  .gutter:hover {
+    background: var(--accent);
+  }
+  .gutter.col {
+    width: 5px;
+    cursor: col-resize;
+  }
+  .gutter.row {
+    height: 5px;
+    cursor: row-resize;
+  }
+  .right {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    min-width: 0;
+  }
+  .outliner {
+    flex: none;
+  }
+  .rows {
+    overflow-y: auto;
+    flex: 1;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px 0 2px;
+    cursor: pointer;
+  }
+  .row:nth-child(even) {
+    background: var(--row-alt);
+  }
+  .row:hover {
+    background: #3a3a3a;
+  }
+  .row.sel {
+    background: var(--row-sel);
+  }
+  .row.hidden .oname,
+  .row.hidden .swatch {
+    opacity: 0.4;
+  }
+  .eye {
+    padding: 0 4px;
+    height: 20px;
+    color: var(--text-dim);
+  }
+  .oname {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .props {
+    flex: 1;
+    flex-direction: row;
+    min-height: 0;
+  }
+  .tabs {
+    width: 34px;
+    flex: none;
+    background: var(--header);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 3px;
+  }
+  .tab {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-dim);
+  }
+  .tab.on {
+    background: var(--panel);
+    color: var(--text);
+  }
+  .pcontent {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px;
+  }
+  .kv {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 22px;
+  }
+  .kv.price {
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid #4a4a4a;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .field {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    align-items: center;
+    gap: 6px;
+  }
+  .row-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .warn {
+    color: #fff;
+    background: #8a3a3a;
+    padding: 4px 8px;
+    border-radius: var(--radius);
+  }
+  .btns {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .danger:hover {
+    background: var(--danger) !important;
+  }
+  .trow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 20px;
+  }
+  .pad {
+    padding: 12px;
+  }
+  .status {
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    background: var(--header);
+    font-size: 11.5px;
+  }
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid #ffffff30;
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    margin-right: 8px;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .tgrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 2px;
+    max-height: 56vh;
+    overflow-y: auto;
+  }
+  .tcell {
+    justify-content: flex-start;
+    height: 26px;
+    border-radius: 3px;
+  }
+  .tcell.on {
+    background: #334d80;
+  }
+  .tsw {
+    width: 18px;
+    height: 18px;
+    border-radius: 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    filter: drop-shadow(0 0 1px #000);
+    flex: none;
+  }
+  .tcode {
+    width: 34px;
+    color: var(--text-dim);
+    flex: none;
+  }
+  .tname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card {
+    background: linear-gradient(135deg, #4772b3, #2c4f86);
+    display: flex;
+    align-items: flex-end;
+    padding: 8px;
+    color: #ffffffb0;
+    font-size: 11px;
+    align-self: center;
+  }
+</style>

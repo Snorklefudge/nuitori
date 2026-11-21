@@ -1,0 +1,138 @@
+/* Motyw w stylu Blendera (ciemny). */
+:root {
+  --gap: #161616;
+  --area: #2b2b2b;
+  --header: #303030;
+  --panel: #383838;
+  --panel-head: #3d3d3d;
+  --widget: #545454;
+  --widget-hover: #5f5f5f;
+  --widget-dark: #222222;
+  --text: #e6e6e6;
+  --text-dim: #a3a3a3;
+  --accent: #4772b3;
+  --accent-hover: #5680c2;
+  --select: #ffa033;
+  --row-alt: #2f2f2f;
+  --row-sel: #334d80;
+  --danger: #e05555;
+  --radius: 4px;
+  color-scheme: dark;
+  font-family: "Inter Variable", "Segoe UI", sans-serif;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--gap);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--widget);
+  border: 1px solid #3a3a3a;
+  border-radius: var(--radius);
+  padding: 3px 10px;
+  height: 22px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  background: var(--widget-hover);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: #3a5f99;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+button.flat {
+  background: transparent;
+  border-color: transparent;
+}
+
+button.flat:hover:not(:disabled) {
+  background: #ffffff14;
+}
+
+input[type="text"],
+input[type="search"],
+input[type="number"] {
+  font: inherit;
+  color: var(--text);
+  background: var(--widget-dark);
+  border: 1px solid #3a3a3a;
+  border-radius: var(--radius);
+  height: 22px;
+  padding: 0 8px;
+  outline: none;
+  user-select: text;
+}
+
+input:focus {
+  border-color: var(--accent);
+}
+
+.dim {
+  color: var(--text-dim);
+}
+
+.small {
+  font-size: 11px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #4a4a4a;
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #5a5a5a;
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid #00000066;
+  flex: none;
+}

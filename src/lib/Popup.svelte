@@ -1,0 +1,44 @@
+<script>
+  // Menu „pływające” (position: fixed) przypięte pod elementem `anchor` — nie przycinają go panele z overflow.
+  let { anchor, open = $bindable(), minWidth = 0, children } = $props();
+  let pos = $state({ left: 0, top: 0, width: 0, maxH: 300 });
+
+  $effect(() => {
+    if (!open || !anchor) return;
+    const r = anchor.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 8;
+    const above = r.top - 8;
+    const up = below < 200 && above > below;
+    pos = {
+      left: Math.min(r.left, window.innerWidth - Math.max(r.width, minWidth) - 8),
+      top: up ? null : r.bottom + 2,
+      bottom: up ? window.innerHeight - r.top + 2 : null,
+      width: Math.max(r.width, minWidth),
+      maxH: Math.min(360, up ? above : below),
+    };
+  });
+</script>
+
+<svelte:window onpointerdown={() => (open = false)} onresize={() => (open = false)} />
+
+{#if open}
+  <div class="pop" role="presentation" onpointerdown={(e) => e.stopPropagation()}
+    style="left:{pos.left}px;{pos.top != null ? `top:${pos.top}px` : `bottom:${pos.bottom}px`};width:{pos.width}px;max-height:{pos.maxH}px">
+    {@render children()}
+  </div>
+{/if}
+
+<style>
+  .pop {
+    position: fixed;
+    z-index: 200;
+    background: #1f1f1f;
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 4px;
+    box-shadow: 0 8px 24px #000a;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+</style>

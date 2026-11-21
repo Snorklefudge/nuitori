@@ -1,0 +1,29 @@
+<script>
+  import Icon from "./Icon.svelte";
+  let { checked = $bindable(), label, onchange } = $props();
+</script>
+
+<button class="check flat" onclick={() => { checked = !checked; onchange?.(checked); }}>
+  <span class="box" class:on={checked}>{#if checked}<Icon name="check" size={11} />{/if}</span>
+  {label}
+</button>
+
+<style>
+  .check {
+    justify-content: flex-start;
+    padding: 0 2px;
+    gap: 8px;
+  }
+  .box {
+    width: 15px;
+    height: 15px;
+    border-radius: 3px;
+    background: var(--widget);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .box.on {
+    background: var(--accent);
+  }
+</style>

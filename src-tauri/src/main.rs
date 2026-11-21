@@ -1,0 +1,119 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api;
+mod design;
+mod fill;
+mod objects;
+mod pes;
+mod photo;
+mod regions;
+mod render;
+mod threads;
+mod vector;
+
+use design::{ColorBlock, Design};
+use fill::{tatami, FillParams, Mask, PathBuilder};
+
+const CLI_STITCH: objects::StitchParams =
+    objects::StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true };
+
+/// Zapis PES + podglądu PNG (tryby bez okna, do testów).
+fn export(objs: &mut [objects::Object], out: &str) {
+    // Test: HAFT_KIND=contour|gradient|fur|cross|tatami wymusza rodzaj wypełnienia obszarów.
+    use objects::Kind::*;
+    let forced = match std::env::var("HAFT_KIND").as_deref() {
+        Ok("contour") => Some(Contour),
+        Ok("gradient") => Some(Gradient),
+        Ok("fur") => Some(Fur),
+        Ok("cross") => Some(Cross),
+        Ok("tatami") => Some(Tatami),
+        _ => None,
+    };
+    for o in objs.iter_mut().filter(|o| matches!(o.geom, objects::Geom::Region(_))) {
+        if let Some(k) = forced {
+            o.kind = k;
+        }
+    }
+    let d = objects::stitch(objs, CLI_STITCH);
+    std::fs::write(out, pes::write_pes(&d, "HAFT")).expect("zapis pliku");
+    render::render(&d, Some([255, 255, 255]), 10.0).0.save(format!("{out}.png")).unwrap();
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [_, "--test", out] => {
+            std::fs::write(out, pes::write_pes(&test_design(), "TEST")).expect("zapis pliku");
+            render::render(&test_design(), Some([255, 255, 255]), 20.0).0.save(format!("{out}.png")).unwrap();
+            return;
+        }
+        // haft --photo wejście.png wyjście.pes kolory szerokość_mm
+        [_, "--photo", input, out, colors, width] => {
+            let img = image::open(input).expect("obraz").to_rgba8();
+            let params = photo::PhotoParams {
+                width_mm: width.parse().unwrap(),
+                colors: colors.parse().unwrap(),
+                remove_bg: true,
+                bg_rgb: photo::guess_background(&img),
+                bg_tol: 12.0,
+                detail_mm: 1.5,
+            };
+            export(&mut photo::segment(&img, &params, &threads::polyneon()), out);
+            return;
+        }
+        // haft --svg wejście.svg wyjście.pes szerokość_mm
+        [_, "--svg", input, out, width] => {
+            let tree = vector::load(&std::fs::read(input).expect("plik")).expect("SVG");
+            export(&mut vector::segment(&tree, width.parse().unwrap(), &threads::polyneon()), out);
+            return;
+        }
+        _ => {}
+    }
+    tauri::Builder::default()
+        .manage(api::AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            api::open_file,
+            api::get_aspect,
+            api::update,
+            api::edit_object,
+            api::move_object,
+            api::pick,
+            api::sample_color,
+            api::get_threads,
+            api::set_owned,
+            api::get_settings,
+            api::set_settings,
+            api::save,
+            api::startup_file,
+        ])
+        .run(tauri::generate_context!())
+        .expect("start aplikacji");
+}
+
+/// Wzór testowy 40x30 mm: czerwony prostokąt (tatami z podkładem) + niebieski okrąg ściegiem prostym.
+fn test_design() -> Design {
+    let threads = threads::polyneon();
+    let by_code = |code: &str| threads.iter().find(|t| t.code == code).cloned().unwrap();
+
+    let mut mask = Mask::new(200, 150, 5.0);
+    for y in 25..125 {
+        for x in 25..175 {
+            mask.data[y * 200 + x] = true;
+        }
+    }
+    let mut path = PathBuilder::default();
+    tatami(&mask.eroded(0.6), FillParams { angle_deg: 135.0, spacing: 2.0, stitch_len: 3.0, ..Default::default() }, &mut path);
+    tatami(&mask, FillParams { angle_deg: 45.0, spacing: 0.4, stitch_len: 3.5, pull_comp: 0.2, ..Default::default() }, &mut path);
+    path.finish();
+    let red = ColorBlock { thread: by_code("1747"), points: path.pts };
+
+    let mut path = PathBuilder::default();
+    for i in 0..=120 {
+        let a = i as f32 / 120.0 * std::f32::consts::TAU;
+        let (x, y) = (20.0 + 18.0 * a.cos(), 15.0 + 13.0 * a.sin());
+        if i == 0 { path.go(x, y) } else { path.stitch(x, y) }
+    }
+    path.finish();
+    let blue = ColorBlock { thread: by_code("1842"), points: path.pts };
+    Design { blocks: vec![red, blue] }
+}
