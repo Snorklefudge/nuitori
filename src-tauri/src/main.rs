@@ -37,7 +37,7 @@ fn export(objs: &mut [objects::Object], out: &str) {
         }
     }
     let d = objects::stitch(objs, CLI_STITCH);
-    std::fs::write(out, pes::write_pes(&d, "HAFT")).expect("zapis pliku");
+    std::fs::write(out, pes::write_pes(&d, "SFORGE")).expect("zapis pliku");
     render::render(&d, Some([255, 255, 255]), 10.0).0.save(format!("{out}.png")).unwrap();
 }
 
@@ -82,6 +82,10 @@ fn main() {
             api::pick,
             api::sample_color,
             api::select,
+            api::edit_image,
+            api::layer_op,
+            api::add_object,
+            api::transform_object,
             api::undo,
             api::save_project,
             api::set_visibility,

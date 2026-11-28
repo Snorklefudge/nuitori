@@ -1,9 +1,9 @@
-# Haft — notatki projektu
+# Stitchforge (dawniej Haft) — notatki projektu
 
 Program do zamiany zdjęć i plików SVG na pliki `.pes` dla Brother Innov-is NV880E (nici Madeira Polyneon).
 
 ## Uruchamianie
-- Program: `src-tauri\target\release\haft.exe` (można przeciągnąć plik na ikonę albo na okno).
+- Program: `src-tauri\target\release\stitchforge.exe` (można przeciągnąć plik na ikonę albo na okno).
 - Budowanie (po zmianach w kodzie; program musi być zamknięty):
   `npx tauri build --no-bundle` w folderze `E:\AI\haft`.
 - Tryb deweloperski z podglądem zmian na żywo: `npm run tauri dev`.
@@ -16,8 +16,12 @@ Program do zamiany zdjęć i plików SVG na pliki `.pes` dla Brother Innov-is NV
 - Nawigacja jak w Blenderze: kółko, środkowy przycisk (przesuwanie), Ctrl+środkowy (zoom), Home, Num ./+/-/1/2/4/8; oryginał też ma zoom.
 - Cofanie/ponawianie (Ctrl+Z / Ctrl+Shift+Z): ustawienia, zaznaczenie, zmiany obiektów; historia w backendzie (limit kroków + 512 MB).
 - Ustawienia (Ctrl+,): nawigacja, liczba kroków cofania, edytowalne skróty (domyślne z Blendera 5.2 użytkownika).
-- Projekt .haft (Ctrl+S / Ctrl+Shift+S, otwieranie jak obrazów): JSON z osadzonym oryginałem, ustawieniami, zaznaczeniem i obiektami (maski PNG / linie, nić, ścieg, kąt, widoczność). Opis formatu: src-tauri/src/project.rs. Eksport PES: F5 (jak eksport FBX w Blenderze).
-- Obiekty: lista z widocznością, kolejnością, nicią i rodzajem ściegu na obiekt.
+- Projekt .sfg (stare .haft też się otwierają; Ctrl+S / Ctrl+Shift+S, otwieranie jak obrazów): JSON z osadzonym oryginałem, ustawieniami, zaznaczeniem i obiektami (maski PNG / linie, nić, ścieg, kąt, widoczność). Opis formatu: src-tauri/src/project.rs. Eksport PES: F5 (jak eksport FBX w Blenderze).
+- Pasek opcji narzędzia nad widokiem (jak Tool Settings w Blenderze).
+- Edytor oryginału: gumka (Shift+E), „Wytnij tło na stałe” (pipeta), wymaż/przywróć zaznaczone (Delete), eksport „PNG bez tła”. Maska `keep` w projekcie.
+- Warstwy: Oryginał (rastrowa, obiekty automatyczne) + warstwy haftu (obiekty rysowane). Kolejność warstw = kolejność szycia; ukrycie warstwy = nie szyje.
+- Rysowanie na warstwach haftu: ścieg prosty, satyna, wypełnienie (Shift+1/2/3); G przesuwa, Shift+D duplikuje.
+- Obiekty: lista z widocznością, przeciąganiem i strzałkami (kolejność), nicią i rodzajem ściegu na obiekt.
 - Ściegi: Auto (satyna dla napisów), Tatami, Konturowe, Gradient, Sierść, Kratka, Satyna, Prosty.
 - UI w stylu Blendera (Tauri + Svelte): podgląd na żywo, tryb „Obok” (oryginał obok haftu), skala 1:1 po kalibracji kartą, cennik, karta haftu.
 

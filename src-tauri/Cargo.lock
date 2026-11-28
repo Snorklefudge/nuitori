@@ -1534,20 +1534,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "haft"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "image",
- "resvg",
- "rfd",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
-]
-
-[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4022,6 +4008,20 @@ name = "static_vcruntime"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
+
+[[package]]
+name = "stitchforge"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "image",
+ "resvg",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+]
 
 [[package]]
 name = "strict-num"

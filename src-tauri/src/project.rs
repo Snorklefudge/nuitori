@@ -1,4 +1,4 @@
-//! Plik projektu `.haft`: JSON z osadzonym oryginałem, zaznaczeniem i obiektami (geometria, nić, ścieg).
+//! Plik projektu `.sfg` (dawniej `.haft`): JSON z osadzonym oryginałem, jego edycją, zaznaczeniem i obiektami (geometria, nić, ścieg).
 //! Format jest wersjonowany. Nowe pola dodawać z `#[serde(default)]`, żeby starsze pliki dalej się otwierały;
 //! zmianę znaczenia istniejących pól oznaczać podbiciem `VERSION`.
 
@@ -10,7 +10,10 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use image::{GrayImage, Luma};
 use serde::{Deserialize, Serialize};
 
-pub const FORMAT: &str = "haft";
+pub const FORMAT: &str = "stitchforge";
+/// Format projektów zapisanych przed zmianą nazwy (wczytywany bez zmian).
+pub const FORMAT_OLD: &str = "haft";
+pub const EXT: &str = "sfg";
 pub const VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -27,8 +30,30 @@ pub struct Project {
     /// Zaznaczenie na oryginale, PNG (base64) w pikselach oryginału.
     #[serde(default)]
     pub selection: Option<String>,
+    /// Edycja oryginału: maska pozostawionych pikseli (0 = wymazany), PNG (base64).
+    #[serde(default)]
+    pub keep: Option<String>,
     #[serde(default)]
     pub objects: Vec<ObjData>,
+    /// Warstwy w kolejności szycia; puste = sama warstwa Oryginał (starsze pliki).
+    #[serde(default)]
+    pub layers: Vec<Layer>,
+}
+
+/// Warstwa: Oryginał (rastrowa, obiekty tworzone z obrazu) albo warstwa haftu (obiekty rysowane ręcznie).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Layer {
+    pub id: u32,
+    pub name: String,
+    pub visible: bool,
+    /// true = Oryginał (jedna, nieusuwalna).
+    pub raster: bool,
+}
+
+impl Layer {
+    pub fn original() -> Self {
+        Layer { id: 0, name: "Oryginał".into(), visible: true, raster: true }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -48,6 +73,8 @@ pub struct ObjData {
     pub kind: String,
     pub angle: f32,
     pub geom: GeomData,
+    #[serde(default)]
+    pub layer: u32,
 }
 
 /// Geometria w mm. Obszar to maska bitowa (PNG, base64) o rozdzielczości `ppm` z lewym-górnym rogiem w (ox, oy).
@@ -93,6 +120,7 @@ impl From<&Object> for ObjData {
             kind: o.kind.name().into(),
             angle: o.angle,
             geom,
+            layer: o.layer,
         }
     }
 }
@@ -121,6 +149,7 @@ impl ObjData {
             }
             o.visible = self.visible;
             o.auto_thread = self.auto_thread;
+            o.layer = self.layer;
             o
         }))
     }

@@ -26,11 +26,18 @@
     chevron: "M9 6l6 6-6 6",
     caret: "M7 10l5 5 5-5",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5",
+    eraser: "M7 21h10M5 15l9-9 5 5-8 8H8zM10 10l5 5",
     lasso: "M12 4c5 0 9 2.2 9 5.5S17 15 12 15 3 12.8 3 9.5 7 4 12 4zM7 14c-1.5 1.5-1 3.5 1 3.5s2.5 2 .5 3.5",
     wand: "M4 20L15 9M13 7l4 4M18 3v3M21 6h-3M8 4v2M9 5H7M19 14v2M20 15h-2",
     undo: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3",
     redo: "M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3",
     sliders: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
+    minus: "M6 12h12",
+    plus: "M12 6v12M6 12h12",
+    running: "M3 20l3-3M9 14l3-3M15 8l3-3M19 4l2-2",
+    satin: "M4 17L17 4M5 21L21 5M3 13L13 3M9 21L21 9",
+    fill: "M4 4h16v16H4zM4 12l8-8M4 20L20 4M12 20l8-8",
+    layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
     close: "M6 6l12 12M18 6L6 18",
   };
 </script>

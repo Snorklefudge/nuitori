@@ -85,11 +85,54 @@ pub fn combine(old: Option<&GrayImage>, new: GrayImage, mode: Mode) -> GrayImage
     base
 }
 
+/// Pociągnięcie pędzlem: koła o promieniu `r` (piksele) wzdłuż łamanej.
+pub fn brush(w: u32, h: u32, pts: &[[f32; 2]], r: f32) -> GrayImage {
+    let mut m = GrayImage::new(w, h);
+    let mut dab = |cx: f32, cy: f32| {
+        let (x0, x1) = ((cx - r).floor().max(0.0) as u32, ((cx + r).ceil().max(0.0) as u32).min(w));
+        let (y0, y1) = ((cy - r).floor().max(0.0) as u32, ((cy + r).ceil().max(0.0) as u32).min(h));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                if dx * dx + dy * dy <= r * r {
+                    m.put_pixel(x, y, Luma([255]));
+                }
+            }
+        }
+    };
+    let step = (r * 0.5).max(1.0);
+    for (i, p) in pts.iter().enumerate() {
+        let q = pts.get(i + 1).unwrap_or(p);
+        let n = ((q[0] - p[0]).hypot(q[1] - p[1]) / step).ceil().max(1.0) as usize;
+        for k in 0..n {
+            let t = k as f32 / n as f32;
+            dab(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t);
+        }
+    }
+    if let Some(p) = pts.last() {
+        dab(p[0], p[1]);
+    }
+    m
+}
+
+/// Wszystkie piksele podobne do koloru (nie tylko spójne) — jak „Usuń tło” w segmentacji.
+pub fn color_key(img: &RgbaImage, rgb: [u8; 3], tol: f32) -> GrayImage {
+    let key = to_lab(rgb);
+    let mut m = GrayImage::new(img.width(), img.height());
+    for (o, p) in m.pixels_mut().zip(img.pixels()) {
+        if dist2(to_lab([p[0], p[1], p[2]]), key) < tol * tol {
+            o[0] = 255;
+        }
+    }
+    m
+}
+
 pub fn invert(sel: &mut GrayImage) {
     sel.pixels_mut().for_each(|p| p[0] = 255 - p[0]);
 }
 
 /// Kopia obrazu z alfą 0 poza zaznaczeniem.
+#[cfg(test)]
 pub fn apply(img: &RgbaImage, sel: &GrayImage) -> RgbaImage {
     let mut out = img.clone();
     for (p, s) in out.pixels_mut().zip(sel.pixels()) {

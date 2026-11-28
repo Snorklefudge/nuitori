@@ -74,13 +74,22 @@ pub struct Object {
     pub stitches: usize,
     /// Nić dobrana automatycznie przy tworzeniu (tożsamość obiektu przy ponownym przeliczeniu).
     pub auto_thread: Thread,
+    /// Id warstwy (0 = Oryginał — obiekty tworzone automatycznie z obrazu).
+    pub layer: u32,
+    /// Warstwa ukryta (ustawiane przy przeliczeniu z listy warstw).
+    pub layer_hidden: bool,
 }
 
 impl Object {
+    /// Widoczny i na widocznej warstwie.
+    pub fn shown(&self) -> bool {
+        self.visible && !self.layer_hidden
+    }
+
     pub fn region(name: String, thread: Thread, angle: f32, mask: Mask) -> Option<Self> {
         let bbox = mask_bbox(&mask)?;
         let auto_thread = thread.clone();
-        Some(Self { name, thread, visible: true, kind: Kind::Auto, angle, geom: Geom::Region(mask), bbox, stitches: 0, auto_thread })
+        Some(Self { name, thread, visible: true, kind: Kind::Auto, angle, geom: Geom::Region(mask), bbox, stitches: 0, auto_thread, layer: 0, layer_hidden: false })
     }
 
     pub fn line(name: String, thread: Thread, pts: Vec<(f32, f32)>, width: f32) -> Option<Self> {
@@ -94,7 +103,20 @@ impl Object {
         }
         let kind = if width < 1.2 { Kind::Running } else { Kind::Satin };
         let auto_thread = thread.clone();
-        Some(Self { name, thread, visible: true, kind, angle: 0.0, geom: Geom::Line { pts, width }, bbox: b, stitches: 0, auto_thread })
+        Some(Self { name, thread, visible: true, kind, angle: 0.0, geom: Geom::Line { pts, width }, bbox: b, stitches: 0, auto_thread, layer: 0, layer_hidden: false })
+    }
+
+    /// Przesunięcie o (dx, dy) mm.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        match &mut self.geom {
+            Geom::Region(m) => {
+                m.ox += dx;
+                m.oy += dy;
+            }
+            Geom::Line { pts, .. } => pts.iter_mut().for_each(|p| *p = (p.0 + dx, p.1 + dy)),
+        }
+        let b = &mut self.bbox;
+        *b = (b.0 + dx, b.1 + dy, b.2 + dx, b.3 + dy);
     }
 
     /// Czy punkt (mm) trafia w obiekt.
@@ -144,7 +166,7 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
     let mut current: Option<Thread> = None;
     for obj in objects.iter_mut() {
         obj.stitches = 0;
-        if !obj.visible {
+        if !obj.shown() {
             continue;
         }
         if current.as_ref() != Some(&obj.thread) {
@@ -256,7 +278,7 @@ pub fn remove_hidden(objects: &mut [Object], overlap: f32) {
 
 /// Granice wszystkich widocznych obiektów.
 pub fn bounds(objects: &[Object]) -> Option<(f32, f32, f32, f32)> {
-    objects.iter().filter(|o| o.visible).map(|o| o.bbox).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+    objects.iter().filter(|o| o.shown()).map(|o| o.bbox).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
 /// Płaski podgląd kolorów obiektów (widok „Kolory”). Zwraca obraz i jego lewy-górny róg w mm.
@@ -264,7 +286,7 @@ pub fn render_flat(objects: &[Object], ppm: f32) -> (RgbaImage, (f32, f32)) {
     let Some((l, t, r, b)) = bounds(objects) else { return (RgbaImage::new(1, 1), (0.0, 0.0)) };
     let (w, h) = (((r - l) * ppm).ceil() as u32 + 1, ((b - t) * ppm).ceil() as u32 + 1);
     let mut img = RgbaImage::new(w, h);
-    for o in objects.iter().filter(|o| o.visible) {
+    for o in objects.iter().filter(|o| o.shown()) {
         let c = o.thread.rgb;
         let px = Rgba([c[0], c[1], c[2], 255]);
         match &o.geom {

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Haft",
+  "productName": "Stitchforge",
   "version": "0.2.0",
-  "identifier": "pl.haft.app",
+  "identifier": "com.stitchforge.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Haft", "width": 1440, "height": 900, "minWidth": 1000, "minHeight": 650, "theme": "Dark", "backgroundColor": "#1d1d1d" }
+      { "title": "Stitchforge", "width": 1440, "height": 900, "minWidth": 1000, "minHeight": 650, "theme": "Dark", "backgroundColor": "#1d1d1d" }
     ],
     "security": { "csp": null }
   },
