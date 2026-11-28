@@ -30,7 +30,27 @@ pub enum Kind {
     Running,
 }
 
+const KIND_NAMES: [(Kind, &str); 8] = [
+    (Kind::Auto, "auto"),
+    (Kind::Tatami, "tatami"),
+    (Kind::Contour, "contour"),
+    (Kind::Gradient, "gradient"),
+    (Kind::Fur, "fur"),
+    (Kind::Cross, "cross"),
+    (Kind::Satin, "satin"),
+    (Kind::Running, "running"),
+];
+
 impl Kind {
+    /// Nazwa używana w interfejsie i w pliku projektu.
+    pub fn name(self) -> &'static str {
+        KIND_NAMES.iter().find(|(k, _)| *k == self).map_or("tatami", |(_, n)| n)
+    }
+
+    pub fn from_name(s: &str) -> Option<Kind> {
+        KIND_NAMES.iter().find(|(_, n)| *n == s).map(|(k, _)| *k)
+    }
+
     /// Rodzaje ściegu dostępne dla danej geometrii.
     pub fn options(geom: &Geom) -> &'static [Kind] {
         match geom {

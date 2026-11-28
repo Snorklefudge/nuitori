@@ -12,6 +12,11 @@ Program do zamiany zdjęć i plików SVG na pliki `.pes` dla Brother Innov-is NV
 - Zapis PES sprawdzony na maszynie (wymiary, kolory, wyśrodkowanie OK).
 - Zdjęcia: redukcja do N nici z „Moich nici”, usuwanie tła (pipeta), min. detal.
 - SVG: wypełnienia, obrysy (ścieg prosty / satyna), tekst → krzywe, wycinanie zakrytych części.
+- Zaznaczenie (zdjęcia): różdżka i lasso na oryginale, Shift dodaje, Alt odejmuje, Odwróć, A czyści, Ctrl+I odwraca; wyszywany tylko zaznaczony obszar.
+- Nawigacja jak w Blenderze: kółko, środkowy przycisk (przesuwanie), Ctrl+środkowy (zoom), Home, Num ./+/-/1/2/4/8; oryginał też ma zoom.
+- Cofanie/ponawianie (Ctrl+Z / Ctrl+Shift+Z): ustawienia, zaznaczenie, zmiany obiektów; historia w backendzie (limit kroków + 512 MB).
+- Ustawienia (Ctrl+,): nawigacja, liczba kroków cofania, edytowalne skróty (domyślne z Blendera 5.2 użytkownika).
+- Projekt .haft (Ctrl+S / Ctrl+Shift+S, otwieranie jak obrazów): JSON z osadzonym oryginałem, ustawieniami, zaznaczeniem i obiektami (maski PNG / linie, nić, ścieg, kąt, widoczność). Opis formatu: src-tauri/src/project.rs. Eksport PES: F5 (jak eksport FBX w Blenderze).
 - Obiekty: lista z widocznością, kolejnością, nicią i rodzajem ściegu na obiekt.
 - Ściegi: Auto (satyna dla napisów), Tatami, Konturowe, Gradient, Sierść, Kratka, Satyna, Prosty.
 - UI w stylu Blendera (Tauri + Svelte): podgląd na żywo, tryb „Obok” (oryginał obok haftu), skala 1:1 po kalibracji kartą, cennik, karta haftu.
@@ -26,6 +31,6 @@ Program do zamiany zdjęć i plików SVG na pliki `.pes` dla Brother Innov-is NV
 - Maszyna pokazuje kody Madeiry przeliczone z palety Brothera (np. 1747 → 1917); właściwe numery są na karcie haftu.
 
 ## Plan
-4. Wycinanie: lasso + różdżka, potem SAM (klik → zaznaczenie AI, model do pobrania).
-5. Rysowanie: pióro, kształty, tekst z satyną.
+4. Wycinanie: SAM (klik → zaznaczenie AI, model do pobrania).
+5. Własne designy: rysowanie (pióro, kształty, tekst z satyną), obiekty wektorowe w projekcie, parametry ściegu na obiekt (gęstość, podkład, kompensacja), projekty bez obrazu.
 Później: mniej obcięć przy zdjęciach, kody Madeira w pliku (PES v6), lepsza satyna na rozwidleniach.

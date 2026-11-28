@@ -4,15 +4,20 @@ use crate::design::{Design, Move};
 use crate::objects::{self, Geom, Kind, Object, StitchParams};
 use crate::photo::{self, PhotoParams};
 use crate::threads::{self, Thread};
+use crate::select::{self, Mode};
+use crate::project::{self, ObjData, Project};
 use crate::{pes, render, vector};
 use base64::Engine;
-use image::RgbaImage;
+use image::{GrayImage, RgbaImage};
 use resvg::usvg;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 const FLAT_PPM: f32 = 5.0;
+/// Górny limit pamięci historii cofania.
+const UNDO_MAX_BYTES: usize = 512 << 20;
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -23,11 +28,14 @@ pub struct Config {
     pub base_price: f32,
     /// Piksele CSS na mm (z kalibracji ekranu).
     pub css_px_per_mm: Option<f32>,
+    pub undo_steps: usize,
+    /// Ustawienia interfejsu (skróty, nawigacja) — zapisywane tak, jak przyszły.
+    pub ui: serde_json::Value,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { owned: vec![], rate_per_1000: 2.0, base_price: 15.0, css_px_per_mm: None }
+        Self { owned: vec![], rate_per_1000: 2.0, base_price: 15.0, css_px_per_mm: None, undo_steps: 256, ui: serde_json::Value::Null }
     }
 }
 
@@ -50,8 +58,19 @@ impl Config {
 
 struct Source {
     path: PathBuf,
+    /// Bajty pliku (osadzane w projekcie).
+    bytes: Vec<u8>,
     img: RgbaImage,
     svg: Option<usvg::Tree>,
+    /// Zaznaczenie (None = cały obraz) i obraz z alfą 0 poza nim.
+    sel: Option<Arc<GrayImage>>,
+    masked: Option<Arc<RgbaImage>>,
+}
+
+impl Source {
+    fn work_img(&self) -> &RgbaImage {
+        self.masked.as_deref().unwrap_or(&self.img)
+    }
 }
 
 pub struct Core {
@@ -60,7 +79,48 @@ pub struct Core {
     source: Option<Source>,
     objects: Vec<Object>,
     seg_key: Option<String>,
+    sel_ver: u32,
     design: Design,
+    /// Plik projektu, do którego zapisuje Ctrl+S.
+    project_path: Option<PathBuf>,
+    history: Vec<Snap>,
+    /// Bieżąca pozycja w historii.
+    hpos: usize,
+}
+
+/// Stan po jednej zmianie — krok cofania.
+#[derive(Clone)]
+struct Snap {
+    label: &'static str,
+    at: Instant,
+    params: Params,
+    objects: Vec<Object>,
+    seg_key: Option<String>,
+    sel: Option<Arc<GrayImage>>,
+    masked: Option<Arc<RgbaImage>>,
+    sel_ver: u32,
+}
+
+const PARAMS_STEP: &str = "Ustawienia";
+
+fn same_arc<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Przybliżony rozmiar historii; wspólne (niezmienione) zaznaczenie liczone raz.
+fn history_bytes(h: &[Snap]) -> usize {
+    h.iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let masks: usize = s.objects.iter().map(|o| if let Geom::Region(m) = &o.geom { m.data.len() } else { 0 }).sum();
+            let sel = if i > 0 && same_arc(&s.sel, &h[i - 1].sel) { 0 } else { s.sel.as_ref().map_or(0, |g| g.len() * 5) };
+            masks + sel
+        })
+        .sum()
 }
 
 pub struct AppState(pub Mutex<Core>);
@@ -73,7 +133,11 @@ impl AppState {
             source: None,
             objects: vec![],
             seg_key: None,
+            sel_ver: 0,
             design: Design::default(),
+            project_path: None,
+            history: vec![],
+            hpos: 0,
         }))
     }
 }
@@ -88,11 +152,44 @@ impl Core {
     fn thread(&self, code: &str) -> Option<Thread> {
         self.all_threads.iter().find(|t| t.code == code).cloned()
     }
+
+    /// Zapisuje stan po zmianie jako krok cofania. Kolejne zmiany ustawień w krótkim odstępie
+    /// (przeciąganie suwaka) scalają się w jeden krok.
+    fn commit(&mut self, label: &'static str, p: &Params) {
+        let Some(src) = &self.source else { return };
+        if label == PARAMS_STEP && self.history.get(self.hpos).is_some_and(|t| t.params == *p) {
+            return;
+        }
+        let snap = Snap {
+            label,
+            at: Instant::now(),
+            params: p.clone(),
+            objects: self.objects.clone(),
+            seg_key: self.seg_key.clone(),
+            sel: src.sel.clone(),
+            masked: src.masked.clone(),
+            sel_ver: self.sel_ver,
+        };
+        self.history.truncate(self.hpos + 1);
+        let merge = [PARAMS_STEP, "Zmiana obiektu"].contains(&label)
+            && self.history.len() > 1
+            && self.history.last().is_some_and(|t| t.label == label && t.at.elapsed().as_millis() < 800);
+        if merge {
+            *self.history.last_mut().unwrap() = snap;
+        } else {
+            self.history.push(snap);
+        }
+        let max = self.config.undo_steps.max(1) + 1;
+        while self.history.len() > max || (self.history.len() > 2 && history_bytes(&self.history) > UNDO_MAX_BYTES) {
+            self.history.remove(0);
+        }
+        self.hpos = self.history.len() - 1;
+    }
 }
 
 // ---------- typy wymieniane z interfejsem ----------
 
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Params {
     pub width_mm: f32,
     pub colors: usize,
@@ -143,6 +240,16 @@ pub struct SourceInfo {
     /// Podgląd oryginału (data URL).
     image: String,
     bg_rgb: [u8; 3],
+    /// Ustawiony, gdy otwarto plik projektu.
+    project: Option<ProjectInfo>,
+}
+
+#[derive(Serialize)]
+pub struct ProjectInfo {
+    file: String,
+    params: Params,
+    ui: serde_json::Value,
+    overlay: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -197,25 +304,6 @@ pub struct ObjPatch {
     width: Option<f32>,
 }
 
-const KINDS: [(Kind, &str); 8] = [
-    (Kind::Auto, "auto"),
-    (Kind::Tatami, "tatami"),
-    (Kind::Contour, "contour"),
-    (Kind::Gradient, "gradient"),
-    (Kind::Fur, "fur"),
-    (Kind::Cross, "cross"),
-    (Kind::Satin, "satin"),
-    (Kind::Running, "running"),
-];
-
-fn kind_name(k: Kind) -> &'static str {
-    KINDS.iter().find(|(x, _)| *x == k).map_or("tatami", |(_, n)| n)
-}
-
-fn kind_from(s: &str) -> Option<Kind> {
-    KINDS.iter().find(|(_, n)| *n == s).map(|(k, _)| *k)
-}
-
 fn png_url(img: &RgbaImage) -> String {
     let mut buf = Vec::new();
     let enc = image::codecs::png::PngEncoder::new_with_quality(
@@ -234,22 +322,49 @@ fn aspect(core: &Core, p: &Params) -> f32 {
             h / w
         }
         Some(s) => {
-            let (x0, y0, x1, y1) = photo::foreground_bbox(&s.img, &p.photo());
+            let (x0, y0, x1, y1) = photo::foreground_bbox(s.work_img(), &p.photo());
             (y1 - y0).max(1) as f32 / (x1 - x0).max(1) as f32
         }
         None => 1.0,
     }
 }
 
+/// Klucz ustawień segmentacji — obiekty liczone są od nowa tylko, gdy się zmieni.
+fn seg_key(src: &Source, p: &Params, sel_ver: u32) -> String {
+    if src.svg.is_some() { format!("svg|{}", p.width_mm) } else { format!("{:?}|{}", p.photo(), sel_ver) }
+}
+
+fn decode_source(bytes: &[u8], is_svg: bool) -> Res<(RgbaImage, Option<usvg::Tree>)> {
+    Ok(if is_svg {
+        let tree = vector::load(bytes)?;
+        (vector::render_preview(&tree, 1600), Some(tree))
+    } else {
+        (image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8(), None)
+    })
+}
+
+fn preview_url(img: &RgbaImage) -> String {
+    let m = img.width().max(img.height());
+    if m > 1600 {
+        png_url(&image::imageops::thumbnail(img, img.width() * 1600 / m, img.height() * 1600 / m))
+    } else {
+        png_url(img)
+    }
+}
+
+fn file_name(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// Przelicza ściegi (i obiekty, jeśli zmieniły się ustawienia segmentacji) i zwraca wszystko dla interfejsu.
 fn recompute(core: &mut Core, p: &Params) -> Output {
     if let Some(src) = &core.source {
-        let key = if src.svg.is_some() { format!("svg|{}", p.width_mm) } else { format!("{:?}", p.photo()) };
+        let key = seg_key(src, p, core.sel_ver);
         if core.seg_key.as_deref() != Some(&key) {
             let threads = core.usable_threads();
             let mut fresh = match &src.svg {
                 Some(tree) => vector::segment(tree, p.width_mm, &threads),
-                None => photo::segment(&src.img, &p.photo(), &threads),
+                None => photo::segment(src.work_img(), &p.photo(), &threads),
             };
             objects::carry_edits(&mut fresh, &core.objects);
             core.objects = fresh;
@@ -299,8 +414,8 @@ fn output(core: &Core, p: &Params) -> Output {
                 name: o.name.clone(),
                 thread: (&o.thread).into(),
                 visible: o.visible,
-                kind: kind_name(o.kind),
-                kinds: Kind::options(&o.geom).iter().map(|&k| kind_name(k)).collect(),
+                kind: o.kind.name(),
+                kinds: Kind::options(&o.geom).iter().map(|k| k.name()).collect(),
                 angle: o.angle,
                 width: match o.geom {
                     Geom::Line { width, .. } => Some(width),
@@ -336,38 +451,103 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>) 
     let path = match path {
         Some(p) => PathBuf::from(p),
         None => match rfd::FileDialog::new()
-            .add_filter("Obrazy i SVG", &["png", "jpg", "jpeg", "bmp", "webp", "svg"])
+            .add_filter("Projekty, obrazy i SVG", &["haft", "png", "jpg", "jpeg", "bmp", "webp", "svg"])
             .pick_file()
         {
             Some(p) => p,
             None => return Ok(None),
         },
     };
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("haft")) {
+        return load_project(&mut lock(&state), path).map(Some);
+    }
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    let (img, svg) = if is_svg {
-        let tree = vector::load(&std::fs::read(&path).map_err(|e| e.to_string())?)?;
-        (vector::render_preview(&tree, 1600), Some(tree))
-    } else {
-        (image::open(&path).map_err(|e| e.to_string())?.to_rgba8(), None)
-    };
-    let bg_rgb = photo::guess_background(&img);
-    let preview = if img.width().max(img.height()) > 1600 {
-        image::imageops::thumbnail(&img, img.width() * 1600 / img.width().max(img.height()), img.height() * 1600 / img.width().max(img.height()))
-    } else {
-        img.clone()
-    };
-    let info = SourceInfo {
-        name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        is_svg,
-        image: png_url(&preview),
-        bg_rgb,
-    };
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let (img, svg) = decode_source(&bytes, is_svg)?;
+    let info = SourceInfo { name: file_name(&path), is_svg, image: preview_url(&img), bg_rgb: photo::guess_background(&img), project: None };
     let mut core = lock(&state);
-    core.source = Some(Source { path, img, svg });
+    core.source = Some(Source { path, bytes, img, svg, sel: None, masked: None });
     core.objects.clear();
     core.seg_key = None;
     core.design = Design::default();
+    core.project_path = None;
+    core.history.clear();
+    core.hpos = 0;
     Ok(Some(info))
+}
+
+fn load_project(core: &mut Core, path: PathBuf) -> Res<SourceInfo> {
+    let raw = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let pr: Project = serde_json::from_slice(&raw).map_err(|e| format!("to nie jest poprawny plik projektu ({e})"))?;
+    if pr.format != project::FORMAT {
+        return Err("to nie jest plik projektu Haft".into());
+    }
+    if pr.version > project::VERSION {
+        return Err("projekt zapisany w nowszej wersji programu".into());
+    }
+    let sd = pr.source.ok_or("projekty bez obrazu nie są jeszcze obsługiwane")?;
+    let bytes = project::unb64(&sd.data)?;
+    let (img, svg) = decode_source(&bytes, sd.svg)?;
+    let sel = match &pr.selection {
+        Some(s) => Some(project::gray_from_b64(s)?).filter(|g| g.dimensions() == img.dimensions()).map(Arc::new),
+        None => None,
+    };
+    let mut objects = Vec::new();
+    for o in pr.objects {
+        objects.extend(o.into_object()?);
+    }
+    let masked = sel.as_ref().map(|s| Arc::new(select::apply(&img, s)));
+    let overlay = sel.as_ref().map(|s| png_url(&select::overlay(s, 1600)));
+    let info = SourceInfo {
+        name: sd.name.clone(),
+        is_svg: sd.svg,
+        image: preview_url(&img),
+        bg_rgb: pr.params.bg_rgb,
+        project: Some(ProjectInfo { file: file_name(&path), params: pr.params.clone(), ui: pr.ui, overlay }),
+    };
+    let src = Source { path: PathBuf::from(&sd.name), bytes, img, svg, sel, masked };
+    // Obiekty z pliku są aktualne dla zapisanych ustawień — bez ponownej segmentacji.
+    core.seg_key = Some(seg_key(&src, &pr.params, 0));
+    core.sel_ver = 0;
+    core.source = Some(src);
+    core.objects = objects;
+    core.design = Design::default();
+    core.project_path = Some(path);
+    core.history.clear();
+    core.hpos = 0;
+    Ok(info)
+}
+
+/// Zapis projektu .haft. Bez `save_as` nadpisuje ostatnio użyty plik projektu.
+/// Zwraca nazwę pliku albo None, gdy anulowano.
+#[tauri::command]
+pub async fn save_project(state: tauri::State<'_, AppState>, params: Params, ui: serde_json::Value, save_as: bool) -> Res<Option<String>> {
+    let mut core = lock(&state);
+    let src = core.source.as_ref().ok_or("brak projektu do zapisania")?;
+    let path = match (&core.project_path, save_as) {
+        (Some(p), false) => p.clone(),
+        _ => match save_dialog(&stem(&core), "haft") {
+            Some(p) => p,
+            None => return Ok(None),
+        },
+    };
+    let pr = Project {
+        format: project::FORMAT.into(),
+        version: project::VERSION,
+        params,
+        ui,
+        source: Some(project::SourceData { name: file_name(&src.path), svg: src.svg.is_some(), data: project::b64(&src.bytes) }),
+        selection: src.sel.as_deref().map(project::gray_to_b64),
+        objects: core.objects.iter().map(ObjData::from).collect(),
+    };
+    let json = serde_json::to_vec(&pr).map_err(|e| e.to_string())?;
+    // Najpierw plik tymczasowy, potem podmiana — przerwany zapis nie niszczy poprzedniej wersji.
+    let tmp = path.with_extension("haft.tmp");
+    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    let name = file_name(&path);
+    core.project_path = Some(path);
+    Ok(Some(name))
 }
 
 /// Proporcje motywu h/w przy danych ustawieniach tła (do „Dopasuj do tamborka”).
@@ -378,7 +558,54 @@ pub async fn get_aspect(state: tauri::State<'_, AppState>, params: Params) -> Re
 
 #[tauri::command]
 pub async fn update(state: tauri::State<'_, AppState>, params: Params) -> Res<Output> {
-    Ok(recompute(&mut lock(&state), &params))
+    let mut core = lock(&state);
+    let out = recompute(&mut core, &params);
+    core.commit(PARAMS_STEP, &params);
+    Ok(out)
+}
+
+/// Widoczność wszystkich obiektów naraz (ukryj zaznaczony / pozostałe / pokaż wszystkie).
+#[tauri::command]
+pub async fn set_visibility(state: tauri::State<'_, AppState>, params: Params, visible: Vec<bool>) -> Res<Output> {
+    let mut core = lock(&state);
+    for (o, v) in core.objects.iter_mut().zip(visible) {
+        o.visible = v;
+    }
+    let out = recompute(&mut core, &params);
+    core.commit("Widoczność", &params);
+    Ok(out)
+}
+
+#[derive(Serialize)]
+pub struct UndoResult {
+    params: Params,
+    overlay: Option<String>,
+    output: Output,
+    /// Nazwa cofniętego / ponowionego kroku.
+    label: &'static str,
+}
+
+/// dir: -1 cofnij, +1 ponów. None, gdy nie ma dokąd.
+#[tauri::command]
+pub async fn undo(state: tauri::State<'_, AppState>, dir: i32) -> Res<Option<UndoResult>> {
+    let mut core = lock(&state);
+    let i = core.hpos as i64 + dir as i64;
+    if core.source.is_none() || i < 0 || i >= core.history.len() as i64 {
+        return Ok(None);
+    }
+    let i = i as usize;
+    let label = core.history[if dir < 0 { core.hpos } else { i }].label;
+    let s = core.history[i].clone();
+    core.hpos = i;
+    core.objects = s.objects;
+    core.seg_key = s.seg_key;
+    core.sel_ver = s.sel_ver;
+    let src = core.source.as_mut().unwrap();
+    src.sel = s.sel;
+    src.masked = s.masked;
+    let overlay = src.sel.as_ref().map(|g| png_url(&select::overlay(g, 1600)));
+    let output = recompute(&mut core, &s.params);
+    Ok(Some(UndoResult { params: s.params, overlay, output, label }))
 }
 
 #[tauri::command]
@@ -392,7 +619,7 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
     if let Some(t) = thread {
         o.thread = t;
     }
-    if let Some(k) = patch.kind.as_deref().and_then(kind_from) {
+    if let Some(k) = patch.kind.as_deref().and_then(Kind::from_name) {
         if Kind::options(&o.geom).contains(&k) {
             o.kind = k;
         }
@@ -405,7 +632,9 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
             *width = w;
         }
     }
-    Ok(recompute(&mut core, &params))
+    let out = recompute(&mut core, &params);
+    core.commit("Zmiana obiektu", &params);
+    Ok(out)
 }
 
 /// dir: -1 wcześniej, +1 później, 0 usuń.
@@ -421,7 +650,9 @@ pub async fn move_object(state: tauri::State<'_, AppState>, params: Params, inde
         1 if index + 1 < n => core.objects.swap(index, index + 1),
         _ => {}
     }
-    Ok(recompute(&mut core, &params))
+    let out = recompute(&mut core, &params);
+    core.commit(if dir == 0 { "Usunięcie obiektu" } else { "Kolejność" }, &params);
+    Ok(out)
 }
 
 /// Najwyższy widoczny obiekt pod punktem (mm).
@@ -439,6 +670,58 @@ pub async fn sample_color(state: tauri::State<'_, AppState>, fx: f32, fy: f32) -
     let y = ((fy.clamp(0.0, 0.999)) * img.height() as f32) as u32;
     let p = img.get_pixel(x, y);
     Ok([p[0], p[1], p[2]])
+}
+
+/// Zaznaczenie na oryginale. op: "wand" (pts = [[fx, fy]], tol) | "lasso" (pts w ułamkach obrazu) | "invert" | "clear".
+/// mode: "replace" | "add" | "sub". Zwraca nakładkę do podglądu (None = nic nie zaznaczono) i przeliczony wzór.
+#[derive(Serialize)]
+pub struct SelResult {
+    overlay: Option<String>,
+    output: Output,
+}
+
+#[tauri::command]
+pub async fn select(
+    state: tauri::State<'_, AppState>,
+    params: Params,
+    op: String,
+    pts: Vec<[f32; 2]>,
+    tol: f32,
+    mode: String,
+) -> Res<SelResult> {
+    let mut core = lock(&state);
+    let src = core.source.as_mut().filter(|s| s.svg.is_none()).ok_or("brak zdjęcia")?;
+    let (w, h) = src.img.dimensions();
+    let px = |p: [f32; 2]| [p[0].clamp(0.0, 1.0) * w as f32, p[1].clamp(0.0, 1.0) * h as f32];
+    let mode = match mode.as_str() {
+        "add" => Mode::Add,
+        "sub" => Mode::Sub,
+        _ => Mode::Replace,
+    };
+    let fresh = match op.as_str() {
+        "wand" => {
+            let [x, y] = px(*pts.first().ok_or("brak punktu")?);
+            Some(select::wand(&src.img, (x as u32).min(w - 1), (y as u32).min(h - 1), tol))
+        }
+        "lasso" if pts.len() >= 3 => Some(select::lasso(w, h, &pts.iter().map(|&p| px(p)).collect::<Vec<_>>())),
+        _ => None,
+    };
+    match (op.as_str(), fresh) {
+        (_, Some(f)) => src.sel = Some(Arc::new(select::combine(src.sel.as_deref(), f, mode))),
+        ("invert", _) => {
+            let mut sel = src.sel.as_deref().cloned().unwrap_or_else(|| GrayImage::from_pixel(w, h, image::Luma([255])));
+            select::invert(&mut sel);
+            src.sel = Some(Arc::new(sel));
+        }
+        ("clear", _) => src.sel = None,
+        _ => {}
+    }
+    src.masked = src.sel.as_ref().map(|s| Arc::new(select::apply(&src.img, s)));
+    let overlay = src.sel.as_ref().map(|s| png_url(&select::overlay(s, 1600)));
+    core.sel_ver += 1;
+    let output = recompute(&mut core, &params);
+    core.commit("Zaznaczenie", &params);
+    Ok(SelResult { overlay, output })
 }
 
 #[derive(Serialize)]
@@ -467,12 +750,20 @@ pub struct Settings {
     rate_per_1000: f32,
     base_price: f32,
     css_px_per_mm: Option<f32>,
+    undo_steps: usize,
+    ui: serde_json::Value,
 }
 
 #[tauri::command]
 pub async fn get_settings(state: tauri::State<'_, AppState>) -> Res<Settings> {
     let c = &lock(&state).config;
-    Ok(Settings { rate_per_1000: c.rate_per_1000, base_price: c.base_price, css_px_per_mm: c.css_px_per_mm })
+    Ok(Settings {
+        rate_per_1000: c.rate_per_1000,
+        base_price: c.base_price,
+        css_px_per_mm: c.css_px_per_mm,
+        undo_steps: c.undo_steps,
+        ui: c.ui.clone(),
+    })
 }
 
 #[tauri::command]
@@ -481,6 +772,8 @@ pub async fn set_settings(state: tauri::State<'_, AppState>, settings: Settings)
     core.config.rate_per_1000 = settings.rate_per_1000;
     core.config.base_price = settings.base_price;
     core.config.css_px_per_mm = settings.css_px_per_mm;
+    core.config.undo_steps = settings.undo_steps.clamp(1, 1000);
+    core.config.ui = settings.ui;
     core.config.save();
     Ok(())
 }

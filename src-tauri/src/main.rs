@@ -6,8 +6,10 @@ mod fill;
 mod objects;
 mod pes;
 mod photo;
+mod project;
 mod regions;
 mod render;
+mod select;
 mod threads;
 mod vector;
 
@@ -79,6 +81,10 @@ fn main() {
             api::move_object,
             api::pick,
             api::sample_color,
+            api::select,
+            api::undo,
+            api::save_project,
+            api::set_visibility,
             api::get_threads,
             api::set_owned,
             api::get_settings,

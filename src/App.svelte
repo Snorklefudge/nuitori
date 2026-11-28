@@ -31,6 +31,46 @@
     running: "Ścieg prosty",
   };
   const CARD_MM = [85.6, 53.98];
+
+  // Akcje ze skrótami. Domyślne klawisze jak w Blenderze (edytor obrazów / Object Mode).
+  const ACTIONS = [
+    { id: "open", label: "Otwórz plik", keys: ["Ctrl+O"] },
+    { id: "save", label: "Zapisz projekt", keys: ["Ctrl+S"] },
+    { id: "save_as", label: "Zapisz projekt jako…", keys: ["Ctrl+Shift+S"] },
+    { id: "export_pes", label: "Eksport PES", keys: ["F5"] },
+    { id: "undo", label: "Cofnij", keys: ["Ctrl+Z"] },
+    { id: "redo", label: "Ponów", keys: ["Ctrl+Shift+Z"] },
+    { id: "prefs", label: "Ustawienia", keys: ["Ctrl+Comma"] },
+    { id: "fit", label: "Dopasuj widok", keys: ["Home"] },
+    { id: "selected", label: "Pokaż zaznaczony obiekt", keys: ["NumpadDecimal"] },
+    { id: "zoom_in", label: "Przybliż", keys: ["NumpadAdd"] },
+    { id: "zoom_out", label: "Oddal", keys: ["NumpadSubtract"] },
+    { id: "ratio1", label: "Skala 1:1", keys: ["Numpad1"] },
+    { id: "ratio2", label: "Skala 2:1", keys: ["Numpad2"] },
+    { id: "ratio4", label: "Skala 4:1", keys: ["Numpad4"] },
+    { id: "ratio8", label: "Skala 8:1", keys: ["Numpad8"] },
+    { id: "view_cycle", label: "Następny widok (Haft / Kolory / Oryginał)", keys: ["Tab"] },
+    { id: "split", label: "Oryginał obok haftu", keys: ["Ctrl+Space"] },
+    { id: "tool_cycle", label: "Następne narzędzie (wybór / różdżka / lasso)", keys: ["W"] },
+    { id: "tool_pick", label: "Narzędzie: wybór obiektu", keys: [] },
+    { id: "tool_wand", label: "Narzędzie: różdżka", keys: [] },
+    { id: "tool_lasso", label: "Narzędzie: lasso", keys: [] },
+    { id: "tool_pipette", label: "Narzędzie: pipeta tła", keys: ["E"] },
+    { id: "sel_all", label: "Zaznacz cały obraz", keys: ["A", "Alt+A"] },
+    { id: "sel_invert", label: "Odwróć zaznaczenie", keys: ["Ctrl+I"] },
+    { id: "hide", label: "Ukryj obiekt", keys: ["H"] },
+    { id: "hide_others", label: "Ukryj pozostałe obiekty", keys: ["Shift+H"] },
+    { id: "unhide", label: "Pokaż wszystkie obiekty", keys: ["Alt+H"] },
+    { id: "delete", label: "Usuń obiekt", keys: ["X", "Delete"] },
+  ];
+  // Nawigacja jak w Twoim Blenderze: zoom do środka widoku, kółko nieodwrócone.
+  const UI_DEFAULTS = { zoomToMouse: false, invertWheel: false, lmbPan: true };
+  const KEY_NAMES = { Comma: ",", Period: ".", NumpadDecimal: "Num .", NumpadAdd: "Num +", NumpadSubtract: "Num −",
+    Delete: "Del", Escape: "Esc", Space: "Spacja", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
+  const MOD_CODES = ["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"];
+  const combo = (e) => MOD_CODES.includes(e.code) ? null
+    : [e.ctrlKey && "Ctrl", e.shiftKey && "Shift", e.altKey && "Alt", e.code.replace(/^Key|^Digit/, "")].filter(Boolean).join("+");
+  const pretty = (c) => c.split("+").map((p) => KEY_NAMES[p] ?? p.replace(/^Numpad(\d)$/, "Num $1")).join(" + ");
   const DEFAULT_PX_MM = 96 / 25.4;
 
   let params = $state({
@@ -40,18 +80,27 @@
   let hoopIdx = $state(2);
   let preset = $state(0);
   let fabric = $state("#ffffff");
-  let source = $state(null); // { name, is_svg, image, bg_rgb }
+  let source = $state(null); // { name, is_svg, image, bg_rgb, project }
+  let projectFile = $state(null); // nazwa otwartego/zapisanego pliku .haft
   let out = $state(null);
   let aspect = $state(1);
   let selected = $state(null);
   let view = $state("stitches");
+  let tool = $state("pick"); // "pick" | "pipette" | "wand" | "lasso"
+  let selImage = $state(null); // nakładka zaznaczenia
+  let wandTol = $state(15);
   let split = $state(false); // oryginał obok haftu
   let tab = $state("wzor");
   let busy = $state(false);
   let status = $state("Gotowy.");
   let allThreads = $state([]);
   let owned = $state([]);
-  let settings = $state({ rate_per_1000: 2, base_price: 15, css_px_per_mm: null });
+  let settings = $state({ rate_per_1000: 2, base_price: 15, css_px_per_mm: null, undo_steps: 256, ui: null });
+  let showPrefs = $state(false);
+  let capture = $state(null); // id akcji czekającej na nowy skrót
+  let hoverOrig = false; // kursor nad oryginałem w trybie „Obok”
+  let vpOrig;
+  let nextStatus = null;
   let showThreads = $state(false);
   let showCalib = $state(false);
   let threadQuery = $state("");
@@ -67,6 +116,8 @@
   const oneToOne = $derived(settings.css_px_per_mm ?? DEFAULT_PX_MM);
   const obj = $derived(selected != null ? out?.objects?.[selected] : null);
   const snap = () => $state.snapshot(params);
+  const keyIndex = $derived(Object.fromEntries(Object.entries(settings.ui?.keymap ?? {}).flatMap(([id, ks]) => ks.map((k) => [k, id]))));
+  const origTool = $derived(tool === "pick" ? "pipette" : tool);
 
   // ---- kolejka wywołań backendu: po kolei, kolejne zmiany tego samego rodzaju się scalają ----
   let queue = [];
@@ -88,7 +139,8 @@
           out = r;
           aspect = r.aspect;
           if (selected != null && selected >= r.objects.length) selected = null;
-          status = r.stitches ? `Gotowe · ${r.objects.length} obiektów` : "Brak ściegów — zmniejsz tolerancję tła?";
+          status = nextStatus ?? (r.stitches ? `Gotowe · ${r.objects.length} obiektów` : "Brak ściegów — zmniejsz tolerancję tła?");
+          nextStatus = null;
         }
       } catch (e) {
         status = "Błąd: " + e;
@@ -99,12 +151,18 @@
 
   // Każda zmiana ustawień → przeliczenie (po 150 ms spokoju).
   let timer;
+  let synced = ""; // ustawienia ostatnio wysłane do backendu
   $effect(() => {
-    JSON.stringify(params);
-    if (!source) return;
+    const j = JSON.stringify(params);
+    if (!source || j === synced) return;
     clearTimeout(timer);
-    timer = setTimeout(() => enqueue("update", () => invoke("update", { params: snap() })), 150);
+    timer = setTimeout(requestUpdate, 150);
   });
+
+  function requestUpdate() {
+    synced = JSON.stringify(params);
+    enqueue("update", () => invoke("update", { params: snap() }));
+  }
 
   // ---- plik ----
   async function open(path = null) {
@@ -112,14 +170,30 @@
       const info = await invoke("open_file", { path });
       if (!info) return;
       source = info;
+      selImage = null;
+      tool = "pick";
       out = null;
       selected = null;
-      params.bg_rgb = info.bg_rgb;
       view = "stitches";
-      status = `Wczytano ${info.name}`;
-      await fitHoop();
+      const pr = info.project;
+      projectFile = pr?.file ?? null;
+      if (pr) {
+        Object.assign(params, pr.params);
+        const u = pr.ui ?? {};
+        if (u.hoopIdx != null) hoopIdx = u.hoopIdx;
+        if (u.preset != null) preset = u.preset;
+        if (u.fabric) fabric = u.fabric;
+        if (u.wandTol != null) wandTol = u.wandTol;
+        selImage = pr.overlay;
+        status = `Otwarto projekt ${pr.file}`;
+      } else {
+        params.bg_rgb = info.bg_rgb;
+        status = `Wczytano ${info.name}`;
+        await fitHoop();
+      }
       vp?.fit();
-      enqueue("update", () => invoke("update", { params: snap() }));
+      vpOrig?.fit();
+      requestUpdate();
     } catch (e) {
       status = "Nie udało się otworzyć: " + e;
     }
@@ -129,6 +203,24 @@
     if (!source) return;
     aspect = await invoke("get_aspect", { params: snap() });
     params.width_mm = Math.floor(Math.min(hoop.w - 4, (hoop.h - 4) / aspect));
+  }
+
+  // Projekt .haft — w kolejce, żeby zapisać stan po wszystkich oczekujących zmianach.
+  function saveProject(saveAs) {
+    if (!source) return;
+    const ui = { hoopIdx, preset, fabric, wandTol };
+    enqueue(`project:${Math.random()}`, async () => {
+      try {
+        const name = await invoke("save_project", { params: snap(), ui, saveAs });
+        if (name) {
+          projectFile = name;
+          status = `Zapisano projekt ${name}`;
+        }
+      } catch (e) {
+        status = "Błąd zapisu projektu: " + e;
+      }
+      return null;
+    });
   }
 
   async function save(kind) {
@@ -177,6 +269,108 @@
     status = "Wybrano kolor tła";
   }
 
+  // ---- zaznaczenie ----
+  function setTool(t) {
+    if (t !== "pick" && (!source || (source.is_svg && t !== "pipette"))) return;
+    tool = t;
+    if (t === "pick") view = view === "original" ? "stitches" : view;
+    else if (!split) view = "original";
+  }
+
+  function doSelect(op, pts = [], mode = "replace") {
+    if (!source || source.is_svg) return;
+    enqueue(`sel:${Math.random()}`, async () => {
+      const r = await invoke("select", { params: snap(), op, pts, tol: wandTol, mode });
+      selImage = r.overlay;
+      nextStatus = selImage ? "Zaznaczenie zmienione" : "Bez zaznaczenia — cały obraz";
+      return r.output;
+    });
+  }
+
+  // ---- cofanie ----
+  function doUndo(dir) {
+    if (!source) return;
+    enqueue(`undo:${Math.random()}`, async () => {
+      const r = await invoke("undo", { dir });
+      if (!r) {
+        status = dir < 0 ? "Nie ma czego cofnąć" : "Nie ma czego ponowić";
+        return null;
+      }
+      Object.assign(params, r.params);
+      synced = JSON.stringify(params);
+      selImage = r.overlay;
+      nextStatus = `${dir < 0 ? "Cofnięto" : "Ponowiono"}: ${r.label}`;
+      return r.output;
+    });
+  }
+
+  function setVisibility(fn) {
+    if (!out?.objects?.length) return;
+    const vis = out.objects.map(fn);
+    out.objects.forEach((o, i) => (o.visible = vis[i]));
+    enqueue(`vis:${Math.random()}`, () => invoke("set_visibility", { params: snap(), visible: vis }));
+  }
+
+  // ---- skróty ----
+  const target = () => (split && hoverOrig && vpOrig ? vpOrig : vp);
+  const VIEWS = ["stitches", "colors", "original"];
+  const TOOLS = ["pick", "wand", "lasso"];
+
+  function run(id) {
+    const sel = selected;
+    switch (id) {
+      case "open": return open();
+      case "save": return saveProject(false);
+      case "save_as": return saveProject(true);
+      case "export_pes": return out?.stitches && save("pes");
+      case "undo": return doUndo(-1);
+      case "redo": return doUndo(1);
+      case "prefs": return (showPrefs = !showPrefs);
+      case "fit": return target()?.fit();
+      case "selected": return target()?.viewSelected();
+      case "zoom_in": return target()?.zoomBy(1.25);
+      case "zoom_out": return target()?.zoomBy(0.8);
+      case "ratio1": case "ratio2": case "ratio4": case "ratio8": return target()?.ratio(+id.slice(5));
+      case "view_cycle": return (view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
+      case "split": return source?.image && (split = !split);
+      case "tool_cycle": {
+        const i = TOOLS.indexOf(tool);
+        return setTool(source?.is_svg ? "pick" : TOOLS[(i + 1) % TOOLS.length]);
+      }
+      case "tool_pick": return setTool("pick");
+      case "tool_wand": return setTool("wand");
+      case "tool_lasso": return setTool("lasso");
+      case "tool_pipette": return setTool("pipette");
+      case "sel_all": return selImage && doSelect("clear");
+      case "sel_invert": return doSelect("invert");
+      case "hide": return sel != null && setVisibility((o, i) => (i === sel ? false : o.visible));
+      case "hide_others": return sel != null && setVisibility((o, i) => i === sel);
+      case "unhide": return setVisibility(() => true);
+      case "delete": return sel != null && moveObj(0);
+    }
+  }
+
+  function bindKey(id, c) {
+    const km = settings.ui.keymap;
+    const other = Object.keys(km).find((k) => k !== id && km[k].includes(c));
+    if (other) {
+      km[other] = km[other].filter((k) => k !== c);
+      status = `Skrót ${pretty(c)} zabrany z: ${ACTIONS.find((a) => a.id === other).label}`;
+    }
+    if (!km[id].includes(c)) km[id] = [...km[id], c];
+    saveSettings();
+  }
+
+  function unbindKey(id, j) {
+    settings.ui.keymap[id] = settings.ui.keymap[id].filter((_, i) => i !== j);
+    saveSettings();
+  }
+
+  function resetKeys() {
+    settings.ui.keymap = Object.fromEntries(ACTIONS.map((a) => [a.id, [...a.keys]]));
+    saveSettings();
+  }
+
   // ---- nici i ustawienia ----
   function toggleOwned(code) {
     owned = owned.includes(code) ? owned.filter((c) => c !== code) : [...owned, code];
@@ -185,7 +379,7 @@
   async function closeThreads() {
     showThreads = false;
     await invoke("set_owned", { codes: $state.snapshot(owned) });
-    if (source) enqueue("update", () => invoke("update", { params: snap() }));
+    if (source) requestUpdate();
   }
 
   let settingsTimer;
@@ -205,7 +399,10 @@
       const t = await invoke("get_threads");
       allThreads = t.all;
       owned = t.owned;
-      settings = await invoke("get_settings");
+      const s = await invoke("get_settings");
+      s.ui = { ...UI_DEFAULTS, ...(s.ui ?? {}) };
+      s.ui.keymap = Object.fromEntries(ACTIONS.map((a) => [a.id, s.ui.keymap?.[a.id] ?? [...a.keys]]));
+      settings = s;
       const f = await invoke("startup_file");
       if (f) open(f);
     })();
@@ -216,14 +413,28 @@
   });
 
   function keys(e) {
-    if (e.ctrlKey && e.key.toLowerCase() === "o") {
+    if (capture) {
       e.preventDefault();
-      open();
+      if (e.code === "Escape") return (capture = null);
+      const c = combo(e);
+      if (c) {
+        bindKey(capture, c);
+        capture = null;
+      }
+      return;
     }
-    if (e.ctrlKey && e.key.toLowerCase() === "s") {
-      e.preventDefault();
-      save("pes");
+    if (e.code === "Escape") {
+      vp?.cancel();
+      vpOrig?.cancel();
     }
+    const t = e.target;
+    if ((t.tagName === "INPUT" && !["checkbox", "color", "range"].includes(t.type)) || t.tagName === "TEXTAREA") return;
+    const c = combo(e);
+    const id = c && keyIndex[c];
+    if (!id) return;
+    if ((showThreads || showCalib || showPrefs) && id !== "prefs") return;
+    e.preventDefault();
+    run(id);
   }
 
   // ---- przeciąganie granic paneli (pointer capture na samej granicy) ----
@@ -258,22 +469,29 @@
   <header class="topbar">
     <div class="brand"><Icon name="hoop" size={16} /> Haft</div>
     <button class="flat" onclick={() => open()} title="Ctrl+O"><Icon name="folder" /> Otwórz</button>
-    <button class="primary" onclick={() => save("pes")} disabled={!out?.stitches} title="Ctrl+S"><Icon name="save" /> Zapisz PES</button>
+    <button class="flat" onclick={() => saveProject(false)} disabled={!source} title="Zapisz projekt .haft (Ctrl+S) · Zapisz jako: Ctrl+Shift+S"><Icon name="save" /> Zapisz</button>
+    <button class="primary" onclick={() => save("pes")} disabled={!out?.stitches} title="Eksport do maszyny (F5)"><Icon name="file" /> Eksport PES</button>
     <button class="flat" onclick={() => save("png")} disabled={!out?.stitches}><Icon name="image" /> Podgląd PNG</button>
     <button class="flat" onclick={() => save("card")} disabled={!out?.stitches}><Icon name="file" /> Karta haftu</button>
     <div class="sep"></div>
     <button class="flat" onclick={() => (showThreads = true)}><Icon name="spool" /> Moje nici</button>
     <button class="flat" onclick={() => (showCalib = true)}><Icon name="ruler" /> Kalibracja ekranu</button>
+    <button class="flat" onclick={() => (showPrefs = true)} title="Ctrl+,"><Icon name="sliders" /> Ustawienia</button>
+    <div class="sep"></div>
+    <button class="flat" onclick={() => doUndo(-1)} disabled={!source} title="Cofnij (Ctrl+Z)"><Icon name="undo" /></button>
+    <button class="flat" onclick={() => doUndo(1)} disabled={!source} title="Ponów (Ctrl+Shift+Z)"><Icon name="redo" /></button>
     <div class="grow"></div>
     {#if busy}<div class="spinner"></div>{/if}
-    <span class="dim">{source?.name ?? ""}</span>
+    <span class="dim">{projectFile ?? source?.name ?? ""}</span>
   </header>
 
   <main>
     <!-- Narzędzia -->
     <nav class="area tools">
-      <button class="tool" class:on={view !== "original"} onclick={() => (view = "stitches")} title="Zaznacz obiekt"><Icon name="cursor" size={17} /></button>
-      <button class="tool" class:on={view === "original"} onclick={() => (view = "original")} title="Pipeta tła (widok Oryginał)" disabled={source?.is_svg}><Icon name="pipette" size={17} /></button>
+      <button class="tool" class:on={tool === "pick"} onclick={() => setTool("pick")} title="Zaznacz obiekt"><Icon name="cursor" size={17} /></button>
+      <button class="tool" class:on={tool === "pipette"} onclick={() => setTool("pipette")} title="Pipeta tła" disabled={source?.is_svg}><Icon name="pipette" size={17} /></button>
+      <button class="tool" class:on={tool === "wand"} onclick={() => setTool("wand")} title="Różdżka — zaznacz obszar do wyszycia" disabled={!source || source.is_svg}><Icon name="wand" size={17} /></button>
+      <button class="tool" class:on={tool === "lasso"} onclick={() => setTool("lasso")} title="Lasso — obrysuj obszar do wyszycia" disabled={!source || source.is_svg}><Icon name="lasso" size={17} /></button>
       <div class="tsep"></div>
       <button class="tool" onclick={() => vp?.fit()} title="Dopasuj (Home)"><Icon name="fit" size={17} /></button>
       <button class="tool txt" onclick={() => vp?.actual()} title="Rzeczywisty rozmiar">1:1</button>
@@ -297,11 +515,15 @@
       </div>
       <div class="split">
         {#if split && source?.image}
-          <Viewport out={null} view="original" {hoop} {fabric} sourceImage={source.image} {oneToOne} onsample={sample} />
+          <Viewport bind:this={vpOrig} out={null} view="original" {hoop} {fabric} sourceImage={source.image} {oneToOne} onsample={sample}
+            nav={settings.ui ?? {}} onhover={() => (hoverOrig = true)}
+            tool={origTool} {selImage} onwand={(fx, fy, m) => doSelect("wand", [[fx, fy]], m)} onlasso={(pts, m) => doSelect("lasso", pts, m)} />
           <div class="splitbar"></div>
         {/if}
         <Viewport bind:this={vp} {out} view={split && view === "original" ? "stitches" : view} {hoop} {fabric}
-          sourceImage={source?.image} {selected} {oneToOne} onpick={pick} onsample={sample} />
+          sourceImage={source?.image} {selected} {oneToOne} onpick={pick} onsample={sample}
+          nav={settings.ui ?? {}} onhover={() => (hoverOrig = false)}
+          tool={origTool} {selImage} onwand={(fx, fy, m) => doSelect("wand", [[fx, fy]], m)} onlasso={(pts, m) => doSelect("lasso", pts, m)} />
       </div>
     </section>
 
@@ -363,10 +585,22 @@
                   <div class="kv">
                     <span class="dim">Kolor tła</span>
                     <span class="row-inline"><span class="swatch" style="background:rgb({params.bg_rgb})"></span>
-                      <button class="flat" onclick={() => (view = "original")}><Icon name="pipette" size={13} /> Wskaż</button></span>
+                      <button class="flat" onclick={() => setTool("pipette")}><Icon name="pipette" size={13} /> Wskaż</button></span>
                   </div>
                   <NumField label="Tolerancja" bind:value={params.bg_tol} min={1} max={60} />
                 {/if}
+              </Panel>
+              <Panel title="Zaznaczenie">
+                <div class="dim">Wyszywany jest tylko zaznaczony obszar. Shift dodaje, Alt odejmuje.</div>
+                <div class="btns">
+                  <button class:on={tool === "wand"} onclick={() => setTool("wand")}><Icon name="wand" size={13} /> Różdżka</button>
+                  <button class:on={tool === "lasso"} onclick={() => setTool("lasso")}><Icon name="lasso" size={13} /> Lasso</button>
+                </div>
+                <NumField label="Tolerancja różdżki" bind:value={wandTol} min={1} max={60} />
+                <div class="btns">
+                  <button onclick={() => doSelect("invert")} title="Ctrl+I">Odwróć</button>
+                  <button onclick={() => doSelect("clear")} disabled={!selImage} title="A">Wyczyść</button>
+                </div>
               </Panel>
             {/if}
           {:else if tab === "material"}
@@ -460,6 +694,35 @@
           <span class="tcode">{t.code}</span>
           <span class="tname">{t.name}</span>
         </button>
+      {/each}
+    </div>
+  </Modal>
+{/if}
+
+{#if showPrefs}
+  <Modal title="Ustawienia" onclose={() => { showPrefs = false; capture = null; }} width={620}>
+    <div class="ptitle">Nawigacja</div>
+    <Check bind:checked={settings.ui.zoomToMouse} label="Zoom do kursora (zamiast do środka widoku)" onchange={saveSettings} />
+    <Check bind:checked={settings.ui.invertWheel} label="Odwróć kierunek kółka" onchange={saveSettings} />
+    <Check bind:checked={settings.ui.lmbPan} label="Przeciąganie lewym przyciskiem przesuwa widok" onchange={saveSettings} />
+    <div class="dim">Środkowy przycisk: przesuwanie · Ctrl + środkowy: zoom przeciąganiem.</div>
+    <div class="ptitle">Historia</div>
+    <NumField label="Kroki cofania" bind:value={settings.undo_steps} min={1} max={1000} onchange={saveSettings} />
+    <div class="ptitle row-inline">Skróty klawiszowe <span class="grow"></span>
+      <button class="flat" onclick={resetKeys}>Przywróć domyślne (Blender)</button></div>
+    <div class="dim">Kliknij skrót, żeby go usunąć. „+” i naciśnij klawisze, żeby dodać (Esc anuluje).</div>
+    <div class="keys">
+      {#each ACTIONS as a}
+        <div class="krow">
+          <span>{a.label}</span>
+          <span class="kbtns">
+            {#each settings.ui.keymap[a.id] as k, j}
+              <button class="key" onclick={() => unbindKey(a.id, j)} title="Usuń skrót">{pretty(k)}</button>
+            {/each}
+            <button class="flat key" class:on={capture === a.id} onclick={() => (capture = capture === a.id ? null : a.id)}>
+              {capture === a.id ? "Naciśnij klawisze…" : "+"}</button>
+          </span>
+        </div>
       {/each}
     </div>
   </Modal>
@@ -572,7 +835,8 @@
     width: 2px;
     background: var(--widget-dark);
   }
-  .flat.on {
+  .flat.on,
+  .btns button.on {
     background: var(--accent);
   }
   .seg {
@@ -727,6 +991,37 @@
     background: #8a3a3a;
     padding: 4px 8px;
     border-radius: var(--radius);
+  }
+  .ptitle {
+    font-weight: 600;
+    margin-top: 6px;
+  }
+  .keys {
+    max-height: 340px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .krow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px;
+    border-radius: var(--radius);
+  }
+  .krow:hover {
+    background: var(--widget-dark);
+  }
+  .kbtns {
+    display: flex;
+    gap: 4px;
+  }
+  .key {
+    min-width: 28px;
+    padding: 2px 8px;
+    font-size: 12px;
   }
   .btns {
     display: flex;

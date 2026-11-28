@@ -1,6 +1,7 @@
 <script>
   // Płótno w milimetrach: tamborek z materiałem, ściegi rysowane wektorowo (ostre przy każdym zoomie).
-  // Kółko = zoom wokół kursora, przeciąganie = przesuwanie, klik = wybór obiektu, Home = dopasuj.
+  // Nawigacja jak w Blenderze: kółko = zoom, środkowy = przesuwanie, Ctrl+środkowy = zoom przeciąganiem.
+  // Haft i oryginał mają osobny zoom/przesunięcie (oryginał w pikselach podglądu).
   import Icon from "./Icon.svelte";
 
   let {
@@ -13,27 +14,41 @@
     oneToOne, // px CSS na mm przy skali 1:1
     onpick, // (xmm, ymm)
     onsample, // (fx, fy) – ułamki oryginału
+    tool = "pipette", // na oryginale: "pipette" | "wand" | "lasso"
+    selImage, // data URL nakładki zaznaczenia
+    onwand, // (fx, fy, mode)
+    onlasso, // ([[fx, fy]…], mode)
+    nav = {}, // { zoomToMouse, invertWheel, lmbPan }
+    onhover, // () – kursor wszedł nad ten widok
   } = $props();
 
   let canvas;
   let wrap;
   let w = $state(800);
   let h = $state(600);
-  let zoom = $state(null); // px/mm; null = dopasuj
-  let pan = $state({ x: 0, y: 0 });
+  // Widok: zoom (px na jednostkę; null = dopasuj) i przesunięcie, osobno dla haftu i oryginału.
+  let navs = $state({ hoop: { zoom: null, pan: { x: 0, y: 0 } }, orig: { zoom: null, pan: { x: 0, y: 0 } } });
+  const isOrig = $derived(view === "original");
+  const cur = $derived(navs[isOrig ? "orig" : "hoop"]);
   let paths = [];
   let flatImg = $state(null);
   let srcImg = $state(null);
+  let selImg = $state(null);
+  let lasso = null; // punkty lasso w trakcie rysowania (ułamki)
 
-  const fitZoom = $derived(Math.min((w - 40) / hoop.w, (h - 40) / hoop.h));
-  const scale = $derived(zoom ?? fitZoom);
-  const center = $derived({ x: w / 2 + pan.x, y: h / 2 + pan.y });
+  const fitZoom = $derived(isOrig
+    ? (srcImg ? Math.min((w - 40) / srcImg.width, (h - 40) / srcImg.height) : 1)
+    : Math.min((w - 40) / hoop.w, (h - 40) / hoop.h));
+  const scale = $derived(cur.zoom ?? fitZoom);
+  const center = $derived({ x: w / 2 + cur.pan.x, y: h / 2 + cur.pan.y });
   const dc = $derived.by(() => {
     const objs = out?.objects?.filter((o) => o.visible) ?? [];
     if (!objs.length) return { x: 0, y: 0 };
     const b = objs.reduce((a, o) => [Math.min(a[0], o.bbox[0]), Math.min(a[1], o.bbox[1]), Math.max(a[2], o.bbox[2]), Math.max(a[3], o.bbox[3])], [1e9, 1e9, -1e9, -1e9]);
     return { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 };
   });
+  // Punkt świata pokazywany na środku (mm albo piksele oryginału).
+  const wc = $derived(isOrig ? (srcImg ? { x: srcImg.width / 2, y: srcImg.height / 2 } : { x: 0, y: 0 }) : dc);
 
   // Ściegi → Path2D (w mm), przeliczane tylko przy nowych danych.
   $effect(() => {
@@ -69,8 +84,15 @@
   });
 
   $effect(() => {
+    if (!selImage) return (selImg = null);
+    const img = new Image();
+    img.onload = () => (selImg = img);
+    img.src = selImage;
+  });
+
+  $effect(() => {
     // Zależności rysowania.
-    void [w, h, scale, center, view, fabric, selected, flatImg, srcImg, hoop, dc];
+    void [w, h, scale, center, view, fabric, selected, flatImg, srcImg, selImg, hoop, dc];
     draw();
   });
 
@@ -85,9 +107,7 @@
 
   function origRect() {
     if (!srcImg) return null;
-    const s = Math.min((w - 40) / srcImg.width, (h - 40) / srcImg.height);
-    const rw = srcImg.width * s, rh = srcImg.height * s;
-    return { x: (w - rw) / 2, y: (h - rh) / 2, w: rw, h: rh };
+    return { x: center.x - wc.x * scale, y: center.y - wc.y * scale, w: srcImg.width * scale, h: srcImg.height * scale };
   }
 
   function draw() {
@@ -105,7 +125,20 @@
 
     if (view === "original") {
       const r = origRect();
-      if (r) ctx.drawImage(srcImg, r.x, r.y, r.w, r.h);
+      if (!r) return;
+      ctx.imageSmoothingEnabled = scale < 2;
+      ctx.drawImage(srcImg, r.x, r.y, r.w, r.h);
+      if (selImg) ctx.drawImage(selImg, r.x, r.y, r.w, r.h);
+      if (lasso) {
+        ctx.beginPath();
+        for (const [fx, fy] of lasso) ctx.lineTo(r.x + fx * r.w, r.y + fy * r.h);
+        ctx.closePath();
+        ctx.fillStyle = "#ffa03322";
+        ctx.fill();
+        ctx.strokeStyle = "#ffa033";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       return;
     }
 
@@ -194,63 +227,126 @@
   }
 
   // ---- interakcja ----
-  let drag = null;
+  let drag = $state(null);
+
+  const pos = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const toWorld = (mx, my) => [(mx - center.x) / scale + wc.x, (my - center.y) / scale + wc.y];
+
+  // Ustawia zoom tak, żeby punkt ekranu (mx, my) został w miejscu.
+  function setZoom(z, mx = w / 2, my = h / 2) {
+    z = Math.max(fitZoom * 0.2, Math.min(fitZoom * 64, z));
+    const [wx, wy] = toWorld(mx, my);
+    cur.pan = { x: mx - (wx - wc.x) * z - w / 2, y: my - (wy - wc.y) * z - h / 2 };
+    cur.zoom = z;
+  }
 
   function wheel(e) {
     e.preventDefault();
-    if (view === "original") return;
-    const r = canvas.getBoundingClientRect();
-    const mx = e.clientX - r.left, my = e.clientY - r.top;
-    const z = Math.max(0.5, Math.min(80, scale * Math.exp(-e.deltaY * 0.0015)));
-    const mmx = (mx - center.x) / scale + dc.x, mmy = (my - center.y) / scale + dc.y;
-    pan = { x: mx - (mmx - dc.x) * z - w / 2, y: my - (mmy - dc.y) * z - h / 2 };
-    zoom = z;
+    const [mx, my] = nav.zoomToMouse ? pos(e) : [w / 2, h / 2];
+    setZoom(scale * Math.exp(-e.deltaY * 0.0015 * (nav.invertWheel ? -1 : 1)), mx, my);
   }
 
   function down(e) {
     canvas.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y, moved: false, button: e.button };
+    const lassoing = isOrig && tool === "lasso" && e.button === 0;
+    const mode = e.button === 1 ? (e.ctrlKey ? "zoom" : "pan")
+      : lassoing ? "lasso"
+      : e.button === 0 && nav.lmbPan !== false ? "pan" : "click";
+    const [mx, my] = pos(e);
+    drag = { x: e.clientX, y: e.clientY, pan: { ...cur.pan }, z0: scale, at: nav.zoomToMouse ? [mx, my] : [w / 2, h / 2], moved: false, button: e.button, mode };
+    if (lassoing) lasso = [frac(e)];
   }
+
+  // Punkt kursora jako ułamek oryginału.
+  function frac(e) {
+    const [mx, my] = pos(e), o = origRect();
+    return o ? [(mx - o.x) / o.w, (my - o.y) / o.h] : [0, 0];
+  }
+
+  // Shift = dodaj, Alt/Ctrl = odejmij.
+  const selMode = (e) => (e.shiftKey ? "add" : e.altKey || e.ctrlKey ? "sub" : "replace");
 
   function move(e) {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.hypot(dx, dy) > 3) drag.moved = true;
-    if (drag.moved && view !== "original") pan = { x: drag.px + dx, y: drag.py + dy };
+    if (!drag.moved) return;
+    if (drag.mode === "pan") cur.pan = { x: drag.pan.x + dx, y: drag.pan.y + dy };
+    else if (drag.mode === "zoom") {
+      // Zoom liczony od stanu z początku przeciągania.
+      cur.pan = { ...drag.pan };
+      cur.zoom = drag.z0;
+      setZoom(drag.z0 * Math.exp(-dy * 0.008), ...drag.at);
+    } else if (lasso) {
+      lasso.push(frac(e));
+      draw();
+    }
   }
 
   function up(e) {
+    if (lasso) {
+      if (drag?.moved && lasso.length >= 3) onlasso?.(lasso, selMode(e));
+      lasso = null;
+      draw();
+    }
     if (drag && !drag.moved && drag.button === 0) {
-      const r = canvas.getBoundingClientRect();
-      const mx = e.clientX - r.left, my = e.clientY - r.top;
-      if (view === "original") {
-        const o = origRect();
-        if (o) onsample?.((mx - o.x) / o.w, (my - o.y) / o.h);
+      if (isOrig) {
+        const [fx, fy] = frac(e);
+        const inside = fx >= 0 && fy >= 0 && fx <= 1 && fy <= 1;
+        if (inside && tool === "wand") onwand?.(fx, fy, selMode(e));
+        else if (inside && tool === "pipette") onsample?.(fx, fy);
       } else {
-        onpick?.((mx - center.x) / scale + dc.x, (my - center.y) / scale + dc.y);
+        onpick?.(...toWorld(...pos(e)));
       }
     }
     drag = null;
   }
 
   export function fit() {
-    zoom = null;
-    pan = { x: 0, y: 0 };
+    cur.zoom = null;
+    cur.pan = { x: 0, y: 0 };
+  }
+
+  /// Zoom n:1 (haft: względem skali 1:1 z kalibracji; oryginał: piksele podglądu).
+  export function ratio(n) {
+    cur.zoom = (isOrig ? 1 : oneToOne) * n;
+    cur.pan = { x: 0, y: 0 };
   }
 
   export function actual() {
-    zoom = oneToOne;
-    pan = { x: 0, y: 0 };
+    ratio(1);
   }
 
-  const zoomPct = $derived(Math.round((scale / oneToOne) * 100));
+  export function zoomBy(f) {
+    setZoom(scale * f);
+  }
+
+  /// Pokaż zaznaczony obiekt na środku (oryginał: dopasuj).
+  export function viewSelected() {
+    const o = selected != null ? out?.objects?.[selected] : null;
+    if (isOrig || !o) return fit();
+    const [x0, y0, x1, y1] = o.bbox;
+    const z = Math.max(fitZoom * 0.2, Math.min(fitZoom * 64, Math.min((w - 80) / (x1 - x0 || 1), (h - 80) / (y1 - y0 || 1))));
+    cur.zoom = z;
+    cur.pan = { x: -((x0 + x1) / 2 - wc.x) * z, y: -((y0 + y1) / 2 - wc.y) * z };
+  }
+
+  export function cancel() {
+    lasso = null;
+    drag = null;
+    draw();
+  }
+
+  const zoomPct = $derived(Math.round((scale / (isOrig ? 1 : oneToOne)) * 100));
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Home") fit(); }} />
-
-<div class="vp" bind:this={wrap}>
+<div class="vp" bind:this={wrap} onpointerenter={() => onhover?.()} role="presentation">
   <canvas bind:this={canvas} style="width:{w}px;height:{h}px" onwheel={wheel} onpointerdown={down} onpointermove={move}
-    onpointerup={up} oncontextmenu={(e) => e.preventDefault()} class:pick={view === "original"}></canvas>
+    onpointerup={up} oncontextmenu={(e) => e.preventDefault()} class:pick={isOrig && tool !== "pick"}
+    class:panning={drag?.mode === "pan" && drag.moved}></canvas>
   <div class="overlay">
     <div>{view === "stitches" ? "Haft" : view === "colors" ? "Kolory" : "Oryginał"}</div>
     {#if view !== "original"}
@@ -262,7 +358,10 @@
     {:else if !sourceImage}
       <div class="dim">Brak obrazu</div>
     {:else}
-      <div class="dim">Kliknij tło, żeby go nie wyszywać</div>
+      <div class="dim">Skala {zoomPct}%</div>
+      <div class="dim">{tool === "wand" ? "Różdżka: kliknij obszar · Shift dodaj · Alt odejmij"
+        : tool === "lasso" ? "Lasso: obrysuj obszar · Shift dodaj · Alt odejmij"
+        : "Kliknij tło, żeby go nie wyszywać"}</div>
     {/if}
   </div>
   {#if !sourceImage}
@@ -289,7 +388,7 @@
     display: block;
     cursor: grab;
   }
-  canvas:active {
+  canvas.panning {
     cursor: grabbing;
   }
   canvas.pick {

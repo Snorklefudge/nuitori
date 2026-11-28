@@ -1,6 +1,6 @@
 //! Nici: paleta Madeira Polyneon (.gpl z Ink/Stitch), paleta Brother PEC i dobór najbliższego koloru.
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Thread {
     pub rgb: [u8; 3],
     pub name: String,
