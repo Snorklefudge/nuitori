@@ -62,6 +62,8 @@ fn main() {
         _ => {}
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(api::AppState::new())
         .invoke_handler(tauri::generate_handler![
             api::open_file,

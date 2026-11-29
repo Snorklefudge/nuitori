@@ -16,6 +16,8 @@
   import ThreadsModal from "./lib/ThreadsModal.svelte";
   import PrefsModal from "./lib/PrefsModal.svelte";
   import SupportModal from "./lib/SupportModal.svelte";
+  import UpdateModal from "./lib/UpdateModal.svelte";
+  import { check, type Update } from "@tauri-apps/plugin-updater";
   import CalibModal from "./lib/CalibModal.svelte";
   import * as C from "./lib/curves.ts";
   import type { Params, Source, Output, TextSpec, Thread, Settings, MenuItem, Pt, AddResult, SelResult, EditResult, UndoResult, ThreadsInfo, Vector, RGB, ObjPatch, EditObj, Obj } from "./lib/types.ts";
@@ -61,6 +63,17 @@
   let settings = $state<Settings>({ rate_per_1000: 2, base_price: 15, css_px_per_mm: null, undo_steps: 256, ui: { ...UI_DEFAULTS, keymap: {} } });
   let showPrefs = $state(false);
   let showSupport = $state(false);
+  let update = $state<Update | null>(null);
+  /// Sprawdza GitHub Releases; `quiet` = przy starcie, bez komunikatu gdy brak nowej wersji / brak sieci.
+  async function checkUpdate(quiet = false) {
+    try {
+      const u = await check();
+      if (u) update = u;
+      else if (!quiet) status = t("Masz najnowszą wersję");
+    } catch (e) {
+      if (!quiet) status = t("Nie udało się sprawdzić aktualizacji: {0}", String(e));
+    }
+  }
   let capture = $state<string | null>(null); // id akcji czekającej na nowy skrót
   let hoverOrig = false; // kursor nad oryginałem w trybie „Obok”
   let vpOrig = $state<Viewport | undefined>();
@@ -648,6 +661,7 @@
       settings = s;
       // Okno wsparcia jak w Fork: od 3. uruchomienia co 5 uruchomień, aż ktoś kliknie „Już wspieram”.
       const n = (s.ui.launches = (s.ui.launches ?? 0) + 1);
+      checkUpdate(true);
       saveSettings();
       if (!s.ui.supported && n >= 3 && (n - 3) % 5 === 0) setTimeout(() => (showSupport = true), 1500);
       const f = await invoke<string | null>("startup_file");
@@ -705,7 +719,7 @@
     const c = combo(e);
     const id = c && ((editMode && keyIndex.edit[c]) || keyIndex.global[c]);
     if (!id) return;
-    if ((showThreads || showCalib || showPrefs || showSupport) && id !== "prefs") return;
+    if ((showThreads || showCalib || showPrefs || showSupport || update) && id !== "prefs") return;
     e.preventDefault();
     run(id);
   }
@@ -733,7 +747,7 @@
 <div class="app">
   <!-- Górny pasek -->
   <TopBar {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1}
-    bind:showDensity bind:showThreads bind:showCalib bind:showPrefs bind:showSupport />
+    bind:showDensity bind:showThreads bind:showCalib bind:showPrefs bind:showSupport {checkUpdate} />
 
   <main>
     <!-- Narzędzia -->
@@ -831,7 +845,9 @@
   <ContextMenu {...ctxMenu} onclose={() => (ctxMenu = null)} />
 {/if}
 
-{#if showSupport}
+{#if update}
+  <UpdateModal bind:update />
+{:else if showSupport}
   <SupportModal {saveSettings} bind:settings bind:showSupport />
 {/if}
 

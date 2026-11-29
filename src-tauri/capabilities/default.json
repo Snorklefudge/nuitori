@@ -1,5 +1,12 @@
 {
   "identifier": "default",
-  "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy"]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-destroy",
+    "updater:default",
+    "process:allow-restart"
+  ]
 }

@@ -3,11 +3,11 @@
   import Icon from "./Icon.svelte";
   import Popup from "./Popup.svelte";
   import type { Source, Output } from "./types.ts";
-  let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, key1,
+  let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, key1, checkUpdate,
     showDensity = $bindable(), showThreads = $bindable(), showCalib = $bindable(), showPrefs = $bindable(), showSupport = $bindable() }: {
     source: Source | null; out: Output | null; projectFile: string | null; busy: boolean; noRaster: boolean;
     open: (path?: string | null, blank?: boolean, imp?: boolean) => void; saveProject: (saveAs: boolean) => void;
-    save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; key1: (id: string) => string;
+    save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; key1: (id: string) => string; checkUpdate: (quiet?: boolean) => void;
     showDensity: boolean; showThreads: boolean; showCalib: boolean; showPrefs: boolean; showSupport: boolean;
   } = $props();
   let fileMenu = $state(false), editMenu = $state(false);
@@ -54,6 +54,7 @@
         item(t("Kalibracja ekranu…"), "", () => (showCalib = true)),
         item(t("Ustawienia…"), "Ctrl ,", () => (showPrefs = true)),
         null,
+        item(t("Sprawdź aktualizacje"), "", () => checkUpdate()),
         item("♥ " + t("Wesprzyj Nuitori…"), "", () => (showSupport = true)),
       ] as it}
         {#if it}
