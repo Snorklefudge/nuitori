@@ -1303,3 +1303,20 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
 pub fn startup_file() -> Option<String> {
     std::env::args().nth(1).filter(|a| !a.starts_with("--"))
 }
+
+/// Otwiera stronę w przeglądarce. Tylko stałe adresy (bez dowolnych URL z interfejsu).
+#[tauri::command]
+pub async fn open_link(which: String) -> Res<()> {
+    let url = match which.as_str() {
+        "sponsors" => "https://github.com/sponsors/Snorklefudge",
+        "repo" => "https://github.com/Snorklefudge/nuitori",
+        _ => return Err("nieznany link".into()),
+    };
+    #[cfg(windows)]
+    let cmd = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let cmd = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let cmd = std::process::Command::new("xdg-open").arg(url).spawn();
+    cmd.map(|_| ()).map_err(|e| e.to_string())
+}

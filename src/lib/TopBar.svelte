@@ -4,11 +4,11 @@
   import Popup from "./Popup.svelte";
   import type { Source, Output } from "./types.ts";
   let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, key1,
-    showDensity = $bindable(), showThreads = $bindable(), showCalib = $bindable(), showPrefs = $bindable() }: {
+    showDensity = $bindable(), showThreads = $bindable(), showCalib = $bindable(), showPrefs = $bindable(), showSupport = $bindable() }: {
     source: Source | null; out: Output | null; projectFile: string | null; busy: boolean; noRaster: boolean;
     open: (path?: string | null, blank?: boolean, imp?: boolean) => void; saveProject: (saveAs: boolean) => void;
     save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; key1: (id: string) => string;
-    showDensity: boolean; showThreads: boolean; showCalib: boolean; showPrefs: boolean;
+    showDensity: boolean; showThreads: boolean; showCalib: boolean; showPrefs: boolean; showSupport: boolean;
   } = $props();
   let fileMenu = $state(false), editMenu = $state(false);
   let fileBtn: HTMLElement | undefined = $state(), editBtn: HTMLElement | undefined = $state();
@@ -53,6 +53,8 @@
         item(t("Moje nici…"), "", () => (showThreads = true)),
         item(t("Kalibracja ekranu…"), "", () => (showCalib = true)),
         item(t("Ustawienia…"), "Ctrl ,", () => (showPrefs = true)),
+        null,
+        item("♥ " + t("Wesprzyj Nuitori…"), "", () => (showSupport = true)),
       ] as it}
         {#if it}
           <button class="flat mitem" disabled={it.dis} onclick={() => { editMenu = false; it.fn(); }}><span>{it.label}</span><span class="dim small">{it.key}</span></button>

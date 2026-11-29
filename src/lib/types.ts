@@ -48,6 +48,7 @@ export interface Source { name: string; is_svg: boolean; image: string; bg_rgb: 
 export interface UiSettings {
   zoomToMouse: boolean; invertWheel: boolean; lmbPan: boolean; editAfterDraw: boolean;
   palette: "owned" | "all"; currency?: string; keymap: Record<string, string[]>; keymapVer?: number;
+  launches?: number; supported?: boolean; // okno wsparcia
 }
 
 export interface Settings {

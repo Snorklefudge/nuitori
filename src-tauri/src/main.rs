@@ -94,6 +94,7 @@ fn main() {
             api::set_settings,
             api::save,
             api::startup_file,
+            api::open_link,
         ])
         .run(tauri::generate_context!())
         .expect("start aplikacji");

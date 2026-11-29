@@ -86,6 +86,9 @@ const EN = {
   Plik: "File", Edycja: "Edit", "Otwórz…": "Open…", "Eksport PES (maszyna)": "Export PES (machine)", "Podgląd haftu PNG": "Stitch preview PNG",
   "Oryginał PNG bez tła": "Original PNG without background", "Karta haftu (TXT)": "Embroidery card (TXT)",
   "Wypal obraz do edytowalnych obiektów": "Bake image to editable objects", "Moje nici…": "My threads…", "Kalibracja ekranu…": "Screen calibration…",
+  "Wesprzyj Nuitori": "Support Nuitori", "Wesprzyj Nuitori…": "Support Nuitori…", Wesprzyj: "Support", "Już wspieram": "I already support", "Nie teraz": "Not now",
+  "Nuitori jest darmowe i zostanie darmowe — bez subskrypcji i płatnych funkcji.": "Nuitori is free and will stay free — no subscription, no paid features.",
+  "Jeśli program Ci się przydaje, możesz dobrowolnie wesprzeć jego rozwój. Każda kwota pomaga.": "If it is useful to you, you can support its development. Any amount helps.",
   "Ustawienia…": "Settings…", "Cofnij (Ctrl+Z)": "Undo (Ctrl+Z)", "Ponów (Ctrl+Shift+Z)": "Redo (Ctrl+Shift+Z)", "Moje nici": "My threads",
   "Eksport do maszyny (F5)": "Export to machine (F5)",
   // narzędzia

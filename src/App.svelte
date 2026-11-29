@@ -15,6 +15,7 @@
   import Palette from "./lib/Palette.svelte";
   import ThreadsModal from "./lib/ThreadsModal.svelte";
   import PrefsModal from "./lib/PrefsModal.svelte";
+  import SupportModal from "./lib/SupportModal.svelte";
   import CalibModal from "./lib/CalibModal.svelte";
   import * as C from "./lib/curves.ts";
   import type { Params, Source, Output, TextSpec, Thread, Settings, MenuItem, Pt, AddResult, SelResult, EditResult, UndoResult, ThreadsInfo, Vector, RGB, ObjPatch, EditObj, Obj } from "./lib/types.ts";
@@ -59,6 +60,7 @@
   let owned = $state<string[]>([]);
   let settings = $state<Settings>({ rate_per_1000: 2, base_price: 15, css_px_per_mm: null, undo_steps: 256, ui: { ...UI_DEFAULTS, keymap: {} } });
   let showPrefs = $state(false);
+  let showSupport = $state(false);
   let capture = $state<string | null>(null); // id akcji czekającej na nowy skrót
   let hoverOrig = false; // kursor nad oryginałem w trybie „Obok”
   let vpOrig = $state<Viewport | undefined>();
@@ -644,6 +646,10 @@
       }
       s.ui.keymap = Object.fromEntries(ACTIONS.map((a) => [a.id, km0[a.id] ?? [...a.keys]]));
       settings = s;
+      // Okno wsparcia jak w Fork: od 3. uruchomienia co 5 uruchomień, aż ktoś kliknie „Już wspieram”.
+      const n = (s.ui.launches = (s.ui.launches ?? 0) + 1);
+      saveSettings();
+      if (!s.ui.supported && n >= 3 && (n - 3) % 5 === 0) setTimeout(() => (showSupport = true), 1500);
       const f = await invoke<string | null>("startup_file");
       if (f) open(f);
     })();
@@ -699,7 +705,7 @@
     const c = combo(e);
     const id = c && ((editMode && keyIndex.edit[c]) || keyIndex.global[c]);
     if (!id) return;
-    if ((showThreads || showCalib || showPrefs) && id !== "prefs") return;
+    if ((showThreads || showCalib || showPrefs || showSupport) && id !== "prefs") return;
     e.preventDefault();
     run(id);
   }
@@ -727,7 +733,7 @@
 <div class="app">
   <!-- Górny pasek -->
   <TopBar {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1}
-    bind:showDensity bind:showThreads bind:showCalib bind:showPrefs />
+    bind:showDensity bind:showThreads bind:showCalib bind:showPrefs bind:showSupport />
 
   <main>
     <!-- Narzędzia -->
@@ -823,6 +829,10 @@
 
 {#if ctxMenu}
   <ContextMenu {...ctxMenu} onclose={() => (ctxMenu = null)} />
+{/if}
+
+{#if showSupport}
+  <SupportModal {saveSettings} bind:settings bind:showSupport />
 {/if}
 
 {#if showCalib}
