@@ -1,8 +1,15 @@
-<script>
+<script lang="ts">
+  import { t, tb } from "./i18n.ts";
   // Płótno w milimetrach: tamborek z materiałem, ściegi rysowane wektorowo (ostre przy każdym zoomie).
   // Nawigacja jak w Blenderze: kółko = zoom, środkowy = przesuwanie, Ctrl+środkowy = zoom przeciąganiem.
   // Haft i oryginał mają osobny zoom/przesunięcie (oryginał w pikselach podglądu).
   import Icon from "./Icon.svelte";
+  import { CurveEditor, shapePath } from "./editor.ts";
+  import * as C from "./curves.ts";
+  import { dashRect } from "./editor.ts";
+  import type { EditorState } from "./editor.ts";
+  import type { Output, Hoop, Pt, Vector, EditObj, UiSettings } from "./types.ts";
+  type Frac = [number, number]; // punkt jako ułamek szerokości / wysokości oryginału
 
   let {
     out, // wynik z backendu (blocks, flat, objects…)
@@ -22,43 +29,83 @@
     onbrush, // ([[fx, fy]…]) – pociągnięcie gumką
     drawWidth = 3, // szerokość satyny przy rysowaniu, mm
     ondraw, // (kind, [[xmm, ymm]…]) – zakończony rysunek
+    editObj = null, // { index, vector } – zaznaczony obiekt wektorowy
+    editMode = false, // Edit Mode (punkty) zamiast Object Mode
+    onvector, // (index, vector) – zmieniony kształt
+    onedit, // (stan edytora) – dla paska narzędzi
+    oncontext, // (x, y) – PPM w Edit Mode (menu)
+    shape = "pen", // wypełnienie: "pen" | "rect" | "ellipse"
+    ontext, // (xmm, ymm) – klik narzędziem Tekst
+    density = null, // { cells: [[x, y, poziom 1|2]…] } – mapa za gęstych miejsc (mm)
+    onmove, // (index, dx, dy) – obiekt przeciągnięty lewym przyciskiem (Object Mode)
+    onmoveimage, // (dx, dy) – przeciągnięty obraz (obiekty Oryginału razem)
+    blank = false, // pusty projekt (bez obrazu)
     nav = {}, // { zoomToMouse, invertWheel, lmbPan }
     onhover, // () – kursor wszedł nad ten widok
+  }: {
+    out: Output | null; view: string; hoop: Hoop; fabric: string; sourceImage?: string | null; selected?: number | null;
+    oneToOne: number; onpick?: (x: number, y: number) => void; onsample?: (fx: number, fy: number) => void;
+    tool?: string; selImage?: string | null; onwand?: (fx: number, fy: number, mode: string) => void;
+    onlasso?: (pts: Frac[], mode: string) => void; brush?: number; onbrush?: (pts: Frac[]) => void; drawWidth?: number;
+    ondraw?: (kind: string, v: { pts: Pt[]; handles: number[][]; types: number[][]; rail?: unknown }) => void;
+    editObj?: EditObj | null; editMode?: boolean; onvector?: (index: number, v: Vector) => void;
+    onedit?: (st: EditorState) => void; oncontext?: (x: number, y: number) => void; shape?: string;
+    ontext?: (x: number, y: number) => void; density?: { cells: [number, number, number][] } | null;
+    onmove?: (index: number, dx: number, dy: number) => void; onmoveimage?: (dx: number, dy: number) => void;
+    blank?: boolean; nav?: Partial<UiSettings>; onhover?: () => void;
   } = $props();
 
-  let canvas;
-  let wrap;
+  let canvas: HTMLCanvasElement;
+  let wrap: HTMLElement;
   let w = $state(800);
   let h = $state(600);
   // Widok: zoom (px na jednostkę; null = dopasuj) i przesunięcie, osobno dla haftu i oryginału.
-  let navs = $state({ hoop: { zoom: null, pan: { x: 0, y: 0 } }, orig: { zoom: null, pan: { x: 0, y: 0 } } });
+  let navs = $state<Record<"hoop" | "orig", { zoom: number | null; pan: { x: number; y: number } }>>({ hoop: { zoom: null, pan: { x: 0, y: 0 } }, orig: { zoom: null, pan: { x: 0, y: 0 } } });
   const isOrig = $derived(view === "original");
   const cur = $derived(navs[isOrig ? "orig" : "hoop"]);
-  let paths = [];
-  let flatImg = $state(null);
-  let srcImg = $state(null);
-  let selImg = $state(null);
-  let lasso = null; // punkty lasso w trakcie rysowania (ułamki)
-  let stroke = null; // pociągnięcie gumką w trakcie (ułamki)
-  let hoverPt = null; // kursor nad oryginałem (px ekranu) — podgląd pędzla
-  let checker = null;
-  let draft = null; // rysowany obiekt: punkty w mm
-  let hoverMm = null; // kursor nad haftem (mm) — podgląd następnego odcinka
+  let paths: { p: Path2D; base: string; light: string }[] = [];
+  let flatImg = $state<HTMLImageElement | null>(null);
+  let srcImg = $state<HTMLImageElement | null>(null);
+  let selImg = $state<HTMLImageElement | null>(null);
+  let lasso: Frac[] | null = null; // punkty lasso w trakcie rysowania (ułamki)
+  let stroke: Frac[] | null = null; // pociągnięcie gumką w trakcie (ułamki)
+  let hoverPt: Pt | null = null; // kursor nad oryginałem (px ekranu) — podgląd pędzla
+  let checker: CanvasPattern | null = null;
+  let draft: any = null; // rysowany obiekt: { pts (mm), handles, types }
+  let penDrag: any = null; // przeciąganie uchwytu ostatniego punktu przy rysowaniu
+  let hoverMm: Pt | null = null; // kursor nad haftem (mm) — podgląd następnego odcinka
   let lastClick = { t: 0, x: 0, y: 0 };
-  let grabbing = null; // { bbox, start: [mm], at: [mm], done } — przesuwanie obiektu (G)
-  const isDraw = $derived(!isOrig && ["running", "satin", "fill"].includes(tool));
+  let grabbing: any = null; // { bbox, start: [mm], at: [mm], done } — przesuwanie obiektu (G)
+  let prim: any = null; // prostokąt / elipsa w trakcie przeciągania: { a, b (mm), v }
+  let moveDrag: any = null; // przeciąganie obiektu lewym: { index, x, y, start (mm), moved, ed }
+  const isDraw = $derived(!isOrig && ["running", "satin", "rails", "fill"].includes(tool));
+  // Edycja krzywej (Object / Edit Mode) — logika w editor.js, tu tylko podpięcie do płótna.
+  let edInfo = $state<string | null>(null);
+  const ed = new CurveEditor({
+    commit: (v) => onvector?.(ed.index!, v),
+    redraw: () => draw(),
+    notify: (st) => {
+      edInfo = st.info;
+      onedit?.(st);
+    },
+  });
+  const edOn = $derived(!isOrig && tool === "pick" && !!editObj);
+  $effect(() => {
+    ed.attach(edOn ? editObj!.index : null, edOn ? editObj!.vector : null, editMode ? "edit" : "object");
+    draw();
+  });
+  let mouse: Pt = [0, 0]; // ostatnia pozycja kursora (px)
+  let inside = false; // kursor nad płótnem
+  let noCtx = false; // PPM użyty do anulowania / zakończenia — bez menu
+  const vw = () => ({ pos, toWorld, toScreen, scale, w, h });
 
   const fitZoom = $derived(isOrig
     ? (srcImg ? Math.min((w - 40) / srcImg.width, (h - 40) / srcImg.height) : 1)
     : Math.min((w - 40) / hoop.w, (h - 40) / hoop.h));
   const scale = $derived(cur.zoom ?? fitZoom);
   const center = $derived({ x: w / 2 + cur.pan.x, y: h / 2 + cur.pan.y });
-  const dc = $derived.by(() => {
-    const objs = out?.objects?.filter((o) => o.visible) ?? [];
-    if (!objs.length) return { x: 0, y: 0 };
-    const b = objs.reduce((a, o) => [Math.min(a[0], o.bbox[0]), Math.min(a[1], o.bbox[1]), Math.max(a[2], o.bbox[2]), Math.max(a[3], o.bbox[3])], [1e9, 1e9, -1e9, -1e9]);
-    return { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 };
-  });
+  // Środek tamborka = (0, 0) w mm — widok nie skacze, gdy zmienia się zawartość wzoru.
+  const dc = { x: 0, y: 0 };
   // Punkt świata pokazywany na środku (mm albo piksele oryginału).
   const wc = $derived(isOrig ? (srcImg ? { x: srcImg.width / 2, y: srcImg.height / 2 } : { x: 0, y: 0 }) : dc);
 
@@ -82,21 +129,30 @@
 
   $effect(() => {
     const url = out?.flat?.url;
-    if (!url) return (flatImg = null);
+    if (!url) {
+      flatImg = null;
+      return;
+    }
     const img = new Image();
     img.onload = () => (flatImg = img);
     img.src = url;
   });
 
   $effect(() => {
-    if (!sourceImage) return (srcImg = null);
+    if (!sourceImage) {
+      srcImg = null;
+      return;
+    }
     const img = new Image();
     img.onload = () => (srcImg = img);
     img.src = sourceImage;
   });
 
   $effect(() => {
-    if (!selImage) return (selImg = null);
+    if (!selImage) {
+      selImg = null;
+      return;
+    }
     const img = new Image();
     img.onload = () => (selImg = img);
     img.src = selImage;
@@ -104,7 +160,7 @@
 
   $effect(() => {
     // Zależności rysowania.
-    void [w, h, scale, center, view, fabric, selected, flatImg, srcImg, selImg, hoop, dc];
+    void [w, h, scale, center, view, fabric, selected, flatImg, srcImg, selImg, hoop, dc, edOn, editMode, density];
     draw();
   });
 
@@ -127,7 +183,7 @@
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const g = ctx.createLinearGradient(0, 0, 0, h);
     g.addColorStop(0, "#3f3f3f");
@@ -142,7 +198,7 @@
       if (!checker) {
         const c = document.createElement("canvas");
         c.width = c.height = 16;
-        const cc = c.getContext("2d");
+        const cc = c.getContext("2d")!;
         cc.fillStyle = "#555";
         cc.fillRect(0, 0, 16, 16);
         cc.fillStyle = "#777";
@@ -150,10 +206,10 @@
         cc.fillRect(8, 8, 8, 8);
         checker = ctx.createPattern(c, "repeat");
       }
-      ctx.fillStyle = checker;
+      ctx.fillStyle = checker!;
       ctx.fillRect(r.x, r.y, r.w, r.h);
       ctx.imageSmoothingEnabled = scale < 2;
-      ctx.drawImage(srcImg, r.x, r.y, r.w, r.h);
+      ctx.drawImage(srcImg!, r.x, r.y, r.w, r.h);
       if (selImg) ctx.drawImage(selImg, r.x, r.y, r.w, r.h);
       if (lasso) {
         ctx.beginPath();
@@ -248,6 +304,14 @@
         ctx.stroke(p.p);
       }
     }
+    // Za gęsto: komórki 1 mm (pomarańczowe — dużo, czerwone — za dużo).
+    if (density?.cells.length) {
+      toMm();
+      for (const [x, y, lvl] of density.cells) {
+        ctx.fillStyle = lvl > 1 ? "#ff2a2ab0" : "#ff9a2a80";
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
     ctx.restore();
     toPx();
     ctx.strokeStyle = "#8c8c8c";
@@ -260,61 +324,91 @@
     const o = selected != null ? out?.objects?.[selected] : null;
     if (o) {
       const [x0, y0, x1, y1] = o.bbox;
-      ctx.strokeStyle = "#ffa033";
+      const r: [number, number, number, number] = [tx + x0 * scale - 2, ty + y0 * scale - 2, (x1 - x0) * scale + 4, (y1 - y0) * scale + 4];
       ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "#0009";
+      ctx.strokeRect(...r);
+      ctx.strokeStyle = "#ffa033";
       ctx.setLineDash([5, 3]);
-      ctx.strokeRect(tx + x0 * scale - 2, ty + y0 * scale - 2, (x1 - x0) * scale + 4, (y1 - y0) * scale + 4);
+      ctx.strokeRect(...r);
       ctx.setLineDash([]);
     }
+
+    // Edycja krzywej zaznaczonego obiektu.
+    if (edOn) ed.draw(ctx, vw());
 
     // Przesuwany obiekt: ramka w nowym miejscu.
     if (grabbing?.at) {
       const [x0, y0, x1, y1] = grabbing.bbox;
       const dx = grabbing.at[0] - grabbing.start[0], dy = grabbing.at[1] - grabbing.start[1];
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 3]);
-      ctx.strokeRect(tx + (x0 + dx) * scale, ty + (y0 + dy) * scale, (x1 - x0) * scale, (y1 - y0) * scale);
-      ctx.setLineDash([]);
+      dashRect(ctx, tx + (x0 + dx) * scale, ty + (y0 + dy) * scale, (x1 - x0) * scale, (y1 - y0) * scale);
     }
 
     // Rysowany obiekt.
-    if (draft?.length) {
-      const pts = hoverMm ? [...draft, hoverMm] : draft;
-      const S = ([x, y]) => [tx + x * scale, ty + y * scale];
-      ctx.beginPath();
-      for (const p of pts) ctx.lineTo(...S(p));
+    if (draft?.pts.length) {
+      const S = ([x, y]: number[]): Pt => [tx + x * scale, ty + y * scale];
+      const v = draftShape(true);
       ctx.lineCap = ctx.lineJoin = "round";
-      if (tool === "fill") {
-        ctx.closePath();
+      if (shapePath(ctx, v, S)) {
         ctx.fillStyle = "#ffa03333";
-        ctx.fill();
-      } else if (tool === "satin") {
-        ctx.lineWidth = drawWidth * scale;
-        ctx.strokeStyle = "#ffa03344";
-        ctx.stroke();
+        ctx.fill("evenodd");
       }
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#ffa033";
       ctx.setLineDash(tool === "running" ? [6, 4] : []);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = "#fff";
-      for (const p of draft) {
+      draft.pts.forEach((p, i) => {
         const [x, y] = S(p);
+        const hd = draft.handles[i];
+        if (draft.types[i][0] === C.ALIGNED) {
+          ctx.strokeStyle = "#e07ad0";
+          ctx.beginPath();
+          ctx.moveTo(...S([p[0] + hd[0], p[1] + hd[1]]));
+          ctx.lineTo(...S([p[0] + hd[2], p[1] + hd[3]]));
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#fff";
         ctx.fillRect(x - 3, y - 3, 6, 6);
-      }
+      });
+    }
+    // Prostokąt / elipsa w trakcie przeciągania.
+    if (prim?.v) {
+      const S = ([x, y]: number[]): Pt => [tx + x * scale, ty + y * scale];
+      shapePath(ctx, C.resolve(C.clone(prim.v)), S);
+      ctx.fillStyle = "#ffa03333";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "#ffa033";
+      ctx.stroke();
     }
   }
 
-  // ---- interakcja ----
-  let drag = $state(null);
+  /// Rysowany kształt (z punktem pod kursorem) — gotowy do podglądu albo wysłania.
+  function draftShape(hover) {
+    const d = C.clone(draft);
+    if (hover && hoverMm && !penDrag) {
+      d.pts.push(hoverMm);
+      d.handles.push([0, 0, 0, 0]);
+      d.types.push([C.AUTO, C.AUTO]);
+    }
+    const v = { ...d, closed: tool === "fill", smooth: true, widths: tool === "satin" ? d.pts.map(() => drawWidth) : [] };
+    C.resolve(v);
+    if (tool === "rails" && v.pts.length > 1) {
+      const [A, B] = C.makeRails(C.curves(v)[0], drawWidth);
+      return { ...A, closed: false, smooth: true, widths: [], rail: B };
+    }
+    return v;
+  }
 
-  const pos = (e) => {
+  // ---- interakcja ----
+  let drag = $state<{ x: number; y: number; pan: { x: number; y: number }; z0: number; at: Pt; moved: boolean; button: number; mode: string } | null>(null);
+
+  const pos = (e: MouseEvent): Pt => {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
-  const toWorld = (mx, my) => [(mx - center.x) / scale + wc.x, (my - center.y) / scale + wc.y];
+  const toWorld = (mx: number, my: number): Pt => [(mx - center.x) / scale + wc.x, (my - center.y) / scale + wc.y];
 
   // Ustawia zoom tak, żeby punkt ekranu (mx, my) został w miejscu.
   function setZoom(z, mx = w / 2, my = h / 2) {
@@ -326,11 +420,83 @@
 
   function wheel(e) {
     e.preventDefault();
+    // Alt+kółko: szerokość satyny w zaznaczonych punktach.
+    if (e.altKey && edOn && editMode && ed.sel.length && editObj!.vector.widths?.length) {
+      const f = e.deltaY < 0 ? 1.12 : 1 / 1.12, dd = e.deltaY < 0 ? 0.05 : -0.05;
+      ed.op((v) => {
+        for (const k of ed.sel) if (C.kc(k) === 0) v.widths[C.ki(k)] = Math.max(0, Math.min(8, +(v.widths[C.ki(k)] * f + dd).toFixed(2)));
+      });
+      return;
+    }
     const [mx, my] = nav.zoomToMouse ? pos(e) : [w / 2, h / 2];
     setZoom(scale * Math.exp(-e.deltaY * 0.0015 * (nav.invertWheel ? -1 : 1)), mx, my);
   }
 
+  /// Ramka wszystkich obiektów z obrazu.
+  export function imageBox() {
+    return (out?.objects ?? []).filter((o) => o.layer === 0 && o.visible)
+      .reduce((a, o) => [Math.min(a[0], o.bbox[0]), Math.min(a[1], o.bbox[1]), Math.max(a[2], o.bbox[2]), Math.max(a[3], o.bbox[3])], [1e9, 1e9, -1e9, -1e9]);
+  }
+
+  /// Obiekt warstwy haftu pod kursorem (ramka): najpierw zaznaczony, potem najwyżej leżący.
+  function hitObject([x, y]) {
+    const objs = out?.objects ?? [];
+    const inside = (o) => o.visible && x >= o.bbox[0] && x <= o.bbox[2] && y >= o.bbox[1] && y <= o.bbox[3];
+    if (selected != null && objs[selected] && inside(objs[selected])) return selected;
+    for (let i = objs.length - 1; i >= 0; i--) if (inside(objs[i])) return i;
+    return null;
+  }
+
+  const toScreen = (p: number[]): Pt => [center.x + (p[0] - wc.x) * scale, center.y + (p[1] - wc.y) * scale];
+
   function down(e) {
+    mouse = pos(e);
+    noCtx = false;
+    // Prawy przy rysowaniu kończy od razu (bez czekania na puszczenie i bez progu ruchu).
+    if (isDraw && e.button === 2) {
+      noCtx = true;
+      return finishDraw();
+    }
+    if (edOn) {
+      const busy = ed.busy;
+      if (ed.down(e, vw())) {
+        if (e.button === 2 && busy) noCtx = true;
+        if (ed.drag) canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+    // Object Mode: lewy na obiekcie warstwy haftu = przeciąganie go (klik bez ruchu zaznacza).
+    if (!isOrig && tool === "pick" && e.button === 0 && !grabbing && !(edOn && editMode)) {
+      const m = toWorld(...mouse);
+      const hit = hitObject(m);
+      if (hit != null) {
+        moveDrag = { index: hit, x: e.clientX, y: e.clientY, start: m, moved: false, ed: edOn && hit === editObj!.index };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+    // Prostokąt / elipsa: przeciągnij od rogu (Shift = kwadrat / koło).
+    if (isDraw && tool === "fill" && shape !== "pen" && e.button === 0 && !draft) {
+      prim = { a: toWorld(...mouse), b: null, v: null };
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!isOrig && tool === "text" && e.button === 0) return ontext?.(...toWorld(...mouse));
+    // Pióro: klik = punkt, przeciągnięcie = łuk (uchwyty), dwuklik kończy.
+    if (isDraw && e.button === 0) {
+      const now = performance.now();
+      const dbl = now - lastClick.t < 350 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6;
+      lastClick = { t: now, x: e.clientX, y: e.clientY };
+      if (dbl && draft) return finishDraw();
+      draft ??= { pts: [], handles: [], types: [] };
+      draft.pts.push(toWorld(...mouse));
+      draft.handles.push([0, 0, 0, 0]);
+      draft.types.push([C.AUTO, C.AUTO]);
+      penDrag = { x: e.clientX, y: e.clientY, moved: false };
+      canvas.setPointerCapture(e.pointerId);
+      hoverMm = null;
+      return draw();
+    }
     if (grabbing && !isOrig && e.button !== 1) {
       e.button === 2 ? cancel() : grabConfirm();
       return;
@@ -352,7 +518,7 @@
   }
 
   // Punkt kursora jako ułamek oryginału.
-  function frac(e) {
+  function frac(e: MouseEvent): Frac {
     const [mx, my] = pos(e), o = origRect();
     return o ? [(mx - o.x) / o.w, (my - o.y) / o.h] : [0, 0];
   }
@@ -361,6 +527,47 @@
   const selMode = (e) => (e.shiftKey ? "add" : e.altKey || e.ctrlKey ? "sub" : "replace");
 
   function move(e) {
+    mouse = pos(e);
+    if (edOn && ed.move(e, vw())) return;
+    if (moveDrag && !moveDrag.moved && Math.hypot(e.clientX - moveDrag.x, e.clientY - moveDrag.y) > 3) {
+      const md = moveDrag;
+      md.moved = true;
+      if (md.ed) {
+        ed.mouse = toScreen(md.start);
+        ed.start("grab", vw());
+        ed.move(e, vw());
+      } else if (out!.objects[md.index].layer === 0) {
+        // Obiekt z obrazu: przesuwa się cały obraz.
+        grabbing = { bbox: imageBox(), start: md.start, at: toWorld(...mouse), done: (dx, dy) => onmoveimage?.(dx, dy) };
+        draw();
+      } else {
+        const o = out!.objects[md.index];
+        grabbing = { bbox: o.bbox, start: md.start, at: toWorld(...mouse), done: (dx, dy) => onmove?.(md.index, dx, dy) };
+        draw();
+      }
+      return;
+    }
+    if (prim) {
+      let b = toWorld(...mouse);
+      if (e.shiftKey) {
+        const d = Math.max(Math.abs(b[0] - prim.a[0]), Math.abs(b[1] - prim.a[1]));
+        b = [prim.a[0] + Math.sign(b[0] - prim.a[0] || 1) * d, prim.a[1] + Math.sign(b[1] - prim.a[1] || 1) * d];
+      }
+      prim.b = b;
+      prim.v = C.primitive(shape, prim.a, b);
+      return draw();
+    }
+    if (penDrag) {
+      if (Math.hypot(e.clientX - penDrag.x, e.clientY - penDrag.y) > 3) penDrag.moved = true;
+      if (penDrag.moved) {
+        const i = draft.pts.length - 1, p = draft.pts[i], m = toWorld(...mouse);
+        const d = [m[0] - p[0], m[1] - p[1]];
+        draft.handles[i] = [-d[0], -d[1], d[0], d[1]];
+        draft.types[i] = [C.ALIGNED, C.ALIGNED];
+        draw();
+      }
+      return;
+    }
     if (grabbing && !isOrig) {
       const p = toWorld(...pos(e));
       grabbing.start ??= p;
@@ -396,6 +603,25 @@
   }
 
   function up(e) {
+    if (moveDrag) {
+      const md = moveDrag;
+      moveDrag = null;
+      if (!md.moved) return onpick?.(md.start[0], md.start[1]);
+      if (md.ed) return ed.confirm();
+      return grabConfirm();
+    }
+    if (edOn && ed.up(e, vw())) return;
+    if (prim) {
+      const p = prim;
+      prim = null;
+      draw();
+      if (p.v && Math.abs(p.b[0] - p.a[0]) > 0.5 && Math.abs(p.b[1] - p.a[1]) > 0.5) ondraw?.("fill", p.v);
+      return;
+    }
+    if (penDrag) {
+      penDrag = null;
+      return;
+    }
     if (stroke) {
       onbrush?.(stroke);
       stroke = null;
@@ -406,18 +632,6 @@
       if (drag?.moved && lasso.length >= 3) onlasso?.(lasso, selMode(e));
       lasso = null;
       draw();
-    }
-    if (drag && !drag.moved && isDraw && (drag.button === 0 || drag.button === 2)) {
-      const right = drag.button === 2;
-      drag = null;
-      if (right) return finishDraw();
-      const now = performance.now();
-      const dbl = now - lastClick.t < 350 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6;
-      lastClick = { t: now, x: e.clientX, y: e.clientY };
-      if (dbl) return finishDraw();
-      (draft ??= []).push(toWorld(...pos(e)));
-      hoverMm = null;
-      return draw();
     }
     if (drag && !drag.moved && drag.button === 0) {
       if (isOrig) {
@@ -477,24 +691,52 @@
     if (g?.at && (g.at[0] !== g.start[0] || g.at[1] !== g.start[1])) g.done(g.at[0] - g.start[0], g.at[1] - g.start[1]);
   }
 
+  /// Edytor krzywej zaznaczonego obiektu (null, gdy go nie ma) — operacje z menu i skrótów.
+  export function editor(): CurveEditor | undefined {
+    return edOn ? ed : undefined;
+  }
+
+  /// G / R / S / Alt+S: Object Mode — cały kształt, Edit Mode — zaznaczone punkty.
+  export function xf(type) {
+    return edOn && ed.start(type, vw());
+  }
+
+  /// Klawisze w trakcie transformacji (cyfry, X/Y, Enter). true = obsłużony.
+  export function edKey(e) {
+    return edOn && ed.key(e);
+  }
+
+  export function extrude() {
+    return edOn && ed.extrude(vw());
+  }
+
+  /// Kursor nad tamborkiem (mm) albo null.
+  export function mouseWorld() {
+    return inside && !isOrig ? toWorld(...mouse) : null;
+  }
+
   export function drawing() {
     return !!draft;
   }
 
   export function popPoint() {
-    draft?.pop();
-    if (!draft?.length) draft = null;
+    if (!draft) return;
+    for (const a of [draft.pts, draft.handles, draft.types]) a.pop();
+    if (!draft.pts.length) draft = null;
     draw();
   }
 
   export function finishDraw() {
-    const pts = draft;
-    draft = hoverMm = null;
+    const ok = draft && draft.pts.length >= (tool === "fill" ? 3 : 2);
+    const v = ok ? draftShape(false) : null;
+    draft = hoverMm = penDrag = null;
     draw();
-    if (pts && pts.length >= (tool === "fill" ? 3 : 2)) ondraw?.(tool, pts);
+    if (v) ondraw?.(tool, v);
   }
 
   export function cancel() {
+    ed.cancel();
+    penDrag = prim = moveDrag = null;
     grabbing = null;
     draft = hoverMm = null;
     lasso = null;
@@ -506,35 +748,41 @@
   const zoomPct = $derived(Math.round((scale / (isOrig ? 1 : oneToOne)) * 100));
 </script>
 
-<div class="vp" bind:this={wrap} onpointerenter={() => onhover?.()} onpointerleave={() => { hoverPt = null; draw(); }} role="presentation">
+<div class="vp" bind:this={wrap} onpointerenter={() => { inside = true; onhover?.(); }} onpointerleave={() => { inside = false; hoverPt = null; draw(); }} role="presentation">
   <canvas bind:this={canvas} style="width:{w}px;height:{h}px" onwheel={wheel} onpointerdown={down} onpointermove={move}
-    onpointerup={up} oncontextmenu={(e) => e.preventDefault()} class:pick={(isOrig && tool !== "pick") || isDraw} class:brush={isOrig && tool === "eraser"}
+    onpointerup={up} oncontextmenu={(e) => { e.preventDefault(); if (!noCtx && edOn && editMode && !ed.busy) oncontext?.(e.clientX, e.clientY); noCtx = false; }} class:pick={(isOrig && tool !== "pick") || isDraw} class:brush={isOrig && tool === "eraser"}
+    class:editing={edOn && (editMode || !!edInfo)} class:texting={!isOrig && tool === "text"}
     class:panning={drag?.mode === "pan" && drag.moved}></canvas>
   <div class="overlay">
-    <div>{view === "stitches" ? "Haft" : view === "colors" ? "Kolory" : "Oryginał"}</div>
+    <div>{view === "stitches" ? t("Haft") : view === "colors" ? t("Kolory") : t("Oryginał")}</div>
     {#if view !== "original"}
       <div class="dim">{hoop.name}</div>
-      {#if isDraw}<div class="dim">Klik dodaje punkt · Enter, dwuklik lub prawy kończy · Backspace cofa punkt · Esc anuluje</div>{/if}
+      {#if isDraw && tool === "fill" && shape !== "pen"}<div class="dim">{t("Przeciągnij od rogu · Shift = kwadrat / koło")}</div>
+      {:else if isDraw}<div class="dim">{t("Klik = punkt · przeciągnij = łuk · Enter, dwuklik lub PPM kończy · Backspace cofa punkt · Esc anuluje")}</div>{/if}
+      {#if !isOrig && tool === "text"}<div class="dim">{t("Kliknij na tamborku, żeby wstawić tekst")}</div>{/if}
+      {#if edOn && editMode}<div class="dim">{t("Edit Mode · klik / Shift+klik zaznacza · przeciągnij po pustym = prostokąt · G R S · Alt+S szerokość · E wyciągnij · Ctrl+klik dodaje · V uchwyty · PPM menu · Tab wyjście")}</div>{/if}
+      {#if edOn && !editMode}<div class="dim">{t("Tab — edycja punktów · G / R / S — cały kształt")}</div>{/if}
+      {#if edInfo}<div class="xfinfo">{edInfo}{t(" · X/Y oś · wpisz wartość · Ctrl przyciąga · Enter / LPM ok · Esc / PPM anuluj")}</div>{/if}
       {#if out?.stitches}
-        <div class="dim">Wzór {out.width_mm.toFixed(0)} × {out.height_mm.toFixed(0)} mm</div>
+        <div class="dim">{t("Wzór {0} × {1} mm", out.width_mm.toFixed(0), out.height_mm.toFixed(0))}</div>
       {/if}
-      <div class="dim">Skala {zoomPct}%</div>
-    {:else if !sourceImage}
-      <div class="dim">Brak obrazu</div>
+      <div class="dim">{t("Skala {0}%", zoomPct)}</div>
+    {:else if !sourceImage && !blank}
+      <div class="dim">{t("Brak obrazu")}</div>
     {:else}
-      <div class="dim">Skala {zoomPct}%</div>
-      <div class="dim">{tool === "wand" ? "Różdżka: kliknij obszar · Shift dodaj · Alt odejmij"
-        : tool === "lasso" ? "Lasso: obrysuj obszar · Shift dodaj · Alt odejmij"
-        : tool === "pipette" ? "Pipeta: kliknij tło, żeby go nie wyszywać"
-        : tool === "eraser" ? "Gumka: przeciągnij, żeby wymazać piksele · Ctrl+Z cofa"
-        : "Wybierz różdżkę lub lasso (W), żeby zaznaczyć obszar"}</div>
+      <div class="dim">{t("Skala {0}%", zoomPct)}</div>
+      <div class="dim">{tool === "wand" ? t("Różdżka: kliknij obszar · Shift dodaj · Alt odejmij")
+        : tool === "lasso" ? t("Lasso: obrysuj obszar · Shift dodaj · Alt odejmij")
+        : tool === "pipette" ? t("Pipeta: kliknij tło, żeby go nie wyszywać")
+        : tool === "eraser" ? t("Gumka: przeciągnij, żeby wymazać piksele · Ctrl+Z cofa")
+        : t("Wybierz różdżkę lub lasso (W), żeby zaznaczyć obszar")}</div>
     {/if}
   </div>
-  {#if !sourceImage}
+  {#if !sourceImage && !blank}
     <div class="empty">
       <Icon name="hoop" size={48} />
-      <div>Otwórz zdjęcie, logo albo plik SVG</div>
-      <div class="dim small">Ctrl+O · albo przeciągnij plik na ikonę programu</div>
+      <div>{t("Otwórz zdjęcie, logo albo plik SVG")}</div>
+      <div class="dim small">{t("Ctrl+O · albo przeciągnij plik na ikonę programu")}</div>
     </div>
   {/if}
 </div>
@@ -562,6 +810,18 @@
   }
   canvas.brush {
     cursor: none;
+  }
+  /* Edycja punktów i transformacje: zwykły kursor systemu (nie biała łapka). */
+  /* Edycja punktów: krzyżyk czarny z białą obwódką — widoczny na każdym tle. */
+  canvas.editing {
+    cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M12 2v8M12 14v8M2 12h8M14 12h8' stroke='white' stroke-width='4' stroke-linecap='round'/><path d='M12 2v8M12 14v8M2 12h8M14 12h8' stroke='black' stroke-width='1.6' stroke-linecap='round'/></svg>") 12 12, crosshair;
+  }
+  canvas.texting {
+    cursor: text;
+  }
+  .xfinfo {
+    color: #ffa033;
+    font-weight: 600;
   }
   .overlay {
     position: absolute;

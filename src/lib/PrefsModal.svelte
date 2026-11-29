@@ -1,0 +1,54 @@
+<script lang="ts">
+  import { t, tb } from "./i18n.ts";
+  import { lang, setLang, LANGS } from "./i18n.ts";
+  import Modal from "./Modal.svelte";
+  import NumField from "./NumField.svelte";
+  import Dropdown from "./Dropdown.svelte";
+  import Check from "./Check.svelte";
+  import { ACTIONS, pretty } from "./constants.ts";
+  import type { Settings } from "./types.ts";
+  let { saveSettings, settings = $bindable(), capture = $bindable(), showPrefs = $bindable(), status = $bindable() }: {
+    saveSettings: () => void; settings: Settings; capture: string | null; showPrefs: boolean; status: string;
+  } = $props();
+  function unbindKey(id: string, j: number) {
+    settings.ui.keymap[id] = settings.ui.keymap[id].filter((_, i) => i !== j);
+    saveSettings();
+  }
+
+  function resetKeys() {
+    settings.ui.keymap = Object.fromEntries(ACTIONS.map((a) => [a.id, [...a.keys]]));
+    saveSettings();
+  }
+</script>
+
+<Modal title={t("Ustawienia")} onclose={() => { showPrefs = false; capture = null; }} width={620}>
+  <div class="ptitle">{t("Język")}</div>
+  <Dropdown value={lang} options={LANGS.map(([value, label]) => ({ value, label }))} onchange={(l) => { setLang(l); status = t("Zmiana języka działa po ponownym uruchomieniu programu."); }} />
+  <div class="dim">{t("Zmiana języka działa po ponownym uruchomieniu programu.")}</div>
+  <div class="ptitle">{t("Nawigacja")}</div>
+  <Check bind:checked={settings.ui.zoomToMouse} label={t("Zoom do kursora (zamiast do środka widoku)")} onchange={saveSettings} />
+  <Check bind:checked={settings.ui.invertWheel} label={t("Odwróć kierunek kółka")} onchange={saveSettings} />
+  <Check bind:checked={settings.ui.lmbPan} label={t("Przeciąganie lewym przyciskiem przesuwa widok")} onchange={saveSettings} />
+  <div class="dim">{t("Środkowy przycisk: przesuwanie · Ctrl + środkowy: zoom przeciąganiem.")}</div>
+  <div class="ptitle">{t("Rysowanie")}</div>
+  <Check bind:checked={settings.ui.editAfterDraw} label={t("Po narysowaniu obiektu od razu Edit Mode (punkty)")} onchange={saveSettings} />
+  <div class="ptitle">{t("Historia")}</div>
+  <NumField label={t("Kroki cofania")} bind:value={settings.undo_steps} min={1} max={1000} onchange={saveSettings} />
+  <div class="ptitle row-inline">{t("Skróty klawiszowe")} <span class="grow"></span>
+    <button class="flat" onclick={resetKeys}>{t("Przywróć domyślne (Blender)")}</button></div>
+  <div class="dim">{t("Kliknij skrót, żeby go usunąć. „+” i naciśnij klawisze, żeby dodać (Esc anuluje).")}</div>
+  <div class="keys">
+    {#each ACTIONS as a}
+      <div class="krow">
+        <span>{a.label}</span>
+        <span class="kbtns">
+          {#each settings.ui.keymap[a.id] as k, j}
+            <button class="key" onclick={() => unbindKey(a.id, j)} title={t("Usuń skrót")}>{pretty(k)}</button>
+          {/each}
+          <button class="flat key" class:on={capture === a.id} onclick={() => (capture = capture === a.id ? null : a.id)}>
+            {capture === a.id ? t("Naciśnij klawisze…") : "+"}</button>
+        </span>
+      </div>
+    {/each}
+  </div>
+</Modal>

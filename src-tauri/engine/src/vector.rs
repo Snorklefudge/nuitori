@@ -64,7 +64,7 @@ fn collect(group: &usvg::Group, ctx: &Ctx, label: &str, out: &mut Vec<Object>) {
     for node in group.children() {
         match node {
             usvg::Node::Group(g) => collect(g, ctx, label, out),
-            usvg::Node::Text(t) => collect(t.flattened(), ctx, "Tekst", out),
+            usvg::Node::Text(t) => collect(t.flattened(), ctx, "Text", out),
             usvg::Node::Path(path) if path.is_visible() => {
                 let ts = path.abs_transform();
                 let subpaths = flatten(path.data(), ts, ctx.to_mm);
@@ -72,7 +72,7 @@ fn collect(group: &usvg::Group, ctx: &Ctx, label: &str, out: &mut Vec<Object>) {
                 if let Some(f) = path.fill() {
                     let t = ctx.threads[nearest_thread(paint_rgb(f.paint()), ctx.threads)].clone();
                     let polys: Vec<Poly> = subpaths.iter().map(|(p, _)| p.clone()).collect();
-                    let name = if label.is_empty() { format!("Kształt {n}") } else { format!("{label} {n}") };
+                    let name = if label.is_empty() { format!("Shape {n}") } else { format!("{label} {n}") };
                     if let Some(mask) = rasterize(&polys, f.rule() == usvg::FillRule::EvenOdd) {
                         out.extend(Object::region(name, t, 45.0, mask));
                     }
@@ -84,7 +84,7 @@ fn collect(group: &usvg::Group, ctx: &Ctx, label: &str, out: &mut Vec<Object>) {
                         if closed {
                             pts.push(pts[0]);
                         }
-                        out.extend(Object::line(format!("Linia {}", out.len() + 1), t.clone(), pts, width));
+                        out.extend(Object::line(format!("Line {}", out.len() + 1), t.clone(), pts, width));
                     }
                 }
             }

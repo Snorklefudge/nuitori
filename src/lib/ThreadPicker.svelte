@@ -1,11 +1,13 @@
-<script>
+<script lang="ts">
+  import { t, tb } from "./i18n.ts";
   // Wybór nici z wyszukiwarką.
   import Icon from "./Icon.svelte";
   import Popup from "./Popup.svelte";
-  let { thread, threads, onchange } = $props();
+  import type { Thread } from "./types.ts";
+  let { thread, threads, onchange }: { thread: Thread; threads: Thread[]; onchange: (code: string) => void } = $props();
   let open = $state(false);
   let q = $state("");
-  let btn = $state();
+  let btn: HTMLElement | undefined = $state();
   const list = $derived(
     threads.filter((t) => !q || t.code.includes(q) || t.name.toLowerCase().includes(q.toLowerCase())),
   );
@@ -18,7 +20,7 @@
 </button>
 <Popup anchor={btn} bind:open minWidth={260}>
   <!-- svelte-ignore a11y_autofocus -->
-  <input type="search" placeholder="Szukaj koloru lub numeru…" bind:value={q} autofocus />
+  <input type="search" placeholder={t("Szukaj koloru lub numeru…")} bind:value={q} autofocus />
   <div class="list">
     {#each list as t (t.code)}
       <button class="item flat" class:active={t.code === thread.code} onclick={() => { open = false; onchange(t.code); }}>

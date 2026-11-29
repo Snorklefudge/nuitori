@@ -1,12 +1,14 @@
-<script>
+<script lang="ts">
   // Pole liczbowe jak w Blenderze: przeciągnij w poziomie, żeby zmienić; kliknij, żeby wpisać.
   // Shift = precyzyjnie. Wypełnienie pokazuje położenie w zakresie.
-  let { label, value = $bindable(), min, max, step = 1, decimals = 0, unit = "", onchange } = $props();
+  let { label, value = $bindable(), min, max, step = 1, decimals = 0, unit = "", onchange }: {
+    label: string; value: number; min: number; max: number; step?: number; decimals?: number; unit?: string; onchange?: (v: number) => void;
+  } = $props();
 
   let editing = $state(false);
   let text = $state("");
-  let el;
-  let start = null;
+  let el: HTMLElement;
+  let start: { x: number; v: number; moved: boolean } | null = null;
 
   const fill = $derived(Math.max(0, Math.min(1, (value - min) / (max - min))) * 100);
 
@@ -66,6 +68,7 @@
 
 <style>
   .num {
+    flex: none; /* w kolumnie z przewijaniem (okno ustawień) nie może się zgniatać */
     position: relative;
     height: 22px;
     background: var(--widget);

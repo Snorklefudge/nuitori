@@ -80,7 +80,7 @@ pub fn segment(src: &RgbaImage, p: &PhotoParams, threads: &[Thread]) -> Vec<Obje
                 *m = l as usize == ci;
             }
             let t = threads[chosen[ci]].clone();
-            let mut o = Object::region(format!("Kolor {} – {}", n + 1, t.name), t, 45.0 + n as f32 * 45.0, mask)?;
+            let mut o = Object::region(format!("Color {} – {}", n + 1, t.name), t, 45.0 + n as f32 * 45.0, mask)?;
             o.kind = crate::objects::Kind::Tatami;
             Some(o)
         })

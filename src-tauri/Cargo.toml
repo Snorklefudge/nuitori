@@ -1,9 +1,14 @@
 [package]
-name = "stitchforge"
-version = "0.1.0"
+name = "nuitori"
+version = "0.2.0"
+license = "GPL-3.0-or-later"
 edition = "2024"
 
+[workspace]
+members = ["engine"]
+
 [dependencies]
+stitch-engine = { path = "engine" }
 base64 = "0.23.1"
 image = "0.25.10"
 resvg = "0.50.0"

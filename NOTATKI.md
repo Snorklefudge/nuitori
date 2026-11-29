@@ -20,7 +20,11 @@ Program do zamiany zdjęć i plików SVG na pliki `.pes` dla Brother Innov-is NV
 - Pasek opcji narzędzia nad widokiem (jak Tool Settings w Blenderze).
 - Edytor oryginału: gumka (Shift+E), „Wytnij tło na stałe” (pipeta), wymaż/przywróć zaznaczone (Delete), eksport „PNG bez tła”. Maska `keep` w projekcie.
 - Warstwy: Oryginał (rastrowa, obiekty automatyczne) + warstwy haftu (obiekty rysowane). Kolejność warstw = kolejność szycia; ukrycie warstwy = nie szyje.
-- Rysowanie na warstwach haftu: ścieg prosty, satyna, wypełnienie (Shift+1/2/3); G przesuwa, Shift+D duplikuje.
+- Rysowanie na warstwach haftu (pióro: klik = punkt, przeciągnięcie = łuk): ścieg prosty, satyna po osi, satyna szynowa, wypełnienie (Shift+1/2/3/4).
+- Krzywe Béziera jak w Blenderze (src/lib/curves.js + editor.js): Tab = Edit Mode; typy uchwytów Automatyczny/Wektor/Wyrównany/Wolny (V);
+  G/R/S/Alt+S z osiami X/Y, wpisywaniem wartości i przyciąganiem (Ctrl); E wyciąga, Ctrl+klik dodaje, prostokąt zaznacza;
+  PPM = menu (podziel, usuń, rozpuść, zamknij/otwórz, odwróć kierunek, zwężenie satyny). Object Mode: G/R/S całego kształtu, Shift+D duplikuje.
+  Widoki Haft/Kolory/Oryginał: Ctrl+Tab.
 - Obiekty: lista z widocznością, przeciąganiem i strzałkami (kolejność), nicią i rodzajem ściegu na obiekt.
 - Ściegi: Auto (satyna dla napisów), Tatami, Konturowe, Gradient, Sierść, Kratka, Satyna, Prosty.
 - UI w stylu Blendera (Tauri + Svelte): podgląd na żywo, tryb „Obok” (oryginał obok haftu), skala 1:1 po kalibracji kartą, cennik, karta haftu.
@@ -38,3 +42,54 @@ Program do zamiany zdjęć i plików SVG na pliki `.pes` dla Brother Innov-is NV
 4. Wycinanie: SAM (klik → zaznaczenie AI, model do pobrania).
 5. Własne designy: rysowanie (pióro, kształty, tekst z satyną), obiekty wektorowe w projekcie, parametry ściegu na obiekt (gęstość, podkład, kompensacja), projekty bez obrazu.
 Później: mniej obcięć przy zdjęciach, kody Madeira w pliku (PES v6), lepsza satyna na rozwidleniach.
+
+## Sesja: tekst, wypalanie, gęstość, angielski
+- Język: domyślnie angielski; Ustawienia → Język (po restarcie). Teksty w kodzie po polsku = klucze, `src/lib/i18n.js` (EN). Backend mówi po angielsku, `tb()` tłumaczy nazwy/kroki cofania na PL.
+- Vector.subs: dodatkowe zamknięte kontury (dziury, litery), maska parzysto-nieparzysta. Krzywe w edytorze: 0 główna, 1 szyna, 2+ subs.
+- Tekst (Shift+5): czcionki systemowe przez usvg/fontdb (`shapes.rs`), jeden obiekt na napis, ścieg Auto.
+- Wypal obraz (Edycja / pasek przy obiekcie z obrazu): maski → obrys (iso_lines + Douglas–Peucker, narożniki > 50° ostre) → nowa warstwa „Baked”, Oryginał ukryty.
+- Wypełnienie: pióro / prostokąt / elipsa (Shift = kwadrat/koło).
+- Gęstość (Shift+G): komórki 1 mm²; nić > 6 mm/mm² lub > 10 wkłuć = pomarańcz, > 9 / > 15 = czerwień.
+- Satyna w Edit Mode: S = szerokość punktów, Alt+S = skala. Szyny: E na końcu albo na całym szczeblu wyciąga oba.
+- Paleta nici na dole: klik = nić zaznaczonego obiektu albo do rysowania.
+
+## Sesja: pusty projekt, tekst edytowalny, przeciąganie
+- Naprawione: kontury dodatkowe (`subs`) miały w edytorze numer krzywej 2+ nawet bez szyny → tekst i wypalone obiekty nie dawały się ruszyć. Teraz numer = indeks w `curves(v)`.
+- Nowy projekt (Ctrl+N): źródło = przezroczysty PNG 1×1 (`Source::is_blank`), bez segmentacji, warstwa „Layer 1”.
+- Tekst: `Vector.text` (TextSpec) — panel Obiekt zmienia treść/czcionkę/wysokość/odstęp liter (`set_text`, kształt od nowa w środku ramki). Domyślnie tatami.
+- Wypełnienia szyte kawałek po kawałku od lewej (litery, plamy) — mniej przeskoków.
+- Object Mode: lewy na obiekcie warstwy haftu przeciąga go (ramka trafienia = bbox).
+- Ustawienia → Rysowanie: po narysowaniu od razu Edit Mode (domyślnie wł.).
+- Paleta: Moje/Wszystkie, użyte w projekcie z przodu, kolejność wg barwy, kółko przewija, Shift+klik = tylko nić do rysowania.
+
+## Sesja: schowek, zamykanie, import obrazu
+- Ctrl+R / F5 nie przeładowują okna. NumField `flex: none` (zgniatał się w oknie ustawień).
+- Kursor Edit Mode: własny krzyżyk SVG (czarny z białą obwódką).
+- Tekst: `set_text` liczy środek z punktów kształtu (`shapes::center`), nie z ramki maski — tekst już nie „zjeżdża”.
+- Ctrl+C / Ctrl+V: `copy_objects` / `paste_objects`; obiekty z obrazu kopiowane jako wypalone; wklejanie pod kursorem.
+- `Core.dirty` + `is_dirty`; zamknięcie okna / Nowy / Otwórz pytają o zapis (capability `core:window:allow-destroy`).
+- Upuszczony obraz na otwarty projekt = nowy Oryginał (`open_file(import: true)`), warstwy haftu zostają, historia cofania od nowa.
+
+## Czcionki Ink/Stitch (plan)
+- Instalacja: `%APPDATA%\inkscape\extensions\inkstitch\inkstitch\fonts\<font>\` — `font.json` (name, size, units_per_em, leading, horiz_adv_x, kerning_pairs, min/max_scale, letter_case) + `→.svg` (i czasem `←.svg`).
+- Glif = `<g inkscape:label="GlyphLayer-X" inkscape:groupmode="layer">`; ścieżki: `inkstitch:satin_column="True"` → d: 2 pierwsze podścieżki = szyny, reszta = szczeble; stroke z dasharray = ścieg prosty; fill = wypełnienie. Jednostki: px (96 dpi).
+- Mapowanie: kolumna satyny → nasza satyna szynowa (podział szyn w miejscach szczebli), reszta → running / fill. Napis jako osobna warstwa (grupa).
+
+## Sesja: stały tamborek, przesuwanie obrazu, waluta
+- Środek tamborka = (0, 0) świata (Viewport `dc` stałe). Obiekty Oryginału przesuwane w `recompute` o (img_x − W/2, img_y − H/2); `Core.img_shift` (też w Snap) pamięta, o ile już są przesunięte.
+- Projekt VERSION 2; przy wczytaniu v1 wszystko przesuwane z układu obrazu do układu tamborka.
+- Przesuwanie obrazu: LPM / G na obiekcie z obrazu zmienia `params.img_x/img_y`. Shift+D na obiekcie z obrazu = kopia wypalona.
+- PES dalej wyśrodkowany (`d.center()`) — maszyna i tak centruje wzór w tamborku.
+- Waluta: `settings.ui.currency` (domyślnie EUR), cena w panelu Cennik, karta haftu po angielsku z ceną z interfejsu.
+
+## Sesja: font interfejsu + plan dalej (2026-11-29)
+- Font interfejsu: `src/lib/fonts.js` (fontsource-variable: Space Grotesk — domyślny (wybór użytkownika, OFL 1.1); Inter, JetBrains Mono, Space Grotesk, Manrope, Geist, Segoe UI). Wybór w Ustawieniach → „Font interfejsu” (podgląd każdego, działa od razu), zapis w localStorage `font`.
+- Jutro najpierw: usunąć pozostałe fonty (zostaje tylko Space Grotesk): `npm uninstall` 6 pakietów fontsource, `fonts.js` → sam import Space Grotesk, wybór fontu z Ustawień do usunięcia.
+- Do zrobienia — technologia zostaje (Tauri + Rust + Svelte), robimy propozycje porządkowe w tej kolejności:
+  1. Rozbić `App.svelte` (~1800 linii) na komponenty: pasek narzędzi, warstwy/outliner, panele właściwości, okna (ustawienia, zapis), paleta.
+  2. TypeScript w froncie (typy zgodne z Rustem).
+  3. Silnik haftu jako osobny crate (biblioteka) — testy na prawdziwych PES, ewentualnie CLI.
+  4. WebGL/WebGPU do rysowania ściegów — dopiero gdy wolno przy dużych wzorach.
+  5. Przed wydaniem: bundler Tauri, podpisywanie, updater; licencje (Ink/Stitch GPL → tylko czytamy fonty z instalacji, bez kopiowania kodu).
+- Potem: import czcionek Ink/Stitch (plan wyżej), czcionki jednokreskowe (Hershey), kreator czcionek (auto-satyna z fontu systemowego, edycja litera po literze, zapis w formacie Ink/Stitch), funkcje z Ink/Stitch (symulator, auto-route, fill/stroke→satyna, ties/trims, napis po ścieżce).
+- Nic nie commitowane od 63c4e0d.

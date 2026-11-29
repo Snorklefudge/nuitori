@@ -1,6 +1,7 @@
-<script>
+<script lang="ts">
   import Icon from "./Icon.svelte";
-  let { title, open = true, children } = $props();
+  import type { Snippet } from "svelte";
+  let { title, open = true, children }: { title: string; open?: boolean; children: Snippet } = $props();
   let isOpen = $state(open);
 </script>
 

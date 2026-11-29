@@ -1,0 +1,662 @@
+//! Obiekty haftu: obszary (maski) i linie, każdy z własną nicią i typem ściegu.
+//! Zdjęcie i SVG są najpierw zamieniane na obiekty, potem obiekty na ściegi.
+
+use crate::design::{ColorBlock, Design};
+use crate::fill::{running, satin, satin_rails, satin_var, tatami, FillParams, Mask, PathBuilder};
+use crate::regions::{components, contour, max_half_width, satin_region};
+use crate::threads::{dist2, to_lab, Thread};
+use image::{Rgba, RgbaImage};
+use serde::{Deserialize, Serialize};
+
+/// Rozdzielczość maski obszarów z wektorów (px na mm).
+const VECTOR_PPM: f32 = 10.0;
+/// Odcinków krzywej na każdy odcinek między punktami kontrolnymi.
+const SMOOTH_SUB: usize = 10;
+
+/// Kształt wektorowy obiektu rysowanego ręcznie — źródło geometrii, edytowalne punkt po punkcie (jak krzywa w Blenderze).
+/// Otwarty = linia (ścieg prosty / satyna po osi; `widths` = szerokość satyny w każdym punkcie, mm),
+/// zamknięty = obszar (wypełnienie). `rail` = druga szyna: satyna między szynami (`pts` to pierwsza szyna).
+/// `handles` = uchwyty Béziera [we_dx, we_dy, wy_dx, wy_dy] względem punktu — zawsze już rozwiązane według
+/// `types` (interfejs liczy uchwyty automatyczne / wektorowe). `types` = typ uchwytu [we, wy]:
+/// 0 automatyczny, 1 wektor (prosto do sąsiada), 2 wyrównany, 3 wolny — trzymany dla edytora.
+/// Starsze pliki: brak uchwytów + `smooth` = automatyczne, brak uchwytów bez `smooth` = łamana.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Vector {
+    pub pts: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub widths: Vec<f32>,
+    pub closed: bool,
+    #[serde(default)]
+    pub smooth: bool,
+    #[serde(default)]
+    pub handles: Vec<[f32; 4]>,
+    #[serde(default)]
+    pub types: Vec<[u8; 2]>,
+    #[serde(default)]
+    pub rail: Option<Rail>,
+    /// Dodatkowe zamknięte kontury obszaru (dziury, kolejne kawałki — litery, wypalony raster); wypełnienie parzyste-nieparzyste.
+    #[serde(default)]
+    pub subs: Vec<Rail>,
+    /// Obiekt tekstowy: parametry, z których kształt da się wygenerować na nowo (zmiana treści / czcionki).
+    #[serde(default)]
+    pub text: Option<TextSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextSpec {
+    pub text: String,
+    pub font: String,
+    /// Wysokość czcionki, mm.
+    pub size: f32,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    /// Dodatkowy odstęp między literami, mm.
+    #[serde(default)]
+    pub spacing: f32,
+}
+
+/// Druga szyna satyny (otwarta, tyle samo punktów co pierwsza — punkty o tym samym numerze tworzą szczebel).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rail {
+    pub pts: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub handles: Vec<[f32; 4]>,
+    #[serde(default)]
+    pub types: Vec<[u8; 2]>,
+}
+
+/// Uchwyt automatyczny punktu `i`: styczna (następny − poprzedni) / 6, symetrycznie.
+fn auto_handle(pts: &[[f32; 2]], closed: bool, i: usize) -> [f32; 4] {
+    let n = pts.len();
+    let (a, b) = if closed { ((i + n - 1) % n, (i + 1) % n) } else { (i.saturating_sub(1), (i + 1).min(n - 1)) };
+    let (tx, ty) = ((pts[b][0] - pts[a][0]) / 6.0, (pts[b][1] - pts[a][1]) / 6.0);
+    [-tx, -ty, tx, ty]
+}
+
+/// Odcinki krzywej (każdy jako gęsta łamana z oboma końcami).
+fn sections(pts: &[[f32; 2]], handles: &[[f32; 4]], closed: bool, smooth: bool) -> Vec<Vec<(f32, f32)>> {
+    let n = pts.len();
+    if n < 2 {
+        return vec![];
+    }
+    let h: Vec<[f32; 4]> = if handles.len() == n {
+        handles.to_vec()
+    } else if smooth {
+        (0..n).map(|i| auto_handle(pts, closed, i)).collect()
+    } else {
+        vec![[0.0; 4]; n]
+    };
+    let segs = if closed { n } else { n - 1 };
+    (0..segs)
+        .map(|i| {
+            let j = (i + 1) % n;
+            let (p, q) = (pts[i], pts[j]);
+            let b1 = [p[0] + h[i][2], p[1] + h[i][3]];
+            let b2 = [q[0] + h[j][0], q[1] + h[j][1]];
+            let straight = h[i][2] == 0.0 && h[i][3] == 0.0 && h[j][0] == 0.0 && h[j][1] == 0.0;
+            let sub = if straight { 1 } else { SMOOTH_SUB };
+            (0..=sub)
+                .map(|k| {
+                    let t = k as f32 / sub as f32;
+                    let u = 1.0 - t;
+                    let c = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+                    (c(p[0], b1[0], b2[0], q[0]), c(p[1], b1[1], b2[1], q[1]))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Wielokąt → maska obszaru (VECTOR_PPM) i ramka.
+fn polygon_mask(pts: &[(f32, f32)]) -> Option<(Mask, (f32, f32, f32, f32))> {
+    if pts.len() < 3 {
+        return None;
+    }
+    let (x0, y0) = pts.iter().fold((f32::MAX, f32::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+    let (x1, y1) = pts.iter().fold((f32::MIN, f32::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+    let (w, h) = (((x1 - x0) * VECTOR_PPM).ceil() as u32 + 2, ((y1 - y0) * VECTOR_PPM).ceil() as u32 + 2);
+    let px: Vec<[f32; 2]> = pts.iter().map(|p| [(p.0 - x0) * VECTOR_PPM + 1.0, (p.1 - y0) * VECTOR_PPM + 1.0]).collect();
+    let g = crate::select::lasso(w, h, &px);
+    let mut m = Mask::new(w as usize, h as usize, VECTOR_PPM);
+    (m.ox, m.oy) = (x0 - 1.0 / VECTOR_PPM, y0 - 1.0 / VECTOR_PPM);
+    for (d, p) in m.data.iter_mut().zip(g.pixels()) {
+        *d = p[0] > 0;
+    }
+    let b = mask_bbox(&m)?;
+    Some((m, b))
+}
+
+impl Vector {
+    /// Odcinki pierwszej krzywej (osi albo pierwszej szyny).
+    pub fn sections(&self) -> Vec<Vec<(f32, f32)>> {
+        sections(&self.pts, &self.handles, self.closed, self.smooth)
+    }
+
+    /// Odcinki drugiej szyny.
+    pub fn rail_sections(&self) -> Vec<Vec<(f32, f32)>> {
+        self.rail.as_ref().map_or(vec![], |r| sections(&r.pts, &r.handles, false, self.smooth))
+    }
+
+    /// Wszystkie zamknięte kontury obszaru jako łamane (główny + dodatkowe).
+    pub fn contours(&self) -> Vec<Vec<(f32, f32)>> {
+        let mut out = vec![self.dense().0];
+        out.extend(self.subs.iter().map(|r| sections(&r.pts, &r.handles, true, self.smooth).iter().flat_map(|s| s[..s.len() - 1].iter().copied()).collect()));
+        out.retain(|c: &Vec<(f32, f32)>| c.len() >= 3);
+        out
+    }
+
+    /// Przesunięcie wszystkich krzywych.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        let mv = |pts: &mut Vec<[f32; 2]>| pts.iter_mut().for_each(|p| *p = [p[0] + dx, p[1] + dy]);
+        mv(&mut self.pts);
+        if let Some(r) = &mut self.rail {
+            mv(&mut r.pts);
+        }
+        self.subs.iter_mut().for_each(|r| mv(&mut r.pts));
+    }
+
+    /// Gęsta łamana do szycia i szerokości w jej punktach (interpolowane wzdłuż każdego odcinka).
+    pub fn dense(&self) -> (Vec<(f32, f32)>, Vec<f32>) {
+        let n = self.pts.len();
+        let w: Vec<f32> = if self.widths.len() == n { self.widths.clone() } else { vec![0.0; n] };
+        let secs = self.sections();
+        if secs.is_empty() {
+            return (self.pts.iter().map(|p| (p[0], p[1])).collect(), w);
+        }
+        let (mut out, mut ow) = (Vec::new(), Vec::new());
+        for (i, sec) in secs.iter().enumerate() {
+            let j = (i + 1) % n;
+            let m = sec.len() - 1;
+            for (k, &p) in sec.iter().enumerate().take(m) {
+                out.push(p);
+                ow.push(w[i] + (w[j] - w[i]) * k as f32 / m as f32);
+            }
+        }
+        if !self.closed {
+            out.push(*secs.last().unwrap().last().unwrap());
+            ow.push(w[n - 1]);
+        }
+        (out, ow)
+    }
+}
+
+#[derive(Clone)]
+pub enum Geom {
+    Region(Mask),
+    Line { pts: Vec<(f32, f32)>, width: f32 },
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    /// Wąskie części satyną (po szkielecie), szerokie tatami.
+    Auto,
+    Tatami,
+    /// Rzędy równoległe do brzegu.
+    Contour,
+    /// Tatami z gęstością malejącą w kierunku kąta.
+    Gradient,
+    /// Losowe długości i postrzępione krawędzie.
+    Fur,
+    /// Rzadka kratka (lekkie tło).
+    Cross,
+    Satin,
+    Running,
+}
+
+const KIND_NAMES: [(Kind, &str); 8] = [
+    (Kind::Auto, "auto"),
+    (Kind::Tatami, "tatami"),
+    (Kind::Contour, "contour"),
+    (Kind::Gradient, "gradient"),
+    (Kind::Fur, "fur"),
+    (Kind::Cross, "cross"),
+    (Kind::Satin, "satin"),
+    (Kind::Running, "running"),
+];
+
+impl Kind {
+    /// Nazwa używana w interfejsie i w pliku projektu.
+    pub fn name(self) -> &'static str {
+        KIND_NAMES.iter().find(|(k, _)| *k == self).map_or("tatami", |(_, n)| n)
+    }
+
+    pub fn from_name(s: &str) -> Option<Kind> {
+        KIND_NAMES.iter().find(|(_, n)| *n == s).map(|(k, _)| *k)
+    }
+
+    /// Rodzaje ściegu dostępne dla danej geometrii.
+    pub fn options(geom: &Geom) -> &'static [Kind] {
+        match geom {
+            Geom::Region(_) => &[Kind::Auto, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross],
+            Geom::Line { .. } => &[Kind::Running, Kind::Satin],
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Object {
+    pub name: String,
+    pub thread: Thread,
+    pub visible: bool,
+    pub kind: Kind,
+    pub angle: f32,
+    pub geom: Geom,
+    /// (x0, y0, x1, y1) mm.
+    pub bbox: (f32, f32, f32, f32),
+    /// Liczba ściegów po ostatnim przeliczeniu.
+    pub stitches: usize,
+    /// Nić dobrana automatycznie przy tworzeniu (tożsamość obiektu przy ponownym przeliczeniu).
+    pub auto_thread: Thread,
+    /// Id warstwy (0 = Oryginał — obiekty tworzone automatycznie z obrazu).
+    pub layer: u32,
+    /// Warstwa ukryta (ustawiane przy przeliczeniu z listy warstw).
+    pub layer_hidden: bool,
+    /// Kształt wektorowy (obiekty rysowane ręcznie); geometria jest z niego budowana.
+    pub vector: Option<Vector>,
+}
+
+impl Object {
+    /// Widoczny i na widocznej warstwie.
+    pub fn shown(&self) -> bool {
+        self.visible && !self.layer_hidden
+    }
+
+    pub fn region(name: String, thread: Thread, angle: f32, mask: Mask) -> Option<Self> {
+        let bbox = mask_bbox(&mask)?;
+        let auto_thread = thread.clone();
+        Some(Self { name, thread, visible: true, kind: Kind::Auto, angle, geom: Geom::Region(mask), bbox, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None })
+    }
+
+    pub fn line(name: String, thread: Thread, pts: Vec<(f32, f32)>, width: f32) -> Option<Self> {
+        if pts.len() < 2 {
+            return None;
+        }
+        let r = width / 2.0;
+        let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &(x, y) in &pts {
+            b = (b.0.min(x - r), b.1.min(y - r), b.2.max(x + r), b.3.max(y + r));
+        }
+        let kind = if width < 1.2 { Kind::Running } else { Kind::Satin };
+        let auto_thread = thread.clone();
+        Some(Self { name, thread, visible: true, kind, angle: 0.0, geom: Geom::Line { pts, width }, bbox: b, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None })
+    }
+
+    /// Obiekt z kształtu wektorowego. Rodzaj ściegu: zamknięty → tatami, linia z szerokością → satyna.
+    pub fn from_vector(name: String, thread: Thread, v: Vector) -> Option<Self> {
+        let mut o = Self::line(name, thread, vec![(0.0, 0.0), (1.0, 0.0)], 0.4)?;
+        o.kind = if v.rail.is_some() || v.widths.iter().any(|&w| w > 0.0) {
+            Kind::Satin
+        } else if v.closed {
+            Kind::Tatami
+        } else {
+            Kind::Running
+        };
+        o.angle = 45.0;
+        o.vector = Some(v);
+        o.rebuild().then_some(o)
+    }
+
+    /// Rodzaje ściegu dostępne dla obiektu (satyna szynowa ma też wypełnienia obszaru).
+    pub fn kinds(&self) -> &'static [Kind] {
+        if self.vector.as_ref().is_some_and(|v| v.rail.is_some()) {
+            &[Kind::Satin, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross]
+        } else {
+            Kind::options(&self.geom)
+        }
+    }
+
+    /// Geometria i ramka z kształtu wektorowego. false = kształt za mały / pusty.
+    pub fn rebuild(&mut self) -> bool {
+        let Some(v) = &self.vector else { return true };
+        if v.rail.is_some() || v.closed {
+            // Obszar: zamknięty kształt albo obrys między szynami (szyna A tam, szyna B z powrotem).
+            let mb = if let Some(r) = &v.rail {
+                if r.pts.len() != v.pts.len() {
+                    return false;
+                }
+                let a: Vec<(f32, f32)> = v.sections().concat();
+                let b: Vec<(f32, f32)> = v.rail_sections().concat();
+                polygon_mask(&a.into_iter().chain(b.into_iter().rev()).collect::<Vec<_>>())
+            } else if v.subs.is_empty() {
+                polygon_mask(&v.dense().0)
+            } else {
+                crate::vector::rasterize(&v.contours(), true).and_then(|m| Some((mask_bbox(&m)?, m))).map(|(b, m)| (m, b))
+            };
+            let Some((m, b)) = mb else { return false };
+            self.geom = Geom::Region(m);
+            self.bbox = b;
+            if !self.kinds().contains(&self.kind) {
+                self.kind = if self.vector.as_ref().unwrap().rail.is_some() { Kind::Satin } else { Kind::Tatami };
+            }
+        } else {
+            let (pts, widths) = v.dense();
+            if pts.len() < 2 {
+                return false;
+            }
+            let width = widths.iter().cloned().fold(0.4f32, f32::max);
+            let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for (&(x, y), &w) in pts.iter().zip(&widths) {
+                let r = w.max(0.4) / 2.0;
+                b = (b.0.min(x - r), b.1.min(y - r), b.2.max(x + r), b.3.max(y + r));
+            }
+            self.geom = Geom::Line { pts, width };
+            self.bbox = b;
+            if !self.kinds().contains(&self.kind) {
+                self.kind = Kind::Running;
+            }
+        }
+        true
+    }
+
+    /// Linia z szerokością w każdym punkcie (satyna) — z wektora albo stała.
+    fn line_profile(&self) -> Option<(Vec<(f32, f32)>, Vec<f32>)> {
+        match (&self.vector, &self.geom) {
+            (Some(v), _) if !v.closed => Some(v.dense()),
+            (_, Geom::Line { pts, width }) => Some((pts.clone(), vec![*width; pts.len()])),
+            _ => None,
+        }
+    }
+
+    /// Przesunięcie o (dx, dy) mm.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        if let Some(v) = &mut self.vector {
+            v.translate(dx, dy);
+        }
+        match &mut self.geom {
+            Geom::Region(m) => {
+                m.ox += dx;
+                m.oy += dy;
+            }
+            Geom::Line { pts, .. } => pts.iter_mut().for_each(|p| *p = (p.0 + dx, p.1 + dy)),
+        }
+        let b = &mut self.bbox;
+        *b = (b.0 + dx, b.1 + dy, b.2 + dx, b.3 + dy);
+    }
+
+    /// Czy punkt (mm) trafia w obiekt.
+    pub fn hit(&self, x: f32, y: f32) -> bool {
+        match &self.geom {
+            Geom::Region(m) => m.get_mm(x, y),
+            Geom::Line { pts, width } => pts.windows(2).any(|w| seg_dist(w[0], w[1], (x, y)) < width / 2.0 + 0.8),
+        }
+    }
+}
+
+fn seg_dist(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    (a.0 + t * dx - p.0).hypot(a.1 + t * dy - p.1)
+}
+
+fn mask_bbox(m: &Mask) -> Option<(f32, f32, f32, f32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for y in 0..m.h {
+        for x in 0..m.w {
+            if m.data[y * m.w + x] {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+        }
+    }
+    (x0 <= x1).then(|| {
+        let s = 1.0 / m.ppm;
+        (m.ox + x0 as f32 * s, m.oy + y0 as f32 * s, m.ox + (x1 + 1) as f32 * s, m.oy + (y1 + 1) as f32 * s)
+    })
+}
+
+/// Globalne parametry ściegów (preset materiału).
+#[derive(Clone, Copy)]
+pub struct StitchParams {
+    pub spacing: f32,
+    pub stitch_len: f32,
+    pub pull_comp: f32,
+    pub underlay: bool,
+}
+
+/// Obiekty → ściegi. Kolejne obiekty tej samej nici trafiają do jednego bloku koloru.
+pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
+    let mut design = Design::default();
+    let mut path = PathBuilder::default();
+    let mut current: Option<Thread> = None;
+    for obj in objects.iter_mut() {
+        obj.stitches = 0;
+        if !obj.shown() {
+            continue;
+        }
+        if current.as_ref() != Some(&obj.thread) {
+            flush(&mut design, &mut path, current.take());
+            current = Some(obj.thread.clone());
+        }
+        let before = path.pts.len();
+        let rails = obj.vector.as_ref().filter(|v| v.rail.is_some() && obj.kind == Kind::Satin);
+        if let Some(v) = rails {
+            satin_rails(&v.sections(), &v.rail_sections(), p.pull_comp, &mut path);
+        } else {
+        match (&obj.geom, obj.kind) {
+            (Geom::Region(mask), kind) => region(mask, kind, obj.angle, p, &mut path),
+            (Geom::Line { pts, width }, Kind::Satin) => match obj.line_profile() {
+                Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, &mut path),
+                _ => satin(pts, *width, p.pull_comp, &mut path),
+            },
+            (Geom::Line { pts, .. }, _) => running(pts, 2.5, &mut path),
+        }
+        }
+        obj.stitches = path.pts[before..].iter().filter(|p| p.kind == crate::design::Move::Stitch).count();
+    }
+    flush(&mut design, &mut path, current);
+    design
+}
+
+/// Satyna dla kształtów węższych niż to (mm).
+const AUTO_SATIN_MAX_W: f32 = 7.0;
+
+fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathBuilder) {
+    let base = FillParams { angle_deg: angle, spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, ..Default::default() };
+    let underlay = |m: &Mask, path: &mut PathBuilder| {
+        if p.underlay {
+            let up = FillParams { angle_deg: angle + 90.0, spacing: 2.0, stitch_len: 3.0, ..Default::default() };
+            tatami(&m.eroded(0.5), up, path);
+        }
+    };
+    match kind {
+        Kind::Auto => {
+            for comp in components(mask) {
+                // Satyna tylko dla wąskich i wydłużonych kształtów (litery, linie), nie dla plam.
+                let w = max_half_width(&comp) * 2.0;
+                let area = comp.data.iter().filter(|&&b| b).count() as f32 / (comp.ppm * comp.ppm);
+                if w <= AUTO_SATIN_MAX_W && area >= 3.0 * w * w {
+                    satin_region(&comp, p.pull_comp, path);
+                } else {
+                    underlay(&comp, path);
+                    tatami(&comp, base, path);
+                }
+            }
+        }
+        _ => {
+            // Rozdzielone kawałki (litery, plamy) osobno, od lewej — bez przeskoków między nimi w każdym rzędzie.
+            let mut comps = components(mask);
+            comps.sort_by(|a, b| {
+                let (ka, kb) = (mask_bbox(a).map_or(0.0, |b| b.0), mask_bbox(b).map_or(0.0, |b| b.0));
+                ka.total_cmp(&kb)
+            });
+            for comp in &comps {
+                match kind {
+                    Kind::Contour => {
+                        underlay(comp, path);
+                        contour(comp, p.spacing, p.stitch_len, path);
+                    }
+                    Kind::Gradient => tatami(comp, FillParams { spacing_end: p.spacing * 4.0, ..base }, path),
+                    Kind::Fur => tatami(
+                        comp,
+                        FillParams { spacing: p.spacing * 1.15, stitch_len: p.stitch_len * 1.3, ragged: 1.2, len_jitter: 0.8, ..base },
+                        path,
+                    ),
+                    Kind::Cross => {
+                        for a in [angle, angle + 90.0] {
+                            tatami(comp, FillParams { angle_deg: a, spacing: 2.0, stitch_len: 3.0, ..base }, path);
+                        }
+                    }
+                    _ => {
+                        underlay(comp, path);
+                        tatami(comp, base, path);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn flush(design: &mut Design, path: &mut PathBuilder, thread: Option<Thread>) {
+    if let (Some(thread), false) = (thread, path.pts.is_empty()) {
+        path.finish();
+        design.blocks.push(ColorBlock { thread, points: std::mem::take(&mut path.pts) });
+    }
+    *path = PathBuilder::default();
+}
+
+/// Wycina z obszarów części zakryte przez obszary leżące wyżej, zostawiając `overlap` mm zakładki.
+pub fn remove_hidden(objects: &mut [Object], overlap: f32) {
+    let covers: Vec<Option<Mask>> = objects
+        .iter()
+        .map(|o| match &o.geom {
+            Geom::Region(m) => Some(m.eroded(overlap)),
+            _ => None,
+        })
+        .collect();
+    for i in 0..objects.len() {
+        let Geom::Region(m) = &mut objects[i].geom else { continue };
+        let bi = objects[i].bbox;
+        let mut changed = false;
+        for (j, cover) in covers.iter().enumerate().skip(i + 1) {
+            let (Some(c), Some(bj)) = (cover, Some(objects[j].bbox)) else { continue };
+            if bj.0 > bi.2 || bj.2 < bi.0 || bj.1 > bi.3 || bj.3 < bi.1 {
+                continue;
+            }
+            for y in 0..m.h {
+                for x in 0..m.w {
+                    let k = y * m.w + x;
+                    if m.data[k] && c.get_mm(m.ox + (x as f32 + 0.5) / m.ppm, m.oy + (y as f32 + 0.5) / m.ppm) {
+                        m.data[k] = false;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            if let Some(b) = mask_bbox(m) {
+                objects[i].bbox = b;
+            }
+        }
+    }
+}
+
+/// Granice wszystkich widocznych obiektów.
+pub fn bounds(objects: &[Object]) -> Option<(f32, f32, f32, f32)> {
+    objects.iter().filter(|o| o.shown()).map(|o| o.bbox).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// Płaski podgląd kolorów obiektów (widok „Kolory”). Zwraca obraz i jego lewy-górny róg w mm.
+pub fn render_flat(objects: &[Object], ppm: f32) -> (RgbaImage, (f32, f32)) {
+    let Some((l, t, r, b)) = bounds(objects) else { return (RgbaImage::new(1, 1), (0.0, 0.0)) };
+    let (w, h) = (((r - l) * ppm).ceil() as u32 + 1, ((b - t) * ppm).ceil() as u32 + 1);
+    let mut img = RgbaImage::new(w, h);
+    for o in objects.iter().filter(|o| o.shown()) {
+        let c = o.thread.rgb;
+        let px = Rgba([c[0], c[1], c[2], 255]);
+        match &o.geom {
+            Geom::Region(m) => {
+                for y in 0..h {
+                    for x in 0..w {
+                        if m.get_mm(l + (x as f32 + 0.5) / ppm, t + (y as f32 + 0.5) / ppm) {
+                            img.put_pixel(x, y, px);
+                        }
+                    }
+                }
+            }
+            Geom::Line { .. } => {
+                let (pts, ws) = o.line_profile().unwrap();
+                let running = o.kind != Kind::Satin;
+                for (i, wnd) in pts.windows(2).enumerate() {
+                    let wd = if running { 0.4 } else { (ws[i] + ws[i + 1]) / 2.0 };
+                    let r = (wd / 2.0).max(0.2) * ppm;
+                    let a = ((wnd[0].0 - l) * ppm, (wnd[0].1 - t) * ppm);
+                    let b = ((wnd[1].0 - l) * ppm, (wnd[1].1 - t) * ppm);
+                    crate::render::line(&mut img, a, b, r, px.0);
+                }
+            }
+        }
+    }
+    (img, (l, t))
+}
+
+/// Indeks najbliższej nici (Lab).
+pub fn nearest_thread(rgb: [u8; 3], threads: &[Thread]) -> usize {
+    let lab = to_lab(rgb);
+    (0..threads.len()).min_by(|&a, &b| dist2(lab, to_lab(threads[a].rgb)).total_cmp(&dist2(lab, to_lab(threads[b].rgb)))).unwrap_or(0)
+}
+
+/// Po ponownej segmentacji przenosi ręczne zmiany na obiekty o tym samym pierwotnym kolorze
+/// (k-ty obiekt danego koloru ↔ k-ty obiekt tego koloru), a nie po pozycji na liście —
+/// kolejność obszarów zmienia się razem z rozmiarem.
+pub fn carry_edits(new: &mut [Object], old: &[Object]) {
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    for n in new.iter_mut() {
+        let code = &n.auto_thread.code;
+        let k = seen.entry(code.clone()).or_default();
+        let Some(o) = old.iter().filter(|o| &o.auto_thread.code == code).nth(*k) else { continue };
+        *k += 1;
+        // Nić tylko jeśli była zmieniona ręcznie.
+        if o.thread != o.auto_thread {
+            n.thread = o.thread.clone();
+        }
+        n.visible = o.visible;
+        n.angle = o.angle;
+        if n.kinds().contains(&o.kind) {
+            n.kind = o.kind;
+        }
+    }
+}
+#[cfg(test)]
+mod vector_tests {
+    use super::Vector;
+
+    #[test]
+    fn bezier_passes_through_points_and_sharp_handles_keep_polyline() {
+        let mut v = Vector { pts: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], widths: vec![1.0, 3.0, 1.0], closed: false, smooth: true, handles: vec![], types: vec![], rail: None, subs: vec![], text: None };
+        let (pts, w) = v.dense();
+        assert_eq!(pts.first(), Some(&(0.0, 0.0)));
+        assert_eq!(pts.last(), Some(&(10.0, 10.0)));
+        assert!(pts.iter().any(|p| (p.0 - 10.0).abs() < 1e-4 && p.1.abs() < 1e-4), "krzywa przechodzi przez punkt środkowy");
+        assert!(w.iter().all(|&x| (1.0..=3.0).contains(&x)));
+        // Zerowe uchwyty = łamana (ostre narożniki).
+        v.handles = vec![[0.0; 4]; 3];
+        let (pts, _) = v.dense();
+        assert!(pts.iter().all(|p| p.1.abs() < 1e-4 || (p.0 - 10.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn rail_satin_builds_region_and_stitches_between_rails() {
+        use super::{stitch, Object, Rail, StitchParams};
+        let v = Vector {
+            pts: vec![[0.0, 0.0], [20.0, 0.0]],
+            widths: vec![],
+            closed: false,
+            smooth: true,
+            handles: vec![[0.0; 4]; 2],
+            types: vec![],
+            rail: Some(Rail { pts: vec![[0.0, 4.0], [20.0, 2.0]], handles: vec![[0.0; 4]; 2], types: vec![] }),
+            subs: vec![],
+            text: None,
+        };
+        let th = crate::threads::polyneon().remove(0);
+        let mut objs = vec![Object::from_vector("s".into(), th, v).expect("obiekt")];
+        assert_eq!(objs[0].kind, super::Kind::Satin);
+        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true });
+        assert!(objs[0].stitches > 40, "ściegi: {}", objs[0].stitches);
+        // Wszystkie ściegi satyny mieszczą się między szynami (z kompensacją).
+        let pts = &d.blocks[0].points;
+        assert!(pts.iter().all(|p| p.y > -1.0 && p.y < 5.0));
+    }
+}

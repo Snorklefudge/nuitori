@@ -1,10 +1,9 @@
-<script>
+<script lang="ts" generics="V">
   import Icon from "./Icon.svelte";
   import Popup from "./Popup.svelte";
-  // options: [{ value, label }]
-  let { value = $bindable(), options, onchange } = $props();
+  let { value = $bindable(), options, onchange }: { value: V; options: { value: V; label: string }[]; onchange?: (v: V) => void } = $props();
   let open = $state(false);
-  let btn = $state();
+  let btn: HTMLElement | undefined = $state();
   const current = $derived(options.find((o) => o.value === value)?.label ?? "");
 
   function choose(v) {

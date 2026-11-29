@@ -2522,6 +2522,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
 
 [[package]]
+name = "nuitori"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "image",
+ "resvg",
+ "rfd",
+ "serde",
+ "serde_json",
+ "stitch-engine",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4010,17 +4025,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
-name = "stitchforge"
+name = "stitch-engine"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "image",
  "resvg",
- "rfd",
  "serde",
  "serde_json",
- "tauri",
- "tauri-build",
 ]
 
 [[package]]

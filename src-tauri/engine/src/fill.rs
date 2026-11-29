@@ -359,19 +359,94 @@ const SATIN_SPACING: f32 = 0.4;
 
 /// Satyna wzdłuż łamanej: podkład środkiem do przodu, potem zygzak z powrotem.
 pub fn satin(line: &[(f32, f32)], width: f32, pull_comp: f32, path: &mut PathBuilder) {
-    if line.len() < 2 {
+    satin_var(line, &vec![width; line.len()], pull_comp, path);
+}
+
+/// Punkt w ułamku długości łamanej.
+fn point_at(poly: &[(f32, f32)], cum: &[f32], frac: f32) -> (f32, f32) {
+    let s = frac.clamp(0.0, 1.0) * cum.last().copied().unwrap_or(0.0);
+    let i = cum.partition_point(|&c| c <= s).clamp(1, poly.len() - 1);
+    let t = ((s - cum[i - 1]) / (cum[i] - cum[i - 1]).max(1e-6)).clamp(0.0, 1.0);
+    (poly[i - 1].0 + (poly[i].0 - poly[i - 1].0) * t, poly[i - 1].1 + (poly[i].1 - poly[i - 1].1) * t)
+}
+
+fn cumlen(poly: &[(f32, f32)]) -> Vec<f32> {
+    let mut cum = vec![0.0f32];
+    for w in poly.windows(2) {
+        cum.push(cum.last().unwrap() + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
+    }
+    cum
+}
+
+/// Satyna między dwiema szynami. `a[i]` i `b[i]` to odpowiadające sobie odcinki szyn (między punktami
+/// o tym samym numerze — działają jak szczeble i sterują kątem ściegu). Podkład środkiem, potem zygzak z powrotem.
+pub fn satin_rails(a: &[Vec<(f32, f32)>], b: &[Vec<(f32, f32)>], pull_comp: f32, path: &mut PathBuilder) {
+    let mut pairs: Vec<((f32, f32), (f32, f32))> = Vec::new();
+    for (sa, sb) in a.iter().zip(b) {
+        if sa.len() < 2 || sb.len() < 2 {
+            continue;
+        }
+        let (ca, cb) = (cumlen(sa), cumlen(sb));
+        let n = ((ca.last().unwrap().max(*cb.last().unwrap()) / SATIN_SPACING).ceil() as usize).max(1);
+        let skip = usize::from(!pairs.is_empty()); // punkt łączenia odcinków tylko raz
+        for k in skip..=n {
+            let f = k as f32 / n as f32;
+            pairs.push((point_at(sa, &ca, f), point_at(sb, &cb, f)));
+        }
+    }
+    if pairs.len() < 2 {
         return;
     }
-    let half = (width.min(SATIN_MAX_W) / 2.0 + pull_comp).max(0.3);
+    let mid: Vec<(f32, f32)> = pairs.iter().map(|(p, q)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0)).collect();
+    running(&mid, 2.5, path);
+    for (i, (p, q)) in pairs.iter().rev().enumerate() {
+        // Kompensacja ściągania: oba końce ściegu odsunięte na zewnątrz.
+        let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+        let l = dx.hypot(dy).max(1e-6);
+        let (ux, uy) = (dx / l * pull_comp, dy / l * pull_comp);
+        let (p2, q2) = ((p.0 - ux, p.1 - uy), (q.0 + ux, q.1 + uy));
+        if i % 2 == 0 {
+            path.stitch(p2.0, p2.1);
+            path.stitch(q2.0, q2.1);
+        } else {
+            path.stitch(q2.0, q2.1);
+            path.stitch(p2.0, p2.1);
+        }
+    }
+}
+
+/// Satyna o szerokości zmiennej wzdłuż linii (`widths` w punktach `line`, mm) — zwężenia, łezki.
+pub fn satin_var(line: &[(f32, f32)], widths: &[f32], pull_comp: f32, path: &mut PathBuilder) {
+    if line.len() < 2 || widths.len() != line.len() {
+        return;
+    }
+    // Długość łuku do każdego wierzchołka — szerokość interpolowana po długości.
+    let mut cum = vec![0.0f32];
+    for w in line.windows(2) {
+        cum.push(cum.last().unwrap() + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
+    }
+    let total = *cum.last().unwrap();
+    let width_at = |s: f32| {
+        let i = cum.partition_point(|&c| c <= s).clamp(1, cum.len() - 1);
+        let t = ((s - cum[i - 1]) / (cum[i] - cum[i - 1]).max(1e-6)).clamp(0.0, 1.0);
+        widths[i - 1] + (widths[i] - widths[i - 1]) * t
+    };
     running(line, 2.5, path);
-    let pts: Vec<(f32, f32)> = resample(line, SATIN_SPACING).into_iter().rev().collect();
-    let n = pts.len();
+    let fwd = resample(line, SATIN_SPACING);
+    let n = fwd.len();
+    let pts: Vec<((f32, f32), f32)> = fwd
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| (p, if i + 1 == n { total } else { i as f32 * SATIN_SPACING }))
+        .rev()
+        .collect();
     for i in 0..n {
-        let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)]);
+        let (a, b) = (pts[i.saturating_sub(1)].0, pts[(i + 1).min(n - 1)].0);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let len = dx.hypot(dy).max(1e-6);
         let (nx, ny) = (-dy / len, dx / len);
+        let half = (width_at(pts[i].1).min(SATIN_MAX_W) / 2.0 + pull_comp).max(0.3);
         let side = if i % 2 == 0 { half } else { -half };
-        path.stitch(pts[i].0 + nx * side, pts[i].1 + ny * side);
+        path.stitch(pts[i].0 .0 + nx * side, pts[i].0 .1 + ny * side);
     }
 }

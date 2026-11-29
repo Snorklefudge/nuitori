@@ -1,6 +1,6 @@
-<script>
+<script lang="ts">
   import Icon from "./Icon.svelte";
-  let { checked = $bindable(), label, onchange } = $props();
+  let { checked = $bindable(), label, onchange }: { checked: boolean; label: string; onchange?: (v: boolean) => void } = $props();
 </script>
 
 <button class="check flat" onclick={() => { checked = !checked; onchange?.(checked); }}>

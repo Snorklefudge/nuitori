@@ -1,6 +1,7 @@
-<script>
+<script lang="ts">
   import Icon from "./Icon.svelte";
-  let { title, onclose, children, width = 520 } = $props();
+  import type { Snippet } from "svelte";
+  let { title, onclose, children, width = 520 }: { title: string; onclose: () => void; children: Snippet; width?: number } = $props();
 </script>
 
 <div class="back" onpointerdown={onclose} role="presentation">

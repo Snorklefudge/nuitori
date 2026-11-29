@@ -1,0 +1,72 @@
+<script lang="ts">
+  import { t, tb } from "./i18n.ts";
+  import Icon from "./Icon.svelte";
+  import Popup from "./Popup.svelte";
+  import type { Source, Output } from "./types.ts";
+  let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, key1,
+    showDensity = $bindable(), showThreads = $bindable(), showCalib = $bindable(), showPrefs = $bindable() }: {
+    source: Source | null; out: Output | null; projectFile: string | null; busy: boolean; noRaster: boolean;
+    open: (path?: string | null, blank?: boolean, imp?: boolean) => void; saveProject: (saveAs: boolean) => void;
+    save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; key1: (id: string) => string;
+    showDensity: boolean; showThreads: boolean; showCalib: boolean; showPrefs: boolean;
+  } = $props();
+  let fileMenu = $state(false), editMenu = $state(false);
+  let fileBtn: HTMLElement | undefined = $state(), editBtn: HTMLElement | undefined = $state();
+</script>
+
+<header class="topbar">
+  <div class="brand"><Icon name="hoop" size={16} /> Nuitori</div>
+  <!-- Menu jak w Blenderze -->
+  <button class="flat mbtn" class:on={fileMenu} bind:this={fileBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { fileMenu = !fileMenu; editMenu = false; }}>{t("Plik")}</button>
+  <button class="flat mbtn" class:on={editMenu} bind:this={editBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { editMenu = !editMenu; fileMenu = false; }}>{t("Edycja")}</button>
+  <Popup anchor={fileBtn} bind:open={fileMenu} minWidth={240}>
+    {#snippet children()}
+      {@const item = (label, key, fn, dis = false) => ({ label, key, fn, dis })}
+      {#each [
+        item(t("Nowy projekt"), "Ctrl N", () => open(null, true)),
+        item(t("Otwórz…"), "Ctrl O", () => open()),
+        item(t("Importuj obraz do projektu…"), "", () => open(null, false, true), !source),
+        item(t("Zapisz projekt"), "Ctrl S", () => saveProject(false), !source),
+        item(t("Zapisz projekt jako…"), "Ctrl Shift S", () => saveProject(true), !source),
+        null,
+        item(t("Eksport PES (maszyna)"), "F5", () => save("pes"), !out?.stitches),
+        item(t("Podgląd haftu PNG"), "", () => save("png"), !out?.stitches),
+        item(t("Oryginał PNG bez tła"), "", () => save("cutout"), noRaster),
+        item(t("Karta haftu (TXT)"), "", () => save("card"), !out?.stitches),
+      ] as it}
+        {#if it}
+          <button class="flat mitem" disabled={it.dis} onclick={() => { fileMenu = false; it.fn(); }}><span>{it.label}</span><span class="dim small">{it.key}</span></button>
+        {:else}<div class="msep"></div>{/if}
+      {/each}
+    {/snippet}
+  </Popup>
+  <Popup anchor={editBtn} bind:open={editMenu} minWidth={240}>
+    {#snippet children()}
+      {@const item = (label, key, fn, dis = false) => ({ label, key, fn, dis })}
+      {#each [
+        item(t("Cofnij"), "Ctrl Z", () => doUndo(-1), !source),
+        item(t("Ponów"), "Ctrl Shift Z", () => doUndo(1), !source),
+        null,
+        item(t("Wypal obraz do edytowalnych obiektów"), "", bake, !out?.objects?.some((o) => o.layer === 0 && o.visible)),
+        item(t("Pokaż za gęste miejsca"), key1("density"), () => (showDensity = !showDensity), !out?.stitches),
+        null,
+        item(t("Moje nici…"), "", () => (showThreads = true)),
+        item(t("Kalibracja ekranu…"), "", () => (showCalib = true)),
+        item(t("Ustawienia…"), "Ctrl ,", () => (showPrefs = true)),
+      ] as it}
+        {#if it}
+          <button class="flat mitem" disabled={it.dis} onclick={() => { editMenu = false; it.fn(); }}><span>{it.label}</span><span class="dim small">{it.key}</span></button>
+        {:else}<div class="msep"></div>{/if}
+      {/each}
+    {/snippet}
+  </Popup>
+  <div class="vsep"></div>
+  <button class="flat" onclick={() => doUndo(-1)} disabled={!source} title={t("Cofnij (Ctrl+Z)")}><Icon name="undo" /></button>
+  <button class="flat" onclick={() => doUndo(1)} disabled={!source} title={t("Ponów (Ctrl+Shift+Z)")}><Icon name="redo" /></button>
+  <div class="grow"></div>
+  <span class="dim">{projectFile ?? source?.name ?? ""}</span>
+  {#if busy}<div class="spinner"></div>{/if}
+  <div class="grow"></div>
+  <button class="flat" onclick={() => (showThreads = true)} title={t("Moje nici")}><Icon name="spool" /></button>
+  <button class="primary" onclick={() => save("pes")} disabled={!out?.stitches} title={t("Eksport do maszyny (F5)")}><Icon name="file" /> {t("Eksport PES")}</button>
+</header>

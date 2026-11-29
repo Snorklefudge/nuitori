@@ -1,7 +1,7 @@
-<script>
+<script lang="ts">
   // Proste ikony liniowe (24×24, stroke).
-  let { name, size = 15 } = $props();
-  const paths = {
+  let { name, size = 15 }: { name: string; size?: number } = $props();
+  const paths: Record<string, string> = {
     folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
     save: "M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v5h7V3M7 21v-7h10v7",
     image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9.5a1.5 1.5 0 1 0 0-.01",
@@ -36,9 +36,21 @@
     plus: "M12 6v12M6 12h12",
     running: "M3 20l3-3M9 14l3-3M15 8l3-3M19 4l2-2",
     satin: "M4 17L17 4M5 21L21 5M3 13L13 3M9 21L21 9",
+    rails: "M4 8c5-4 11-4 16 0M4 16c5 4 11 4 16 0M7 7v10M12 5.5v13M17 7v10",
     fill: "M4 4h16v16H4zM4 12l8-8M4 20L20 4M12 20l8-8",
     layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
     close: "M6 6l12 12M18 6L6 18",
+    text: "M5 6V4h14v2M12 4v16M9 20h6",
+    rect: "M4 6h16v12H4z",
+    ellipse: "M12 5c5 0 9 3.1 9 7s-4 7-9 7-9-3.1-9-7 4-7 9-7z",
+    pen: "M12 19l7-7-3-3-7 7-2 5zM16 9l-4-4M3 21l4-1",
+    density: "M3 3h4v4H3zM10 3h4v4h-4zM17 3h4v4h-4zM3 10h4v4H3zM17 17h4v4h-4zM10 10h4v4h-4zM11 11h2v2h-2z",
+    bake: "M12 3c2 3-2 4 0 7M8 5c1.5 2-1.5 3 0 5M16 5c1.5 2-1.5 3 0 5M4 14h16l-2 7H6z",
+    // Typy uchwytów (jak ikony w Blenderze): punkt + uchwyty.
+    h_auto: "M3 17C7 8 17 8 21 17M12 10.2a1.3 1.3 0 1 0 0 .01",
+    h_vector: "M3 19L12 7l9 12M12 7h.01",
+    h_aligned: "M3 16L21 8M12 12h.01M3 16a1.5 1.5 0 1 0 0 .01M21 8a1.5 1.5 0 1 0 0 .01",
+    h_free: "M3 9l9 7 9-9M12 16h.01M3 9a1.5 1.5 0 1 0 0 .01M21 7a1.5 1.5 0 1 0 0 .01",
   };
 </script>
 

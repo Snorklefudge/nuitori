@@ -1,20 +1,23 @@
-//! Plik projektu `.sfg` (dawniej `.haft`): JSON z osadzonym oryginałem, jego edycją, zaznaczeniem i obiektami (geometria, nić, ścieg).
+//! Plik projektu `.nui` (dawniej `.sfg`, `.haft`): JSON z osadzonym oryginałem, jego edycją, zaznaczeniem i obiektami (geometria, nić, ścieg).
 //! Format jest wersjonowany. Nowe pola dodawać z `#[serde(default)]`, żeby starsze pliki dalej się otwierały;
 //! zmianę znaczenia istniejących pól oznaczać podbiciem `VERSION`.
 
-use crate::api::Params;
+use crate::objects::StitchParams;
+use crate::photo::PhotoParams;
 use crate::fill::Mask;
-use crate::objects::{Geom, Kind, Object};
+use crate::objects::{Geom, Kind, Object, Vector};
 use crate::threads::Thread;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use image::{GrayImage, Luma};
 use serde::{Deserialize, Serialize};
 
-pub const FORMAT: &str = "stitchforge";
-/// Format projektów zapisanych przed zmianą nazwy (wczytywany bez zmian).
-pub const FORMAT_OLD: &str = "haft";
-pub const EXT: &str = "sfg";
-pub const VERSION: u32 = 1;
+pub const FORMAT: &str = "nuitori";
+/// Formaty projektów zapisanych przed zmianami nazwy (wczytywane bez zmian).
+pub const FORMAT_OLD: &[&str] = &["stitchforge", "haft"];
+pub const EXT: &str = "nui";
+/// Rozszerzenia dawnych projektów (Stitchforge, Haft).
+pub const EXT_OLD: &[&str] = &["sfg", "haft"];
+pub const VERSION: u32 = 2; // 2: środek tamborka = (0, 0), przesunięcie obrazu w params
 
 #[derive(Serialize, Deserialize)]
 pub struct Project {
@@ -52,7 +55,7 @@ pub struct Layer {
 
 impl Layer {
     pub fn original() -> Self {
-        Layer { id: 0, name: "Oryginał".into(), visible: true, raster: true }
+        Layer { id: 0, name: "Original".into(), visible: true, raster: true }
     }
 }
 
@@ -75,6 +78,9 @@ pub struct ObjData {
     pub geom: GeomData,
     #[serde(default)]
     pub layer: u32,
+    /// Kształt wektorowy obiektów rysowanych ręcznie (źródło geometrii).
+    #[serde(default)]
+    pub vector: Option<Vector>,
 }
 
 /// Geometria w mm. Obszar to maska bitowa (PNG, base64) o rozdzielczości `ppm` z lewym-górnym rogiem w (ox, oy).
@@ -121,6 +127,7 @@ impl From<&Object> for ObjData {
             angle: o.angle,
             geom,
             layer: o.layer,
+            vector: o.vector.clone(),
         }
     }
 }
@@ -144,14 +151,57 @@ impl ObjData {
             GeomData::Line { pts, width } => Object::line(self.name, self.thread, pts.into_iter().map(|[x, y]| (x, y)).collect(), width),
         };
         Ok(o.map(|mut o| {
-            if let Some(k) = Kind::from_name(&self.kind).filter(|k| Kind::options(&o.geom).contains(k)) {
-                o.kind = k;
-            }
+            let kind = Kind::from_name(&self.kind);
             o.visible = self.visible;
             o.auto_thread = self.auto_thread;
             o.layer = self.layer;
+            if self.vector.is_some() {
+                o.vector = self.vector;
+                o.rebuild();
+            }
+            if let Some(k) = kind.filter(|k| o.kinds().contains(k)) {
+                o.kind = k;
+            }
             o
         }))
+    }
+}
+
+// ---------- ustawienia wzoru (wymieniane z interfejsem) ----------
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Params {
+    pub width_mm: f32,
+    pub colors: usize,
+    pub remove_bg: bool,
+    pub bg_rgb: [u8; 3],
+    pub bg_tol: f32,
+    pub detail_mm: f32,
+    pub spacing: f32,
+    pub stitch_len: f32,
+    pub pull_comp: f32,
+    pub underlay: bool,
+    /// Przesunięcie obrazu (Oryginału) względem środka tamborka, mm.
+    #[serde(default)]
+    pub img_x: f32,
+    #[serde(default)]
+    pub img_y: f32,
+}
+
+impl Params {
+    pub fn photo(&self) -> PhotoParams {
+        PhotoParams {
+            width_mm: self.width_mm,
+            colors: self.colors,
+            remove_bg: self.remove_bg,
+            bg_rgb: self.bg_rgb,
+            bg_tol: self.bg_tol,
+            detail_mm: self.detail_mm,
+        }
+    }
+
+    pub fn stitch(&self) -> StitchParams {
+        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, underlay: self.underlay }
     }
 }
 

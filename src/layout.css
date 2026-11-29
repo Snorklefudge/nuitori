@@ -1,0 +1,527 @@
+/* Układ okna (dawniej <style> w App.svelte). Prefiks :root = ta sama specyficzność co styl scoped. */
+:root .app {
+  display: grid;
+  grid-template-rows: 32px minmax(0, 1fr) 28px 24px;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+}
+:root .topbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  background: var(--header);
+}
+:root .brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  margin-right: 10px;
+  color: #fff;
+}
+:root .brand svg {
+  color: var(--accent);
+}
+:root .vsep {
+  width: 1px;
+  height: 16px;
+  background: #4a4a4a;
+  margin: 0 6px;
+}
+:root .grow {
+  flex: 1;
+}
+:root main {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  padding: 2px;
+  gap: 0;
+}
+:root .area {
+  background: var(--area);
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+:root .ahead {
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--header);
+}
+:root .tools {
+  width: 40px;
+  margin-right: 2px;
+  padding: 6px 4px;
+  gap: 4px;
+  align-items: center;
+}
+:root .tool {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+}
+:root .tool.on {
+  background: var(--accent);
+}
+:root .tool.txt {
+  font-size: 11px;
+  font-weight: 600;
+}
+:root .toolbar {
+  height: 28px;
+  background: var(--area);
+  border-bottom: 1px solid var(--widget-dark);
+}
+:root .tname {
+  font-weight: 600;
+  margin-right: 6px;
+}
+:root .tnum {
+  width: 150px;
+}
+:root .mbtn {
+  padding: 0 10px;
+}
+:root .mitem {
+  width: 100%;
+  justify-content: space-between;
+  gap: 24px;
+  height: 24px;
+  padding: 0 8px;
+}
+:root .msep {
+  height: 1px;
+  background: #3a3a3a;
+  margin: 3px 4px;
+}
+:root .mode {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--widget-dark);
+}
+:root .mode.on {
+  background: #b5651d;
+  color: #fff;
+}
+:root .tthread {
+  width: 200px;
+}
+:root .tsep {
+  width: 22px;
+  height: 1px;
+  background: #444;
+  margin: 4px 0;
+}
+:root .center {
+  flex: 1;
+  min-width: 0;
+}
+:root .split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+:root .splitbar {
+  width: 2px;
+  background: var(--widget-dark);
+}
+:root .flat.on,
+:root .btns button.on {
+  background: var(--accent);
+}
+:root .seg {
+  display: flex;
+  background: var(--widget-dark);
+  border-radius: var(--radius);
+  padding: 1px;
+}
+:root .seg button {
+  background: transparent;
+  border: none;
+  height: 20px;
+}
+:root .seg button.on {
+  background: var(--accent);
+}
+:root .color {
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #555;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+:root .color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+:root .color::-webkit-color-swatch {
+  border: none;
+  border-radius: 3px;
+}
+:root .gutter {
+  flex: none;
+  border-radius: 2px;
+  touch-action: none;
+}
+:root .gutter:hover {
+  background: var(--accent);
+}
+:root .gutter.col {
+  width: 5px;
+  cursor: col-resize;
+}
+:root .gutter.row {
+  height: 5px;
+  cursor: row-resize;
+}
+:root .right {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 0;
+}
+:root .outliner {
+  flex: none;
+}
+:root .olist {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+:root .rows {
+  overflow-y: auto;
+  flex: 1;
+}
+:root .ocol {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+}
+:root .ocol button {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  justify-content: center;
+}
+:root .osep {
+  height: 6px;
+}
+:root .row.child {
+  padding-left: 22px;
+}
+:root .lrow {
+  font-weight: 600;
+}
+:root .lrow.active:not(.sel) {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+:root .rename {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+}
+:root .row.dragging {
+  opacity: 0.5;
+}
+:root .row.drop-above {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+:root .row.drop-below {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+:root .row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 2px;
+  cursor: pointer;
+}
+:root .row:nth-child(even) {
+  background: var(--row-alt);
+}
+:root .row:hover {
+  background: #3a3a3a;
+}
+:root .row.sel {
+  background: var(--row-sel);
+}
+:root .row.hidden .oname,
+:root .row.hidden .swatch {
+  opacity: 0.4;
+}
+:root .eye {
+  padding: 0 4px;
+  height: 20px;
+  color: var(--text-dim);
+}
+:root .oname {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .props {
+  flex: 1;
+  flex-direction: row;
+  min-height: 0;
+}
+:root .tabs {
+  width: 34px;
+  flex: none;
+  background: var(--header);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 3px;
+}
+:root .tab {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-dim);
+}
+:root .tab.on {
+  background: var(--panel);
+  color: var(--text);
+}
+:root .pcontent {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+:root .kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 22px;
+}
+:root .kv.price {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid #4a4a4a;
+  font-weight: 700;
+  font-size: 14px;
+}
+:root .field {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: 6px;
+}
+:root .row-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:root .warn {
+  color: #fff;
+  background: #8a3a3a;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+}
+:root .ptitle {
+  font-weight: 600;
+  margin-top: 6px;
+}
+:root .keys {
+  max-height: 340px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+:root .krow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  border-radius: var(--radius);
+}
+:root .krow:hover {
+  background: var(--widget-dark);
+}
+:root .kbtns {
+  display: flex;
+  gap: 4px;
+}
+:root .key {
+  min-width: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+:root .btns {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+:root .danger:hover {
+  background: var(--danger) !important;
+}
+:root .trow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+}
+:root .pad {
+  padding: 12px;
+}
+:root .palette {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  background: var(--header);
+  min-width: 0;
+}
+:root .pmode button {
+  height: 18px;
+  font-size: 11px;
+}
+:root .pgroup {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+:root .psep {
+  width: 1px;
+  height: 18px;
+  background: #555;
+  flex: none;
+}
+:root .pscroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root .pscroll::-webkit-scrollbar {
+  display: none;
+}
+:root .pcell {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #0007;
+  border-radius: 3px;
+}
+:root .pcell:hover {
+  outline: 1px solid #fff;
+}
+:root .pcell.on {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 1px #000;
+}
+:root .pname {
+  flex: none;
+  width: 190px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+:root .hbtn {
+  padding: 0 5px;
+}
+:root .hbtn:disabled {
+  opacity: 0.4;
+}
+:root .ttext {
+  width: 160px;
+  height: 20px;
+}
+:root .tfont {
+  width: 130px;
+  height: 20px;
+}
+:root .status {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  background: var(--header);
+  font-size: 11.5px;
+}
+:root .spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #ffffff30;
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  margin-right: 8px;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+:root .tgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 2px;
+  max-height: 56vh;
+  overflow-y: auto;
+}
+:root .tcell {
+  justify-content: flex-start;
+  height: 26px;
+  border-radius: 3px;
+}
+:root .tcell.on {
+  background: #334d80;
+}
+:root .tsw {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  filter: drop-shadow(0 0 1px #000);
+  flex: none;
+}
+:root .tcode {
+  width: 34px;
+  color: var(--text-dim);
+  flex: none;
+}
+:root .tname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root .card {
+  background: linear-gradient(135deg, #4772b3, #2c4f86);
+  display: flex;
+  align-items: flex-end;
+  padding: 8px;
+  color: #ffffffb0;
+  font-size: 11px;
+  align-self: center;
+}

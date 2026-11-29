@@ -185,7 +185,7 @@ fn dist2(a: (f32, f32), b: (f32, f32)) -> f32 {
 }
 
 /// Linie poziomicy `level` (marching squares), połączone w łamane, w mm.
-fn iso_lines(mask: &Mask, dist: &[f32], level: f32) -> Vec<Vec<(f32, f32)>> {
+pub(crate) fn iso_lines(mask: &Mask, dist: &[f32], level: f32) -> Vec<Vec<(f32, f32)>> {
     let (w, h) = (mask.w as isize, mask.h as isize);
     let val = |x: isize, y: isize| if x < 0 || y < 0 || x >= w || y >= h { 0.0 } else { dist[(y * w + x) as usize] };
     let s = 1.0 / mask.ppm;

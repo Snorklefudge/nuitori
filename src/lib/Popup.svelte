@@ -1,7 +1,8 @@
-<script>
+<script lang="ts">
   // Menu „pływające” (position: fixed) przypięte pod elementem `anchor` — nie przycinają go panele z overflow.
-  let { anchor, open = $bindable(), minWidth = 0, children } = $props();
-  let pos = $state({ left: 0, top: 0, width: 0, maxH: 300 });
+  import type { Snippet } from "svelte";
+  let { anchor, open = $bindable(), minWidth = 0, children }: { anchor: HTMLElement | undefined; open: boolean; minWidth?: number; children: Snippet } = $props();
+  let pos: { left: number; top: number | null; bottom?: number | null; width: number; maxH: number } = $state({ left: 0, top: 0, width: 0, maxH: 300 });
 
   $effect(() => {
     if (!open || !anchor) return;

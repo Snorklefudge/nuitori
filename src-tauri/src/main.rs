@@ -1,20 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
-mod design;
-mod fill;
-mod objects;
-mod pes;
-mod photo;
-mod project;
-mod regions;
-mod render;
-mod select;
-mod threads;
-mod vector;
 
-use design::{ColorBlock, Design};
-use fill::{tatami, FillParams, Mask, PathBuilder};
+use stitch_engine::{objects, pes, photo, render, threads, vector};
+use stitch_engine::design::{ColorBlock, Design};
+use stitch_engine::fill::{tatami, FillParams, Mask, PathBuilder};
 
 const CLI_STITCH: objects::StitchParams =
     objects::StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true };
@@ -86,6 +76,15 @@ fn main() {
             api::layer_op,
             api::add_object,
             api::transform_object,
+            api::set_vector,
+            api::list_fonts,
+            api::add_text,
+            api::set_text,
+            api::new_file,
+            api::is_dirty,
+            api::copy_objects,
+            api::paste_objects,
+            api::bake,
             api::undo,
             api::save_project,
             api::set_visibility,
