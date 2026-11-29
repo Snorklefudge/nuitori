@@ -9,6 +9,8 @@
   import Modal from "./lib/Modal.svelte";
   import TopBar from "./lib/TopBar.svelte";
   import Tools from "./lib/Tools.svelte";
+  import Sidebar from "./lib/Sidebar.svelte";
+  import Popup from "./lib/Popup.svelte";
   import ToolOptions from "./lib/ToolOptions.svelte";
   import Outliner from "./lib/Outliner.svelte";
   import PropsPanel from "./lib/PropsPanel.svelte";
@@ -43,7 +45,6 @@
   let drawWidth = $state(3); // szerokość satyny, mm
   let fillShape = $state("pen"); // wypełnienie: "pen" | "rect" | "ellipse"
   let txt = $state<TextSpec>({ text: t("Tekst"), font: "Arial", size: 10, bold: false, italic: false, spacing: 0 });
-  let fonts = $state<string[]>([]);
   let showDensity = $state(false);
   let editMode = $state(false); // Edit Mode (punkty krzywej) — Tab
   let ed = $state<EditorState | null>(null); // stan edytora krzywej (liczba zaznaczonych, szerokość, typ uchwytów…)
@@ -55,6 +56,20 @@
   let brushMode = $state("erase"); // "erase" | "restore"
   let selMode = $state("replace"); // tryb z paska narzędzia; Shift/Alt go nadpisują
   let split = $state(false); // oryginał obok haftu
+  // Układ widoku jak w Blenderze: pasek narzędzi (T) i panel boczny (N), zapamiętane między uruchomieniami.
+  let showToolbar = $state(localStorage.getItem("toolbar") !== "0");
+  let sidebar = $state(localStorage.getItem("sidebar") === "1");
+  let sidebarTab = $state(localStorage.getItem("sidebarTab") ?? "item");
+  let sidebarW = $state(+(localStorage.getItem("sidebarW") ?? 250));
+  let viewMenu = $state(false);
+  let hintMain = $state(""), hintOrig = $state(""); // podpowiedź narzędzia (pasek stanu)
+  let viewBtn: HTMLElement | undefined = $state();
+  $effect(() => {
+    localStorage.setItem("toolbar", showToolbar ? "1" : "0");
+    localStorage.setItem("sidebar", sidebar ? "1" : "0");
+    localStorage.setItem("sidebarTab", sidebarTab);
+    localStorage.setItem("sidebarW", String(sidebarW));
+  });
   let tab = $state("wzor");
   let busy = $state(false);
   let status = $state(t("Gotowy."));
@@ -75,7 +90,8 @@
     }
   }
   let capture = $state<string | null>(null); // id akcji czekającej na nowy skrót
-  let hoverOrig = false; // kursor nad oryginałem w trybie „Obok”
+  let hoverOrig = $state(false); // kursor nad oryginałem w trybie „Obok”
+  const hint = $derived(split && hoverOrig ? hintOrig : hintMain);
   let vpOrig = $state<Viewport | undefined>();
   let nextStatus: string | null = null;
   let nextAfter: (() => void) | null = null; // wywołanie po wczytaniu wyniku (np. wejście w Edit Mode po rysowaniu)
@@ -293,7 +309,6 @@
     if (t !== "pick" && (!source || ((source.is_svg || source.blank) && (source.blank || t !== "pipette") && t !== "text" && !DRAW.includes(t)))) return;
     vp?.cancel();
     tool = t;
-    if (t === "text" && !fonts.length) invoke<string[]>("list_fonts").then((f) => (fonts = f));
     if (t === "pick" || t === "text" || DRAW.includes(t)) view = view === "original" ? "stitches" : view;
     else if (!split) view = "original";
   }
@@ -386,6 +401,7 @@
 
   function toggleEditMode() {
     if (editMode) return (editMode = false);
+    if (obj?.vector?.text?.font.startsWith("✿ ")) return (status = t("Napis czcionką haftu jest zawsze edytowalny w panelu Obiekt (tekst, czcionka, wysokość) — punktów się nie edytuje"));
     if (!editObj) return (status = obj ? t("Edycja punktów: tylko obiekty narysowane na warstwach haftu") : t("Zaznacz narysowany obiekt, żeby edytować punkty"));
     if (tool !== "pick") setTool("pick");
     if (view === "original") view = "stitches";
@@ -443,7 +459,7 @@
       const r = await invoke<AddResult>("add_text", { params: snap(), layer: activeLayer, spec: $state.snapshot(txt), x, y, thread: drawT?.code ?? "" });
       activeLayer = r.layer;
       selected = r.index;
-      nextStatus = t("Dodano tekst — Tab edytuje punkty liter");
+      nextStatus = txt.font.startsWith("✿ ") ? t("Dodano napis — tekst, czcionkę i wysokość zmienisz w panelu Obiekt · G R S przesuwa, obraca, skaluje") : t("Dodano tekst — Tab edytuje punkty liter");
       return r.output;
     });
   }
@@ -581,6 +597,8 @@
       case "tool_fill": return setTool("fill");
       case "tool_text": return setTool("text");
       case "density": return (showDensity = !showDensity);
+      case "toolbar": return (showToolbar = !showToolbar);
+      case "sidebar": return (sidebar = !sidebar);
       case "sel_all": return selImage && doSelect("clear");
       case "sel_invert": return doSelect("invert");
       case "edit_mode": return toggleEditMode();
@@ -750,27 +768,41 @@
     bind:showDensity bind:showThreads bind:showCalib bind:showPrefs bind:showSupport {checkUpdate} />
 
   <main>
-    <!-- Narzędzia -->
-    <Tools {tool} {source} {noRaster} {setTool} />
-
-    <!-- Viewport -->
+    <!-- Widok 3D Blendera: nagłówek, ustawienia narzędzia, obszar z pływającym paskiem narzędzi i panelem N -->
     <section class="area center">
-      <div class="ahead">
-        <div class="seg">
-          <button class:on={view === "stitches"} onclick={() => (view = "stitches")}>{t("Haft")}</button>
-          <button class:on={view === "colors"} onclick={() => (view = "colors")}>{t("Kolory")}</button>
-          <button class:on={view === "original"} onclick={() => (view = "original")}>{t("Oryginał")}</button>
-        </div>
-        <button class="flat" class:on={split} onclick={() => (split = !split)} disabled={!source?.image}
-          title={t("Oryginał obok haftu")}>{t("Obok")}</button>
-        <button class="flat" class:on={showDensity} onclick={() => (showDensity = !showDensity)} disabled={!out?.stitches}
-          title={t("Za gęste miejsca: pomarańczowe — dużo nici, czerwone — za dużo (zrywanie nici, sztywny haft) · Shift+G")}><Icon name="density" size={13} />
-          {#if density}{density.bad + density.warn ? `${density.bad} / ${density.warn}` : "OK"}{/if}</button>
+      <div class="ahead vhead">
+        <button class="flat mbtn" class:on={viewMenu} bind:this={viewBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => (viewMenu = !viewMenu)}>{t("Widok")}</button>
+        <Popup anchor={viewBtn} bind:open={viewMenu} minWidth={230}>
+          {#each [
+            [t("Pasek narzędzi"), key1("toolbar"), () => (showToolbar = !showToolbar), false, showToolbar],
+            [t("Panel boczny"), key1("sidebar"), () => (sidebar = !sidebar), false, sidebar],
+            null,
+            [t("Dopasuj widok"), key1("fit"), () => vp?.fit(), false, null],
+            [t("Skala 1:1"), key1("ratio1"), () => vp?.actual(), false, null],
+            [t("Pokaż zaznaczony obiekt"), key1("selected"), () => vp?.viewSelected(), selected == null, null],
+            null,
+            [t("Oryginał obok haftu"), key1("split"), () => (split = !split), !source?.image, split],
+            [t("Pokaż za gęste miejsca"), key1("density"), () => (showDensity = !showDensity), !out?.stitches, showDensity],
+          ] as it}
+            {#if it}
+              <button class="flat mitem" disabled={it[3]} onclick={() => { viewMenu = false; it[2](); }}>
+                <span class="mcheck">{#if it[4] === true}<Icon name="check" size={12} />{/if}</span><span class="grow">{it[0]}</span><span class="dim small">{it[1]}</span></button>
+            {:else}<div class="msep"></div>{/if}
+          {/each}
+        </Popup>
         <div class="grow"></div>
-        <span class="dim">{t("Materiał")}</span>
-        <input type="color" class="color" bind:value={fabric} />
-        <button class="flat" onclick={() => vp?.fit()}><Icon name="fit" size={13} /> {t("Dopasuj")}</button>
-        <button class="flat" onclick={() => vp?.actual()}>1:1</button>
+        <div class="seg">
+          <button class:on={showDensity} onclick={() => (showDensity = !showDensity)} disabled={!out?.stitches}
+            title={t("Za gęste miejsca: pomarańczowe — dużo nici, czerwone — za dużo (zrywanie nici, sztywny haft) · Shift+G")}><Icon name="density" size={14} />
+            {#if density && showDensity}{density.bad + density.warn ? `${density.bad} / ${density.warn}` : "OK"}{/if}</button>
+          <button class:on={split} onclick={() => (split = !split)} disabled={!source?.image} title={t("Oryginał obok haftu")}><Icon name="split" size={14} /></button>
+        </div>
+        <input type="color" class="color" bind:value={fabric} title={t("Materiał")} />
+        <div class="seg vmodes">
+          {#each [["stitches", "v_stitch", t("Haft")], ["colors", "v_solid", t("Kolory")], ["original", "v_image", t("Oryginał")]] as [v, ic, l]}
+            <button class:on={view === v} onclick={() => (view = v)} title="{l} · Ctrl+Tab"><Icon name={ic} size={16} /></button>
+          {/each}
+        </div>
       </div>
       <!-- Ustawienia narzędzia (jak Tool Settings w Blenderze) -->
       <ToolOptions {tool} {drawT} {usable} {activeL} {source} {editObj} {editMode} {obj} {ed} {selImage}
@@ -779,7 +811,7 @@
       <div class="split">
         {#if split && source?.image}
           <Viewport bind:this={vpOrig} out={null} view="original" {hoop} {fabric} sourceImage={source.image} {oneToOne} onsample={sample}
-            nav={settings.ui ?? {}} onhover={() => (hoverOrig = true)}
+            nav={settings.ui ?? {}} onhover={() => (hoverOrig = true)} onhint={(h) => (hintOrig = h)} toolbarW={showToolbar ? 52 : 0}
             {tool} {selImage} onwand={(fx, fy, m) => doSelect("wand", [[fx, fy]], m)} onlasso={(pts, m) => doSelect("lasso", pts, m)}
             brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} />
           <div class="splitbar"></div>
@@ -788,9 +820,17 @@
           sourceImage={source?.image} {selected} {oneToOne} onpick={pick} onsample={sample} {drawWidth} ondraw={addObject}
           shape={fillShape} ontext={addText} {density} blank={!!source?.blank} onmove={moveObject} onmoveimage={moveImage}
           {editObj} {editMode} onvector={setVector} onedit={(st) => (ed = st)} oncontext={pointMenu}
-          nav={settings.ui ?? {}} onhover={() => (hoverOrig = false)}
+          nav={settings.ui ?? {}} onhover={() => (hoverOrig = false)} onhint={(h) => (hintMain = h)} toolbarW={showToolbar && !(split && source?.image) ? 52 : 0}
           {tool} {selImage} onwand={(fx, fy, m) => doSelect("wand", [[fx, fy]], m)} onlasso={(pts, m) => doSelect("lasso", pts, m)}
             brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} />
+        {#if showToolbar}<Tools {tool} {source} {noRaster} {setTool} />{/if}
+        <div class="navgz" style:right="{sidebar ? sidebarW + 34 : 30}px" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
+          <button class="gz" onclick={() => vp?.zoomBy(1.25)} title={t("Przybliż")}><Icon name="zoom" size={16} /></button>
+          <button class="gz" onclick={() => vp?.fit()} title={t("Dopasuj widok")}><Icon name="fit" size={16} /></button>
+          <button class="gz txt" onclick={() => vp?.actual()} title={t("Skala 1:1")}>1:1</button>
+        </div>
+        <Sidebar bind:open={sidebar} bind:tab={sidebarTab} bind:width={sidebarW} {obj} {selected} {hoop} {out} bind:split bind:showDensity bind:fabric
+          canSplit={!!source?.image} {moveObject} fit={() => vp?.fit()} actual={() => vp?.actual()} />
       </div>
     </section>
 
@@ -805,14 +845,15 @@
 
       <PropsPanel {source} {out} {obj} {hoop} {heightMm} {fits} {usable} {editMode} {price} {currency} {curSym} {money}
         {fitHoop} {setTool} {applyPreset} {edit} {setText} {toggleEditMode} {saveSettings}
-        bind:tab bind:hoopIdx bind:preset bind:params bind:settings bind:fonts />
+        bind:tab bind:hoopIdx bind:preset bind:params bind:settings />
     </aside>
   </main>
 
   <Palette {settings} {allThreads} {usable} {out} {paletteCur} {setPalette} {pickColor} />
 
   <footer class="status">
-    <span>{status}</span>
+    <span class="stmsg">{status}</span>
+    {#if hint}<span class="dim sthint">{hint}</span>{/if}
     <div class="grow"></div>
     {#if out?.stitches}
       <span class="dim">{t("{0} ściegów · {1} nici · ~{2} min · {3}", out.stitches.toLocaleString(locale), out.colors, out.minutes.toFixed(0), money(price))}</span>
@@ -828,7 +869,6 @@
   <PrefsModal {saveSettings} bind:settings bind:capture bind:showPrefs bind:status />
 {/if}
 
-<datalist id="fontlist">{#each fonts as f}<option value={f}></option>{/each}</datalist>
 
 {#if askSave}
   <Modal title={t("Niezapisane zmiany")} onclose={() => answerSave("cancel")} width={420}>

@@ -10,15 +10,29 @@
     save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; key1: (id: string) => string; checkUpdate: (quiet?: boolean) => void;
     showDensity: boolean; showThreads: boolean; showCalib: boolean; showPrefs: boolean; showSupport: boolean;
   } = $props();
-  let fileMenu = $state(false), editMenu = $state(false);
-  let fileBtn: HTMLElement | undefined = $state(), editBtn: HTMLElement | undefined = $state();
+  let fileMenu = $state(false), editMenu = $state(false), helpMenu = $state(false);
+  let fileBtn: HTMLElement | undefined = $state(), editBtn: HTMLElement | undefined = $state(), helpBtn: HTMLElement | undefined = $state();
+  import { invoke } from "@tauri-apps/api/core";
 </script>
 
 <header class="topbar">
-  <div class="brand"><Icon name="hoop" size={16} /> Nuitori</div>
+  <div class="brand"><span class="hanko">縫</span> Nuitori</div>
   <!-- Menu jak w Blenderze -->
-  <button class="flat mbtn" class:on={fileMenu} bind:this={fileBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { fileMenu = !fileMenu; editMenu = false; }}>{t("Plik")}</button>
-  <button class="flat mbtn" class:on={editMenu} bind:this={editBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { editMenu = !editMenu; fileMenu = false; }}>{t("Edycja")}</button>
+  <button class="flat mbtn" class:on={fileMenu} bind:this={fileBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { fileMenu = !fileMenu; editMenu = helpMenu = false; }}>{t("Plik")}</button>
+  <button class="flat mbtn" class:on={editMenu} bind:this={editBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { editMenu = !editMenu; fileMenu = helpMenu = false; }}>{t("Edycja")}</button>
+  <button class="flat mbtn" class:on={helpMenu} bind:this={helpBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { helpMenu = !helpMenu; fileMenu = editMenu = false; }}>{t("Pomoc")}</button>
+  <Popup anchor={helpBtn} bind:open={helpMenu} minWidth={220}>
+    {#each [
+      [t("Sprawdź aktualizacje"), () => checkUpdate()],
+      [t("Zgłoś problem…"), () => invoke("open_link", { which: "issues" })],
+      [t("Strona projektu"), () => invoke("open_link", { which: "repo" })],
+      null,
+      ["♥ " + t("Wesprzyj Nuitori…"), () => (showSupport = true)],
+    ] as it}
+      {#if it}<button class="flat mitem" onclick={() => { helpMenu = false; it[1](); }}><span>{it[0]}</span></button>
+      {:else}<div class="msep"></div>{/if}
+    {/each}
+  </Popup>
   <Popup anchor={fileBtn} bind:open={fileMenu} minWidth={240}>
     {#snippet children()}
       {@const item = (label, key, fn, dis = false) => ({ label, key, fn, dis })}
@@ -54,9 +68,6 @@
         item(t("Moje nici…"), "", () => (showThreads = true)),
         item(t("Kalibracja ekranu…"), "", () => (showCalib = true)),
         item(t("Ustawienia…"), "Ctrl ,", () => (showPrefs = true)),
-        null,
-        item(t("Sprawdź aktualizacje"), "", () => checkUpdate()),
-        item("♥ " + t("Wesprzyj Nuitori…"), "", () => (showSupport = true)),
       ] as it}
         {#if it}
           <button class="flat mitem" disabled={it.dis} onclick={() => { editMenu = false; it.fn(); }}><span>{it.label}</span><span class="dim small">{it.key}</span></button>
@@ -72,5 +83,5 @@
   {#if busy}<div class="spinner"></div>{/if}
   <div class="grow"></div>
   <button class="flat" onclick={() => (showThreads = true)} title={t("Moje nici")}><Icon name="spool" /></button>
-  <button class="primary" onclick={() => save("pes")} disabled={!out?.stitches} title={t("Eksport do maszyny (F5)")}><Icon name="file" /> {t("Eksport PES")}</button>
+  <button class="primary" onclick={() => save("pes")} disabled={!out?.stitches} title={t("Eksport do maszyny (F5)")}><Icon name="export" /> {t("Eksport PES")}</button>
 </header>

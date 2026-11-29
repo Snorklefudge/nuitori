@@ -4,6 +4,7 @@
   import NumField from "./NumField.svelte";
   import Check from "./Check.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
+  import FontPicker from "./FontPicker.svelte";
   import * as C from "./curves.ts";
   import { HANDLE_COLORS } from "./editor.ts";
   import { DRAW } from "./constants.ts";
@@ -24,7 +25,7 @@
 
 <div class="ahead toolbar">
   <Icon name={tool === "pick" ? "cursor" : tool} size={14} />
-  <span class="tname">{{ pick: t("Wybór"), pipette: t("Pipeta tła"), wand: t("Różdżka"), lasso: "Lasso", eraser: t("Gumka"), running: t("Ścieg prosty"), satin: t("Satyna"), rails: t("Satyna szynowa"), fill: t("Wypełnienie"), text: t("Tekst") }[tool]}</span>
+  <span class="toolname">{{ pick: t("Wybór"), pipette: t("Pipeta tła"), wand: t("Różdżka"), lasso: "Lasso", eraser: t("Gumka"), running: t("Ścieg prosty"), satin: t("Satyna"), rails: t("Satyna szynowa"), fill: t("Wypełnienie"), text: t("Tekst") }[tool]}</span>
   {#if tool === "wand" || tool === "lasso"}
     <div class="seg">
       {#each [["replace", t("Nowe")], ["add", t("Dodaj")], ["sub", t("Odejmij")]] as [m, l]}
@@ -47,7 +48,7 @@
   {:else if tool === "text"}
     {#if drawT}<div class="tthread"><ThreadPicker thread={drawT} threads={usable} onchange={(code) => (drawThread = code)} /></div>{/if}
     <input class="ttext" bind:value={txt.text} placeholder={t("Tekst…")} />
-    <input class="tfont" bind:value={txt.font} list="fontlist" title={t("Czcionka: ✿ = czcionki haftu Ink/Stitch (gotowe satyny), reszta to czcionki systemowe")} />
+    <div class="tfont"><FontPicker value={txt.font} onchange={(f) => (txt.font = f)} /></div>
     {@const stitchFont = txt.font.startsWith("✿ ")}
 
     <div class="tnum"><NumField label={t("Wysokość")} bind:value={txt.size} min={3} max={150} step={0.5} decimals={1} unit=" mm" /></div>
@@ -55,8 +56,8 @@
       <button class="flat" class:on={txt.bold} onclick={() => (txt.bold = !txt.bold)} title={t("Pogrubienie")}><b>B</b></button>
       <button class="flat" class:on={txt.italic} onclick={() => (txt.italic = !txt.italic)} title={t("Kursywa")}><i>I</i></button>
     {/if}
-    <div class="tnum"><NumField label={t("Odstęp liter")} bind:value={txt.spacing} min={-5} max={20} step={0.1} decimals={1} unit=" mm" /></div>
-    <span class="dim">{stitchFont ? t("kliknij na tamborku · wysokość = wielkie litery · napis trafia na nową warstwę") : t("kliknij na tamborku · małe litery (< 6 mm) szyj satyną")}</span>
+    <div class="tnum wide"><NumField label={t("Odstęp liter")} bind:value={txt.spacing} min={-5} max={20} step={0.1} decimals={1} unit=" mm" /></div>
+    <span class="dim">{stitchFont ? t("kliknij na tamborku · wysokość = wielkie litery") : t("kliknij na tamborku · małe litery (< 6 mm) szyj satyną")}</span>
   {:else if tool === "eraser"}
     <div class="seg">
       <button class:on={brushMode === "erase"} onclick={() => (brushMode = "erase")}>{t("Wymaż")}</button>
@@ -85,7 +86,11 @@
   {:else if editObj}
     <span class="mode">Object Mode</span>
     <span class="dim">{tb(obj!.name)}</span>
-    <button class="flat" onclick={toggleEditMode} title="Tab">{t("Edytuj punkty (Tab)")}</button>
+    {#if editObj.vector.text?.font.startsWith("✿ ")}
+      <span class="dim">{t("G / R / S — przesuń, obróć, skaluj (wysokość liter)")}</span>
+    {:else}
+      <button class="flat" onclick={toggleEditMode} title="Tab">{t("Edytuj punkty (Tab)")}</button>
+    {/if}
   {:else if obj?.layer === 0}
     <span class="dim">{tb(obj!.name)}{t(" · obiekt z obrazu")}</span>
     <button class="flat" onclick={bake} title={t("Kopiuje obiekty z obrazu do nowej warstwy jako edytowalne kształty")}><Icon name="bake" size={13} /> {t("Wypal do edycji")}</button>

@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-const FLAT_PPM: f32 = 5.0;
 /// Górny limit pamięci historii cofania.
 const UNDO_MAX_BYTES: usize = 512 << 20;
 
@@ -323,7 +322,7 @@ pub struct Output {
     layers: Vec<Layer>,
     blocks: Vec<BlockInfo>,
     threads: Vec<ThreadInfo>,
-    flat: Option<FlatImage>,
+    flat: Vec<objects::FlatShape>,
     /// Proporcje motywu h/w (dla wysokości przy danej szerokości).
     aspect: f32,
     stitches: usize,
@@ -332,13 +331,6 @@ pub struct Output {
     width_mm: f32,
     height_mm: f32,
     minutes: f32,
-}
-
-#[derive(Serialize)]
-pub struct FlatImage {
-    url: String,
-    origin: [f32; 2],
-    size_mm: [f32; 2],
 }
 
 #[derive(Deserialize, Default)]
@@ -469,14 +461,7 @@ fn output(core: &Core, p: &Params) -> Output {
             BlockInfo { rgb: b.thread.rgb, runs }
         })
         .collect();
-    let flat = (!core.objects.is_empty()).then(|| {
-        let (img, (ox, oy)) = objects::render_flat(&core.objects, FLAT_PPM);
-        FlatImage {
-            origin: [ox, oy],
-            size_mm: [img.width() as f32 / FLAT_PPM, img.height() as f32 / FLAT_PPM],
-            url: png_url(&img),
-        }
-    });
+    let flat = objects::flat_shapes(&core.objects);
     Output {
         objects: core
             .objects
@@ -903,7 +888,11 @@ pub async fn list_fonts() -> Vec<String> {
 #[tauri::command]
 pub async fn add_text(state: tauri::State<'_, AppState>, params: Params, layer: u32, spec: TextSpec, x: f32, y: f32, thread: String) -> Res<AddResult> {
     if spec.font.starts_with(stitch_engine::inkstitch::PREFIX) {
-        return add_stitch_text(state, params, spec, x, y, thread);
+        let mut core = lock(&state);
+        let th = core.thread(&thread).or_else(|| core.usable_threads().into_iter().next()).ok_or("no thread")?;
+        let layer = target_layer(&mut core, layer);
+        let obj = Object::new_lettering(text_name(&spec), th, spec, x, y)?;
+        return push_object(&mut core, &params, layer, obj);
     }
     let v = stitch_engine::shapes::text_vector(&spec, x, y).ok_or("no glyphs for this text / font")?;
     let mut core = lock(&state);
@@ -915,25 +904,6 @@ pub async fn add_text(state: tauri::State<'_, AppState>, params: Params, layer: 
 }
 
 /// Tekst czcionką haftu Ink/Stitch: litery jako satyny / ściegi proste na nowej warstwie (warstwa = cały napis).
-fn add_stitch_text(state: tauri::State<'_, AppState>, params: Params, spec: TextSpec, x: f32, y: f32, thread: String) -> Res<AddResult> {
-    let mut core = lock(&state);
-    let th = core.thread(&thread).or_else(|| core.usable_threads().into_iter().next()).ok_or("no thread")?;
-    let objs = stitch_engine::inkstitch::text_objects(&spec.font, &spec.text, spec.size, spec.spacing, x, y, &th)?;
-    if objs.is_empty() {
-        return Err("no glyphs for this text / font".into());
-    }
-    let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-    core.layers.push(Layer { id, name: text_name(&spec), visible: true, raster: false });
-    for mut o in objs {
-        o.layer = id;
-        core.objects.push(o);
-    }
-    let output = recompute(&mut core, &params);
-    let index = core.objects.iter().rposition(|o| o.layer == id);
-    core.commit("New object", &params);
-    Ok(AddResult { index, layer: id, output })
-}
-
 fn text_name(spec: &TextSpec) -> String {
     let label: String = spec.text.lines().next().unwrap_or("").chars().take(24).collect();
     format!("Text \"{label}\"")
@@ -945,7 +915,14 @@ pub async fn set_text(state: tauri::State<'_, AppState>, params: Params, index: 
     let mut core = lock(&state);
     let o = core.objects.get_mut(index).ok_or("no object")?;
     let (cx, cy) = o.vector.as_ref().and_then(stitch_engine::shapes::center).unwrap_or(((o.bbox.0 + o.bbox.2) / 2.0, (o.bbox.1 + o.bbox.3) / 2.0));
-    let v = stitch_engine::shapes::text_vector(&spec, cx, cy).ok_or("no glyphs for this text / font")?;
+    let v = if spec.font.starts_with(stitch_engine::inkstitch::PREFIX) {
+        let mut v = o.vector.clone().filter(|_| o.lettering()).unwrap_or_else(|| stitch_engine::objects::Vector {
+            pts: vec![[cx, cy]; 4], widths: vec![], closed: true, smooth: false, handles: vec![[0.0; 4]; 4], types: vec![[1, 1]; 4], rail: None, subs: vec![], text: None });
+        v.text = Some(spec.clone());
+        v
+    } else {
+        stitch_engine::shapes::text_vector(&spec, cx, cy).ok_or("no glyphs for this text / font")?
+    };
     let old = o.vector.replace(v);
     if !o.rebuild() {
         o.vector = old;
@@ -1079,6 +1056,24 @@ pub async fn set_vector(state: tauri::State<'_, AppState>, params: Params, index
     let o = core.objects.get_mut(index).ok_or("brak obiektu")?;
     if o.vector.is_none() {
         return Err("ten obiekt nie ma kształtu wektorowego".into());
+    }
+    let mut vector = vector;
+    let text = o.vector.as_ref().and_then(|v| v.text.clone());
+    if vector.text.is_none() {
+        vector.text = text;
+    }
+    // Napis czcionką haftu: skalowanie ramki zmienia wysokość liter, obrót — kąt napisu.
+    if o.lettering() {
+        if let (Some((_, h0, a0)), Some((_, h1, a1)), Some(spec)) =
+            (o.vector.as_ref().and_then(objects::frame_metrics), objects::frame_metrics(&vector), vector.text.as_mut())
+        {
+            if h0 > 0.01 && h1 > 0.01 {
+                let k = h1 / h0;
+                spec.size = (spec.size * k).clamp(1.0, 300.0);
+                spec.spacing *= k;
+            }
+            spec.angle = (spec.angle + a1 - a0).rem_euclid(360.0);
+        }
     }
     let old = o.vector.replace(vector);
     if !o.rebuild() {
@@ -1346,6 +1341,8 @@ pub async fn open_link(which: String) -> Res<()> {
     let url = match which.as_str() {
         "sponsors" => "https://github.com/sponsors/Snorklefudge",
         "repo" => "https://github.com/Snorklefudge/nuitori",
+        "issues" => "https://github.com/Snorklefudge/nuitori/issues",
+        "inkstitch" => "https://inkstitch.org/docs/install/",
         _ => return Err("nieznany link".into()),
     };
     #[cfg(windows)]

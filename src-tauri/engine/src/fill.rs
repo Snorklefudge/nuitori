@@ -119,6 +119,11 @@ impl PathBuilder {
         self.cur
     }
 
+    /// Pozycja po wklejeniu gotowych ściegów (pamięć ściegów obiektu).
+    pub fn set_pos(&mut self, p: Option<(f32, f32)>) {
+        self.cur = p;
+    }
+
     fn push(&mut self, x: f32, y: f32, kind: Move) {
         self.pts.push(Pt { x, y, kind });
         self.cur = Some((x, y));

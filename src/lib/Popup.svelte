@@ -4,6 +4,11 @@
   let { anchor, open = $bindable(), minWidth = 0, children }: { anchor: HTMLElement | undefined; open: boolean; minWidth?: number; children: Snippet } = $props();
   let pos: { left: number; top: number | null; bottom?: number | null; width: number; maxH: number } = $state({ left: 0, top: 0, width: 0, maxH: 300 });
 
+  let box: HTMLElement | undefined = $state();
+  // Pole wyszukiwania dostaje fokus od razu (autofocus nie działa w elemencie wstawionym po kliknięciu).
+  $effect(() => {
+    if (open && box) requestAnimationFrame(() => box?.querySelector<HTMLInputElement>("input")?.focus());
+  });
   $effect(() => {
     if (!open || !anchor) return;
     const r = anchor.getBoundingClientRect();
@@ -20,10 +25,11 @@
   });
 </script>
 
-<svelte:window onpointerdown={() => (open = false)} onresize={() => (open = false)} />
+<svelte:window onpointerdown={() => (open = false)} onresize={() => (open = false)}
+  onkeydowncapture={(e) => { if (open && e.code === "Escape") { e.preventDefault(); e.stopPropagation(); open = false; } }} />
 
 {#if open}
-  <div class="pop" role="presentation" onpointerdown={(e) => e.stopPropagation()}
+  <div class="pop" bind:this={box} role="presentation" onpointerdown={(e) => e.stopPropagation()}
     style="left:{pos.left}px;{pos.top != null ? `top:${pos.top}px` : `bottom:${pos.bottom}px`};width:{pos.width}px;max-height:{pos.maxH}px">
     {@render children()}
   </div>
@@ -33,8 +39,8 @@
   .pop {
     position: fixed;
     z-index: 200;
-    background: #1f1f1f;
-    border: 1px solid #444;
+    background: var(--popup);
+    border: 1px solid var(--line-2);
     border-radius: 6px;
     padding: 4px;
     box-shadow: 0 8px 24px #000a;

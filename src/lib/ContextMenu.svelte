@@ -51,8 +51,8 @@
     position: fixed;
     z-index: 300;
     min-width: 220px;
-    background: #1f1f1f;
-    border: 1px solid #444;
+    background: var(--popup);
+    border: 1px solid var(--line-2);
     border-radius: 6px;
     padding: 4px;
     box-shadow: 0 8px 24px #000a;
@@ -81,7 +81,7 @@
   }
   .sep {
     height: 1px;
-    background: #3a3a3a;
+    background: var(--line);
     margin: 3px 4px;
   }
 </style>

@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn text_has_contours_with_holes() {
-        let spec = TextSpec { text: "O".into(), font: "Arial".into(), size: 20.0, bold: false, italic: false, spacing: 0.0 };
+        let spec = TextSpec { text: "O".into(), font: "Arial".into(), size: 20.0, bold: false, italic: false, spacing: 0.0, angle: 0.0 };
         let v = text_vector(&spec, 50.0, 50.0).expect("tekst");
         assert!(!v.subs.is_empty(), "O ma dziurę");
         assert!(v.pts.iter().all(|p| (p[0] - 50.0).abs() < 15.0 && (p[1] - 50.0).abs() < 15.0));

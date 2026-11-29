@@ -56,6 +56,8 @@ export const ACTIONS = [
   { id: "tool_fill", label: t("Rysuj: wypełnienie"), keys: ["Shift+4"] },
   { id: "tool_text", label: t("Tekst"), keys: ["Shift+5"] },
   { id: "density", label: t("Pokaż za gęste miejsca"), keys: ["Shift+G"] },
+  { id: "toolbar", label: t("Pasek narzędzi"), keys: ["T"] },
+  { id: "sidebar", label: t("Panel boczny"), keys: ["N"] },
   { id: "sel_all", label: t("Wyczyść zaznaczenie (cały obraz)"), keys: ["A", "Alt+A"] },
   { id: "sel_invert", label: t("Odwróć zaznaczenie"), keys: ["Ctrl+I"] },
   { id: "grab", label: t("Przesuń (obiekt / zaznaczone punkty)"), keys: ["G"] },

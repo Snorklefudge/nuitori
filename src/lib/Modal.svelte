@@ -4,6 +4,9 @@
   let { title, onclose, children, width = 520 }: { title: string; onclose: () => void; children: Snippet; width?: number } = $props();
 </script>
 
+<!-- Esc zamyka okno (chyba że ktoś już obsłużył klawisz, np. przypisywanie skrótu). -->
+<svelte:window onkeydown={(e) => { if (e.code === "Escape" && !e.defaultPrevented) { e.preventDefault(); onclose(); } }} />
+
 <div class="back" onpointerdown={onclose} role="presentation">
   <div class="win" style="width:{width}px" onpointerdown={(e) => e.stopPropagation()} role="dialog" tabindex="-1">
     <header>
@@ -26,7 +29,7 @@
   }
   .win {
     background: var(--area);
-    border: 1px solid #444;
+    border: 1px solid var(--line-2);
     border-radius: 8px;
     box-shadow: 0 16px 48px #000c;
     max-height: 86vh;

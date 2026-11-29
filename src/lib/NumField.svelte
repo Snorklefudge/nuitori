@@ -1,8 +1,11 @@
 <script lang="ts">
   // Pole liczbowe jak w Blenderze: przeciągnij w poziomie, żeby zmienić; kliknij, żeby wpisać.
   // Shift = precyzyjnie. Wypełnienie pokazuje położenie w zakresie.
-  let { label, value = $bindable(), min, max, step = 1, decimals = 0, unit = "", onchange }: {
-    label: string; value: number; min: number; max: number; step?: number; decimals?: number; unit?: string; onchange?: (v: number) => void;
+  // slider = false: pole liczbowe bez paska (jak Location w Blenderze) — przeciąganie zmienia o krok na piksel.
+  // oncommit: wartość końcowa (puszczenie myszy / wpisanie), bez wartości pośrednich.
+  let { label, value = $bindable(), min = -1e6, max = 1e6, step = 1, decimals = 0, unit = "", slider = true, onchange, oncommit }: {
+    label: string; value: number; min?: number; max?: number; step?: number; decimals?: number; unit?: string; slider?: boolean;
+    onchange?: (v: number) => void; oncommit?: (v: number) => void;
   } = $props();
 
   let editing = $state(false);
@@ -34,10 +37,11 @@
     if (!start.moved) return;
     const width = el.getBoundingClientRect().width;
     const k = e.shiftKey ? 0.1 : 1;
-    set(start.v + (dx / width) * (max - min) * k);
+    set(slider ? start.v + (dx / width) * (max - min) * k : start.v + dx * step * k);
   }
 
   function up() {
+    if (start?.moved) oncommit?.(value);
     if (start && !start.moved) {
       editing = true;
       text = String(value);
@@ -47,9 +51,11 @@
   }
 
   function commit() {
+    if (!editing) return;
     const v = parseFloat(text.replace(",", "."));
     if (!isNaN(v)) set(v);
     editing = false;
+    oncommit?.(value);
   }
 </script>
 
@@ -60,7 +66,7 @@
     <input type="text" bind:value={text} autofocus onblur={commit}
       onkeydown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") editing = false; }} />
   {:else}
-    <div class="fill" style="width:{fill}%"></div>
+    {#if slider}<div class="fill" style="width:{fill}%"></div>{/if}
     <span class="label">{label}</span>
     <span class="value">{value.toFixed(decimals)}{unit}</span>
   {/if}

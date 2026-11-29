@@ -36,6 +36,17 @@ const PL_BACK_RE: [RegExp, string][] = [
 ];
 
 const EN = {
+  "G / R / S — przesuń, obróć, skaluj (wysokość liter)": "G / R / S — move, rotate, scale (letter height)",
+  "Dodano napis — tekst, czcionkę i wysokość zmienisz w panelu Obiekt · G R S przesuwa, obraca, skaluje": "Text added — change text, font and height in the Object panel · G R S move, rotate, scale",
+  Pomoc: "Help", "Zgłoś problem…": "Report a problem…", "Strona projektu": "Project website", Widok: "View", Element: "Item",
+  "Pasek narzędzi": "Toolbar", "Panel boczny": "Sidebar", "Położenie": "Location", Wymiary: "Dimensions", "Nic nie zaznaczono": "Nothing selected",
+  Nakładki: "Overlays", Wzór: "Design",
+  "Napis czcionką haftu jest zawsze edytowalny w panelu Obiekt (tekst, czcionka, wysokość) — punktów się nie edytuje": "Embroidery-font text stays editable in the Object panel (text, font, height); it has no editable points",
+  "Czcionka haftu: gotowe satyny liter, generowane od nowa po każdej zmianie.": "Embroidery font: ready-made satin letters, regenerated after every change.",
+  "kliknij na tamborku · wysokość = wielkie litery": "click on the hoop · height = capital letters",
+  "Czcionki digitalizowane": "Digitized fonts", "gotowe satyny": "ready-made satins", "Czcionki konturowe": "Outline fonts", "wypełniane automatycznie": "filled automatically",
+  "Szukaj czcionki…": "Search fonts…", "Czcionki haftu (Ink/Stitch)": "Embroidery fonts (Ink/Stitch)", "Czcionki systemowe": "System fonts",
+  "Wczytywanie…": "Loading…", "Zainstaluj Ink/Stitch, żeby dostać 100+ czcionek haftu": "Install Ink/Stitch to get 100+ embroidery fonts",
   // materiały, rodzaje ściegu
   "Koszulka (dzianina)": "T-shirt (knit)", "Bluza / polo": "Sweatshirt / polo", "Tkanina (płótno, jeans)": "Woven (canvas, denim)",
   "Auto — satyna dla napisów i linii": "Auto — satin for lettering and lines", "Tatami (pełne wypełnienie)": "Tatami (full fill)",

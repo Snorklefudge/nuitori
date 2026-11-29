@@ -1,0 +1,63 @@
+import { launch, sleep, KEYS, OUT } from "./cdp.mjs";
+const S = OUT;
+const p = await launch();
+const log = (...a) => console.log(...a);
+const k = (n, mods = 0) => p.key(...KEYS[n], mods);
+const txt = (sel) => p.eval(`(document.querySelector(${JSON.stringify(sel)})?.innerText ?? "").split(String.fromCharCode(10)).filter(Boolean).join(" | ")`);
+const sb = () => txt(".sb");
+try {
+  for (let i = 0; i < 3; i++) {
+    await p.clickEl("button.mbtn", "File");
+    if (await p.at("button.mitem", "New project")) break;
+  }
+  await p.clickEl("button.mitem", "New project");
+  await sleep(800);
+  await p.clickEl('nav.ftools button[title^="Text"]');
+  await p.clickEl(".tfont .btn");
+  await sleep(800);
+  log("active el:", await p.eval(`document.activeElement?.tagName + " " + document.activeElement?.type`));
+  await p.clickEl('.pop input[type="search"]');
+  await p.type("Pacific");
+  await sleep(200);
+  log("filtered:", await p.eval(`[...document.querySelectorAll(".pop .item")].map(e => e.textContent.trim()).slice(0,5)`));
+  await p.clickEl(".pop .item", "Pacificlo");
+  log("font:", await p.eval(`document.querySelector(".tfont .btn").textContent.trim()`));
+  await p.eval(`(() => { const e = document.querySelector(".ttext"); e.focus(); e.select(); })()`);
+  await p.type("Nuitori");
+  await p.click(548, 466);
+  await sleep(3000);
+  log("after text:", await p.status());
+  await p.eval(`document.activeElement.blur()`);
+  await p.clickEl('nav.ftools button[title^="Select"]');
+  await p.click(548, 466);
+  await sleep(500);
+  await k("n");
+  await sleep(300);
+  await p.clickEl(".sbtab", "Item");
+  await sleep(200);
+  log("sb:", await sb());
+  log("props:", (await txt(".pcontent")).slice(0, 300));
+  await p.shot(S + "/c1.png");
+  await p.move(650, 466);
+  await k("r");
+  await p.keys("90");
+  await k("enter");
+  await sleep(3000);
+  log("after R90 sb:", await sb());
+  await p.shot(S + "/c2.png");
+  await p.move(650, 466);
+  await k("s");
+  await p.keys("2");
+  await k("enter");
+  await sleep(3000);
+  log("after S2 sb:", await sb());
+  log("props:", (await txt(".pcontent")).slice(0, 300));
+  await p.shot(S + "/c3.png");
+  await p.clickEl('.vmodes button[title^="Colors"]');
+  await sleep(800);
+  await p.shot(S + "/c4.png");
+  await k("z", 2);
+  await sleep(2000);
+  log("after undo sb:", await sb());
+} catch (e) { log("FAIL", e.message); await p.shot(S + "/fail.png"); }
+finally { log("LOGS:\n" + p.logs.join("\n")); p.close(); }

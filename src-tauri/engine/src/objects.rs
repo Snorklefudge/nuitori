@@ -5,8 +5,9 @@ use crate::design::{ColorBlock, Design};
 use crate::fill::{running, satin, satin_rails, satin_var, tatami, FillParams, Mask, PathBuilder};
 use crate::regions::{components, contour, max_half_width, satin_region};
 use crate::threads::{dist2, to_lab, Thread};
-use image::{Rgba, RgbaImage};
+
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
 
 /// Rozdzielczość maski obszarów z wektorów (px na mm).
 const VECTOR_PPM: f32 = 10.0;
@@ -55,6 +56,9 @@ pub struct TextSpec {
     /// Dodatkowy odstęp między literami, mm.
     #[serde(default)]
     pub spacing: f32,
+    /// Obrót napisu czcionką haftu, stopnie (zgodnie z ruchem wskazówek, oś Y w dół).
+    #[serde(default)]
+    pub angle: f32,
 }
 
 /// Druga szyna satyny (otwarta, tyle samo punktów co pierwsza — punkty o tym samym numerze tworzą szczebel).
@@ -157,6 +161,24 @@ impl Vector {
         self.subs.iter_mut().for_each(|r| mv(&mut r.pts));
     }
 
+    /// Obrót wszystkich krzywych (punkty i uchwyty) wokół (cx, cy) o `deg` stopni.
+    pub fn rotate(&mut self, cx: f32, cy: f32, deg: f32) {
+        let (s, c) = deg.to_radians().sin_cos();
+        let rp = |p: &mut [f32; 2]| {
+            let (x, y) = (p[0] - cx, p[1] - cy);
+            *p = [cx + x * c - y * s, cy + x * s + y * c];
+        };
+        let rh = |h: &mut [f32; 4]| {
+            *h = [h[0] * c - h[1] * s, h[0] * s + h[1] * c, h[2] * c - h[3] * s, h[2] * s + h[3] * c];
+        };
+        self.pts.iter_mut().for_each(rp);
+        self.handles.iter_mut().for_each(rh);
+        for r in self.rail.iter_mut().chain(self.subs.iter_mut()) {
+            r.pts.iter_mut().for_each(rp);
+            r.handles.iter_mut().for_each(rh);
+        }
+    }
+
     /// Gęsta łamana do szycia i szerokości w jej punktach (interpolowane wzdłuż każdego odcinka).
     pub fn dense(&self) -> (Vec<(f32, f32)>, Vec<f32>) {
         let n = self.pts.len();
@@ -255,9 +277,98 @@ pub struct Object {
     pub layer_hidden: bool,
     /// Kształt wektorowy (obiekty rysowane ręcznie); geometria jest z niego budowana.
     pub vector: Option<Vector>,
+    /// Napis czcionką haftu (Ink/Stitch): gotowe satyny liter, generowane z `vector.text` przy każdym `rebuild`.
+    /// `vector.pts` to wtedy tylko ramka napisu (położenie); ściegi szyją części.
+    pub parts: Vec<Object>,
+    /// Obrys do widoku „Kolory” (liczony raz; kasowany przy zmianie geometrii).
+    pub outline: OnceLock<Arc<Vec<Vec<[f32; 2]>>>>,
+    /// Ściegi z ostatniego przeliczenia i warunki, w jakich powstały (pozycja wejścia, rodzaj, kąt, parametry).
+    /// Przy niezmienionych warunkach są wklejane bez liczenia — edycja jednego obiektu nie przelicza całego wzoru.
+    pub stitch_cache: Option<Arc<(StitchKey, Vec<crate::design::Pt>)>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct StitchKey {
+    entry: Option<(u32, u32)>,
+    kind: Kind,
+    angle: u32,
+    width: u32,
+    params: [u32; 3],
+    underlay: bool,
 }
 
 impl Object {
+    /// Obrys obiektu w mm (kontury obszaru albo pas linii).
+    pub fn outline(&self) -> Arc<Vec<Vec<[f32; 2]>>> {
+        self.outline
+            .get_or_init(|| {
+                let ring = |c: &[(f32, f32)]| c.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>();
+                let rings: Vec<Vec<[f32; 2]>> = match (&self.geom, &self.vector) {
+                    (Geom::Line { .. }, _) => match self.line_profile() {
+                        Some((pts, ws)) if pts.len() >= 2 => {
+                            let ws: Vec<f32> = if self.kind == Kind::Satin { ws } else { vec![0.4; pts.len()] };
+                            vec![stroke_ring(&pts, &ws)]
+                        }
+                        _ => vec![],
+                    },
+                    (Geom::Region(_), Some(v)) if v.rail.is_some() => {
+                        let a: Vec<(f32, f32)> = v.sections().concat();
+                        let b: Vec<(f32, f32)> = v.rail_sections().concat();
+                        vec![ring(&a.into_iter().chain(b.into_iter().rev()).collect::<Vec<_>>())]
+                    }
+                    (Geom::Region(_), Some(v)) if v.closed && v.text.as_ref().map_or(true, |t| !t.font.starts_with(crate::inkstitch::PREFIX)) => {
+                        v.contours().iter().map(|c| ring(c)).collect()
+                    }
+                    (Geom::Region(m), _) => crate::shapes::trace_mask(m).map(|v| v.contours().iter().map(|c| ring(c)).collect()).unwrap_or_default(),
+                };
+                // 0,01 mm wystarczy do podglądu, a JSON wysyłany po każdej zmianie jest dużo krótszy.
+                let r2 = |v: f32| (v * 100.0).round() / 100.0;
+                Arc::new(rings.into_iter().map(|c| c.into_iter().map(|p| [r2(p[0]), r2(p[1])]).collect()).collect())
+            })
+            .clone()
+    }
+
+    /// Napis czcionką haftu (zawsze edytowalny: treść / czcionka / wysokość generują litery na nowo).
+    pub fn lettering(&self) -> bool {
+        self.vector.as_ref().and_then(|v| v.text.as_ref()).is_some_and(|t| t.font.starts_with(crate::inkstitch::PREFIX))
+    }
+
+    /// Nowy napis czcionką haftu, środek w (cx, cy) mm.
+    pub fn new_lettering(name: String, thread: Thread, spec: TextSpec, cx: f32, cy: f32) -> Result<Self, String> {
+        let mut o = Self::line(name, thread, vec![(0.0, 0.0), (1.0, 0.0)], 0.4).unwrap();
+        o.kind = Kind::Satin;
+        o.vector = Some(lettering_frame(spec, cx, cy, 1.0, 1.0));
+        o.rebuild_lettering()?;
+        Ok(o)
+    }
+
+    /// Litery od nowa w środku ramki; ramka dopasowana do napisu.
+    fn rebuild_lettering(&mut self) -> Result<(), String> {
+        let v = self.vector.as_ref().unwrap();
+        let spec = v.text.clone().unwrap();
+        let (cx, cy) = crate::shapes::center(v).unwrap_or((0.0, 0.0));
+        let parts = crate::inkstitch::text_objects(&spec.font, &spec.text, spec.size, spec.spacing, cx, cy, &self.thread)?;
+        let mut parts = parts;
+        let b = parts.iter().map(|p| p.bbox).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).ok_or("no glyphs for this text / font")?;
+        let (w, h, mx, my) = (b.2 - b.0, b.3 - b.1, (b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
+        if spec.angle != 0.0 {
+            for p in &mut parts {
+                if let Some(v) = &mut p.vector {
+                    v.rotate(mx, my, spec.angle);
+                }
+                p.rebuild();
+            }
+        }
+        let frame = lettering_frame(spec, mx, my, w, h);
+        let corners: Vec<(f32, f32)> = frame.pts.iter().map(|p| (p[0], p[1])).collect();
+        self.vector = Some(frame);
+        let (m, bb) = polygon_mask(&corners).ok_or("text too small")?;
+        self.geom = Geom::Region(m);
+        self.bbox = bb;
+        self.kind = Kind::Satin;
+        self.parts = parts;
+        Ok(())
+    }
     /// Widoczny i na widocznej warstwie.
     pub fn shown(&self) -> bool {
         self.visible && !self.layer_hidden
@@ -266,7 +377,7 @@ impl Object {
     pub fn region(name: String, thread: Thread, angle: f32, mask: Mask) -> Option<Self> {
         let bbox = mask_bbox(&mask)?;
         let auto_thread = thread.clone();
-        Some(Self { name, thread, visible: true, kind: Kind::Auto, angle, geom: Geom::Region(mask), bbox, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None })
+        Some(Self { name, thread, visible: true, kind: Kind::Auto, angle, geom: Geom::Region(mask), bbox, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None, parts: Vec::new(), outline: OnceLock::new(), stitch_cache: None })
     }
 
     pub fn line(name: String, thread: Thread, pts: Vec<(f32, f32)>, width: f32) -> Option<Self> {
@@ -280,7 +391,7 @@ impl Object {
         }
         let kind = if width < 1.2 { Kind::Running } else { Kind::Satin };
         let auto_thread = thread.clone();
-        Some(Self { name, thread, visible: true, kind, angle: 0.0, geom: Geom::Line { pts, width }, bbox: b, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None })
+        Some(Self { name, thread, visible: true, kind, angle: 0.0, geom: Geom::Line { pts, width }, bbox: b, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None, parts: Vec::new(), outline: OnceLock::new(), stitch_cache: None })
     }
 
     /// Obiekt z kształtu wektorowego. Rodzaj ściegu: zamknięty → tatami, linia z szerokością → satyna.
@@ -300,7 +411,9 @@ impl Object {
 
     /// Rodzaje ściegu dostępne dla obiektu (satyna szynowa ma też wypełnienia obszaru).
     pub fn kinds(&self) -> &'static [Kind] {
-        if self.vector.as_ref().is_some_and(|v| v.rail.is_some()) {
+        if self.lettering() {
+            &[Kind::Satin]
+        } else if self.vector.as_ref().is_some_and(|v| v.rail.is_some()) {
             &[Kind::Satin, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross]
         } else {
             Kind::options(&self.geom)
@@ -309,7 +422,13 @@ impl Object {
 
     /// Geometria i ramka z kształtu wektorowego. false = kształt za mały / pusty.
     pub fn rebuild(&mut self) -> bool {
+        self.outline = OnceLock::new();
+        self.stitch_cache = None;
         let Some(v) = &self.vector else { return true };
+        if self.lettering() {
+            return self.rebuild_lettering().is_ok();
+        }
+        self.parts.clear();
         if v.rail.is_some() || v.closed {
             // Obszar: zamknięty kształt albo obrys między szynami (szyna A tam, szyna B z powrotem).
             let mb = if let Some(r) = &v.rail {
@@ -364,6 +483,12 @@ impl Object {
         if let Some(v) = &mut self.vector {
             v.translate(dx, dy);
         }
+        self.parts.iter_mut().for_each(|p| p.translate(dx, dy));
+        self.stitch_cache = None;
+        if let Some(r) = self.outline.get() {
+            let moved: Vec<Vec<[f32; 2]>> = r.iter().map(|c| c.iter().map(|p| [p[0] + dx, p[1] + dy]).collect()).collect();
+            self.outline = OnceLock::from(Arc::new(moved));
+        }
         match &mut self.geom {
             Geom::Region(m) => {
                 m.ox += dx;
@@ -377,6 +502,11 @@ impl Object {
 
     /// Czy punkt (mm) trafia w obiekt.
     pub fn hit(&self, x: f32, y: f32) -> bool {
+        // Napis: klik między kreskami liter też go trafia (jak w edytorach grafiki).
+        if self.vector.as_ref().is_some_and(|v| v.text.is_some()) {
+            let b = self.bbox;
+            return x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3;
+        }
         match &self.geom {
             Geom::Region(m) => m.get_mm(x, y),
             Geom::Line { pts, width } => pts.windows(2).any(|w| seg_dist(w[0], w[1], (x, y)) < width / 2.0 + 0.8),
@@ -430,23 +560,64 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
             current = Some(obj.thread.clone());
         }
         let before = path.pts.len();
-        let rails = obj.vector.as_ref().filter(|v| v.rail.is_some() && obj.kind == Kind::Satin);
-        if let Some(v) = rails {
-            satin_rails(&v.sections(), &v.rail_sections(), p.pull_comp, &mut path);
-        } else {
-        match (&obj.geom, obj.kind) {
-            (Geom::Region(mask), kind) => region(mask, kind, obj.angle, p, &mut path),
-            (Geom::Line { pts, width }, Kind::Satin) => match obj.line_profile() {
-                Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, &mut path),
-                _ => satin(pts, *width, p.pull_comp, &mut path),
-            },
-            (Geom::Line { pts, .. }, _) => running(pts, 2.5, &mut path),
-        }
+        let key = StitchKey {
+            entry: path.pos().map(|(x, y)| (x.to_bits(), y.to_bits())),
+            kind: obj.kind,
+            angle: obj.angle.to_bits(),
+            width: match obj.geom { Geom::Line { width, .. } => width.to_bits(), _ => 0 },
+            params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits()],
+            underlay: p.underlay,
+        };
+        match &obj.stitch_cache {
+            Some(c) if c.0 == key => {
+                path.pts.extend_from_slice(&c.1);
+                path.set_pos(c.1.last().map(|q| (q.x, q.y)).or(path.pos()));
+            }
+            _ => {
+                if obj.parts.is_empty() {
+                    stitch_one(obj, p, &mut path);
+                } else {
+                    obj.parts.iter().for_each(|part| stitch_one(part, p, &mut path));
+                }
+                obj.stitch_cache = Some(Arc::new((key, path.pts[before..].to_vec())));
+            }
         }
         obj.stitches = path.pts[before..].iter().filter(|p| p.kind == crate::design::Move::Stitch).count();
     }
     flush(&mut design, &mut path, current);
     design
+}
+
+fn stitch_one(obj: &Object, p: StitchParams, path: &mut PathBuilder) {
+    if let Some(v) = obj.vector.as_ref().filter(|v| v.rail.is_some() && obj.kind == Kind::Satin) {
+        return satin_rails(&v.sections(), &v.rail_sections(), p.pull_comp, path);
+    }
+    match (&obj.geom, obj.kind) {
+        (Geom::Region(mask), kind) => region(mask, kind, obj.angle, p, path),
+        (Geom::Line { pts, width }, Kind::Satin) => match obj.line_profile() {
+            Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, path),
+            _ => satin(pts, *width, p.pull_comp, path),
+        },
+        (Geom::Line { pts, .. }, _) => running(pts, 2.5, path),
+    }
+}
+
+/// Ramka napisu (zamknięty prostokąt w×h wokół środka) z parametrami tekstu.
+/// Ramka obrócona o `spec.angle`; punkty: lewy-górny, prawy-górny, prawy-dolny, lewy-dolny (przed obrotem).
+fn lettering_frame(spec: TextSpec, cx: f32, cy: f32, w: f32, h: f32) -> Vector {
+    let (x0, y0, x1, y1) = (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0);
+    let angle = spec.angle;
+    let mut v = Vector { pts: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], widths: vec![], closed: true, smooth: false, handles: vec![[0.0; 4]; 4],
+        types: vec![[1, 1]; 4], rail: None, subs: vec![], text: Some(spec) };
+    v.rotate(cx, cy, angle);
+    v
+}
+
+/// Ramka napisu → (szerokość, wysokość, kąt w stopniach).
+pub fn frame_metrics(v: &Vector) -> Option<(f32, f32, f32)> {
+    let [p0, p1, _, p3] = v.pts.get(..4)?.try_into().ok()?;
+    let (w, h) = ((p1[0] - p0[0]).hypot(p1[1] - p0[1]), (p3[0] - p0[0]).hypot(p3[1] - p0[1]));
+    Some((w, h, (p1[1] - p0[1]).atan2(p1[0] - p0[0]).to_degrees()))
 }
 
 /// Satyna dla kształtów węższych niż to (mm).
@@ -557,38 +728,48 @@ pub fn bounds(objects: &[Object]) -> Option<(f32, f32, f32, f32)> {
     objects.iter().filter(|o| o.shown()).map(|o| o.bbox).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
-/// Płaski podgląd kolorów obiektów (widok „Kolory”). Zwraca obraz i jego lewy-górny róg w mm.
-pub fn render_flat(objects: &[Object], ppm: f32) -> (RgbaImage, (f32, f32)) {
-    let Some((l, t, r, b)) = bounds(objects) else { return (RgbaImage::new(1, 1), (0.0, 0.0)) };
-    let (w, h) = (((r - l) * ppm).ceil() as u32 + 1, ((b - t) * ppm).ceil() as u32 + 1);
-    let mut img = RgbaImage::new(w, h);
-    for o in objects.iter().filter(|o| o.shown()) {
-        let c = o.thread.rgb;
-        let px = Rgba([c[0], c[1], c[2], 255]);
-        match &o.geom {
-            Geom::Region(m) => {
-                for y in 0..h {
-                    for x in 0..w {
-                        if m.get_mm(l + (x as f32 + 0.5) / ppm, t + (y as f32 + 0.5) / ppm) {
-                            img.put_pixel(x, y, px);
-                        }
-                    }
-                }
-            }
-            Geom::Line { .. } => {
-                let (pts, ws) = o.line_profile().unwrap();
-                let running = o.kind != Kind::Satin;
-                for (i, wnd) in pts.windows(2).enumerate() {
-                    let wd = if running { 0.4 } else { (ws[i] + ws[i + 1]) / 2.0 };
-                    let r = (wd / 2.0).max(0.2) * ppm;
-                    let a = ((wnd[0].0 - l) * ppm, (wnd[0].1 - t) * ppm);
-                    let b = ((wnd[1].0 - l) * ppm, (wnd[1].1 - t) * ppm);
-                    crate::render::line(&mut img, a, b, r, px.0);
-                }
+/// Kształt widoku „Kolory”: zamknięte kontury (mm) w kolorze nici. `nonzero` = satyny (obrys pasa), inaczej parzyste-nieparzyste (dziury).
+#[derive(Clone, Debug, Serialize)]
+pub struct FlatShape {
+    /// Indeks obiektu (podgląd przy przesuwaniu / obracaniu).
+    pub obj: usize,
+    pub rgb: [u8; 3],
+    pub rings: Arc<Vec<Vec<[f32; 2]>>>,
+    pub nonzero: bool,
+}
+
+/// Wektorowy podgląd kolorów obiektów (ostry przy każdym powiększeniu); napis czcionką haftu = kształty liter.
+pub fn flat_shapes(objects: &[Object]) -> Vec<FlatShape> {
+    let mut out = Vec::new();
+    for (obj, o) in objects.iter().enumerate().filter(|(_, o)| o.shown()) {
+        let list: Vec<&Object> = if o.parts.is_empty() { vec![o] } else { o.parts.iter().collect() };
+        for s in list {
+            let rings = s.outline();
+            if !rings.is_empty() {
+                out.push(FlatShape { obj, rgb: o.thread.rgb, rings, nonzero: matches!(s.geom, Geom::Line { .. }) });
             }
         }
     }
-    (img, (l, t))
+    out
+}
+
+/// Pas wokół linii o szerokości w każdym punkcie → zamknięty kontur.
+fn stroke_ring(pts: &[(f32, f32)], ws: &[f32]) -> Vec<[f32; 2]> {
+    let n = pts.len();
+    let mut left = Vec::with_capacity(n);
+    let mut right = Vec::with_capacity(n);
+    for i in 0..n {
+        let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = dx.hypot(dy).max(1e-6);
+        let r = ws[i].max(0.3) / 2.0;
+        let (nx, ny) = (-dy / l * r, dx / l * r);
+        left.push([pts[i].0 + nx, pts[i].1 + ny]);
+        right.push([pts[i].0 - nx, pts[i].1 - ny]);
+    }
+    right.reverse();
+    left.extend(right);
+    left
 }
 
 /// Indeks najbliższej nici (Lab).
@@ -660,3 +841,4 @@ mod vector_tests {
         assert!(pts.iter().all(|p| p.y > -1.0 && p.y < 5.0));
     }
 }
+

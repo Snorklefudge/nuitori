@@ -42,6 +42,8 @@
     blank = false, // pusty projekt (bez obrazu)
     nav = {}, // { zoomToMouse, invertWheel, lmbPan }
     onhover, // () – kursor wszedł nad ten widok
+    toolbarW = 0, // szerokość pływającego paska narzędzi (napisy w rogu zaczynają się za nim)
+    onhint, // (tekst) – podpowiedź narzędzia do paska stanu
   }: {
     out: Output | null; view: string; hoop: Hoop; fabric: string; sourceImage?: string | null; selected?: number | null;
     oneToOne: number; onpick?: (x: number, y: number) => void; onsample?: (fx: number, fy: number) => void;
@@ -52,7 +54,7 @@
     onedit?: (st: EditorState) => void; oncontext?: (x: number, y: number) => void; shape?: string;
     ontext?: (x: number, y: number) => void; density?: { cells: [number, number, number][] } | null;
     onmove?: (index: number, dx: number, dy: number) => void; onmoveimage?: (dx: number, dy: number) => void;
-    blank?: boolean; nav?: Partial<UiSettings>; onhover?: () => void;
+    blank?: boolean; nav?: Partial<UiSettings>; onhover?: () => void; toolbarW?: number; onhint?: (h: string) => void;
   } = $props();
 
   let canvas: HTMLCanvasElement;
@@ -64,7 +66,7 @@
   const isOrig = $derived(view === "original");
   const cur = $derived(navs[isOrig ? "orig" : "hoop"]);
   let paths: { p: Path2D; base: string; light: string }[] = [];
-  let flatImg = $state<HTMLImageElement | null>(null);
+  let flatPaths: { obj: number; p: Path2D; fill: string; rule: CanvasFillRule }[] = [];
   let srcImg = $state<HTMLImageElement | null>(null);
   let selImg = $state<HTMLImageElement | null>(null);
   let lasso: Frac[] | null = null; // punkty lasso w trakcie rysowania (ułamki)
@@ -127,15 +129,19 @@
     draw();
   });
 
+  // Widok „Kolory”: kontury obiektów (mm) → Path2D, ostre przy każdym powiększeniu.
   $effect(() => {
-    const url = out?.flat?.url;
-    if (!url) {
-      flatImg = null;
-      return;
-    }
-    const img = new Image();
-    img.onload = () => (flatImg = img);
-    img.src = url;
+    flatPaths = (out?.flat ?? []).map((s) => {
+      const p = new Path2D();
+      for (const r of s.rings) {
+        p.moveTo(r[0][0], r[0][1]);
+        for (let i = 1; i < r.length; i++) p.lineTo(r[i][0], r[i][1]);
+        p.closePath();
+      }
+      return { obj: s.obj, p, fill: `rgb(${s.rgb[0]},${s.rgb[1]},${s.rgb[2]})`, rule: s.nonzero ? "nonzero" : "evenodd" };
+    });
+    baseKey = "";
+    draw();
   });
 
   $effect(() => {
@@ -160,7 +166,7 @@
 
   $effect(() => {
     // Zależności rysowania.
-    void [w, h, scale, center, view, fabric, selected, flatImg, srcImg, selImg, hoop, dc, edOn, editMode, density];
+    void [w, h, scale, center, view, fabric, selected, srcImg, selImg, hoop, dc, edOn, editMode, density];
     draw();
   });
 
@@ -178,16 +184,142 @@
     return { x: center.x - wc.x * scale, y: center.y - wc.y * scale, w: srcImg.width * scale, h: srcImg.height * scale };
   }
 
+  // Rysowanie raz na klatkę (ruch myszy przy G/R/S nie rysuje kilka razy między klatkami).
+  let raf = 0;
   function draw() {
+    if (!raf) raf = requestAnimationFrame(() => {
+      raf = 0;
+      paint();
+    });
+  }
+
+  // Statyczna warstwa (tamborek, ściegi / kolory, gęstość) w osobnym płótnie — przerysowana tylko przy zmianie
+  // widoku albo danych; przy przesuwaniu obiektu / punktów rysujemy na niej tylko nakładki.
+  let baseCanvas: HTMLCanvasElement | null = null;
+  let baseKey = "";
+  let dataVer = 0;
+  $effect(() => {
+    void [out, density];
+    dataVer++;
+  });
+
+  /// Przekształcenie afiniczne punktów `a` → `b` (z trzech niewspółliniowych punktów) dla ctx.transform.
+  function affineOf(a: Pt[], b: Pt[]): [number, number, number, number, number, number] | null {
+    if (a.length < 2 || a.length !== b.length) return null;
+    let i = 1;
+    for (let k = 1; k < a.length; k++) if (Math.hypot(a[k][0] - a[0][0], a[k][1] - a[0][1]) > Math.hypot(a[i][0] - a[0][0], a[i][1] - a[0][1])) i = k;
+    const cr = (k: number) => (a[i][0] - a[0][0]) * (a[k][1] - a[0][1]) - (a[i][1] - a[0][1]) * (a[k][0] - a[0][0]);
+    let j = -1;
+    for (let k = 1; k < a.length; k++) if (k !== i && (j < 0 || Math.abs(cr(k)) > Math.abs(cr(j)))) j = k;
+    const [s1, s2] = [[a[i][0] - a[0][0], a[i][1] - a[0][1]], j >= 0 ? [a[j][0] - a[0][0], a[j][1] - a[0][1]] : [0, 0]];
+    const [d1, d2] = [[b[i][0] - b[0][0], b[i][1] - b[0][1]], j >= 0 ? [b[j][0] - b[0][0], b[j][1] - b[0][1]] : [0, 0]];
+    let det = s1[0] * s2[1] - s2[0] * s1[1];
+    let A: number, B: number, C: number, D: number;
+    if (Math.abs(det) > 1e-6) {
+      // M·[s1 s2] = [d1 d2]
+      A = (d1[0] * s2[1] - d2[0] * s1[1]) / det; C = (d2[0] * s1[0] - d1[0] * s2[0]) / det;
+      B = (d1[1] * s2[1] - d2[1] * s1[1]) / det; D = (d2[1] * s1[0] - d1[1] * s2[0]) / det;
+    } else {
+      // Linia prosta: obrót + skala jednorodna z jednego odcinka.
+      det = s1[0] ** 2 + s1[1] ** 2;
+      if (det < 1e-9) return null;
+      const c = (s1[0] * d1[0] + s1[1] * d1[1]) / det, s = (s1[0] * d1[1] - s1[1] * d1[0]) / det;
+      [A, B, C, D] = [c, s, -s, c];
+    }
+    return [A, B, C, D, b[0][0] - (A * a[0][0] + C * a[0][1]), b[0][1] - (B * a[0][0] + D * a[0][1])];
+  }
+
+  function paintBase(ctx: CanvasRenderingContext2D, dpr: number, tx: number, ty: number, hx: number, hy: number, hw: number, hh: number) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const toMm = () => ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * tx, dpr * ty);
+    const toPx = () => ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.save();
+    ctx.shadowColor = "#0008";
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = fabric;
+    ctx.beginPath();
+    ctx.roundRect(hx, hy, hw, hh, 10 * scale);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.clip();
+    const light = parseInt(fabric.slice(1, 3), 16) + parseInt(fabric.slice(3, 5), 16) + parseInt(fabric.slice(5, 7), 16) > 380;
+    ctx.strokeStyle = light ? "#0000001c" : "#ffffff1c";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= hoop.w / 2; x += 10) {
+      for (const s of [-x, x]) {
+        const px = Math.round(center.x + s * scale) + 0.5;
+        ctx.moveTo(px, hy);
+        ctx.lineTo(px, hy + hh);
+      }
+    }
+    for (let y = 0; y <= hoop.h / 2; y += 10) {
+      for (const s of [-y, y]) {
+        const py = Math.round(center.y + s * scale) + 0.5;
+        ctx.moveTo(hx, py);
+        ctx.lineTo(hx + hw, py);
+      }
+    }
+    ctx.stroke();
+    ctx.strokeStyle = light ? "#00000040" : "#ffffff40";
+    ctx.beginPath();
+    ctx.moveTo(center.x, hy);
+    ctx.lineTo(center.x, hy + hh);
+    ctx.moveTo(hx, center.y);
+    ctx.lineTo(hx + hw, center.y);
+    ctx.stroke();
+
+    if (view === "colors") {
+      toMm();
+      for (const f of flatPaths) {
+        ctx.fillStyle = f.fill;
+        ctx.fill(f.p, f.rule);
+      }
+    } else {
+      toMm();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const p of paths) {
+        ctx.strokeStyle = p.base;
+        ctx.lineWidth = 0.4;
+        ctx.stroke(p.p);
+        ctx.strokeStyle = p.light;
+        ctx.lineWidth = 0.16;
+        ctx.stroke(p.p);
+      }
+    }
+    // Za gęsto: komórki 1 mm (pomarańczowe — dużo, czerwone — za dużo).
+    if (density?.cells.length) {
+      toMm();
+      for (const [x, y, lvl] of density.cells) {
+        ctx.fillStyle = lvl > 1 ? "#ff2a2ab0" : "#ff9a2a80";
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    ctx.restore();
+    toPx();
+    ctx.strokeStyle = "#8c8c8c";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(hx - 1.5, hy - 1.5, hw + 3, hh + 3, 10 * scale + 1.5);
+    ctx.stroke();
+  }
+
+  function paint() {
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
     const ctx = canvas.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, "#3f3f3f");
-    g.addColorStop(1, "#303030");
+    g.addColorStop(0, "#414141");
+    g.addColorStop(1, "#383838");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
 
@@ -249,76 +381,17 @@
     // Tamborek: materiał, siatka 10 mm, obrys.
     const hx = center.x - (hoop.w / 2) * scale, hy = center.y - (hoop.h / 2) * scale;
     const hw = hoop.w * scale, hh = hoop.h * scale;
-    ctx.save();
-    ctx.shadowColor = "#0008";
-    ctx.shadowBlur = 24;
-    ctx.fillStyle = fabric;
-    ctx.beginPath();
-    ctx.roundRect(hx, hy, hw, hh, 10 * scale);
-    ctx.fill();
-    ctx.restore();
-    ctx.save();
-    ctx.clip();
-    const light = parseInt(fabric.slice(1, 3), 16) + parseInt(fabric.slice(3, 5), 16) + parseInt(fabric.slice(5, 7), 16) > 380;
-    ctx.strokeStyle = light ? "#0000001c" : "#ffffff1c";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = 0; x <= hoop.w / 2; x += 10) {
-      for (const s of [-x, x]) {
-        const px = Math.round(center.x + s * scale) + 0.5;
-        ctx.moveTo(px, hy);
-        ctx.lineTo(px, hy + hh);
-      }
+    const key = [cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer].join();
+    if (key !== baseKey || !baseCanvas) {
+      baseKey = key;
+      baseCanvas ??= document.createElement("canvas");
+      baseCanvas.width = cw;
+      baseCanvas.height = ch;
+      paintBase(baseCanvas.getContext("2d")!, dpr, tx, ty, hx, hy, hw, hh);
     }
-    for (let y = 0; y <= hoop.h / 2; y += 10) {
-      for (const s of [-y, y]) {
-        const py = Math.round(center.y + s * scale) + 0.5;
-        ctx.moveTo(hx, py);
-        ctx.lineTo(hx + hw, py);
-      }
-    }
-    ctx.stroke();
-    ctx.strokeStyle = light ? "#00000040" : "#ffffff40";
-    ctx.beginPath();
-    ctx.moveTo(center.x, hy);
-    ctx.lineTo(center.x, hy + hh);
-    ctx.moveTo(hx, center.y);
-    ctx.lineTo(hx + hw, center.y);
-    ctx.stroke();
-
-    if (view === "colors" && flatImg && out?.flat) {
-      const f = out.flat;
-      toMm();
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(flatImg, f.origin[0], f.origin[1], f.size_mm[0], f.size_mm[1]);
-    } else {
-      toMm();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      for (const p of paths) {
-        ctx.strokeStyle = p.base;
-        ctx.lineWidth = 0.4;
-        ctx.stroke(p.p);
-        ctx.strokeStyle = p.light;
-        ctx.lineWidth = 0.16;
-        ctx.stroke(p.p);
-      }
-    }
-    // Za gęsto: komórki 1 mm (pomarańczowe — dużo, czerwone — za dużo).
-    if (density?.cells.length) {
-      toMm();
-      for (const [x, y, lvl] of density.cells) {
-        ctx.fillStyle = lvl > 1 ? "#ff2a2ab0" : "#ff9a2a80";
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-    ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(baseCanvas, 0, 0);
     toPx();
-    ctx.strokeStyle = "#8c8c8c";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(hx - 1.5, hy - 1.5, hw + 3, hh + 3, 10 * scale + 1.5);
-    ctx.stroke();
 
     // Zaznaczony obiekt.
     const o = selected != null ? out?.objects?.[selected] : null;
@@ -332,6 +405,23 @@
       ctx.setLineDash([5, 3]);
       ctx.strokeRect(...r);
       ctx.setLineDash([]);
+    }
+
+    // G / R / S całego obiektu: podgląd prawdziwego kształtu (litery, wypełnienie) w nowym położeniu.
+    if (edOn && ed.xf && !editMode) {
+      const m = affineOf(ed.xf.v0.pts, ed.xf.v.pts);
+      if (m) {
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.scale(scale, scale);
+        ctx.transform(...m);
+        ctx.globalAlpha = 0.85;
+        for (const f of flatPaths) if (f.obj === ed.index) {
+          ctx.fillStyle = f.fill;
+          ctx.fill(f.p, f.rule);
+        }
+        ctx.restore();
+      }
     }
 
     // Edycja krzywej zaznaczonego obiektu.
@@ -450,6 +540,8 @@
   const toScreen = (p: number[]): Pt => [center.x + (p[0] - wc.x) * scale, center.y + (p[1] - wc.y) * scale];
 
   function down(e) {
+    // Klik w widok zabiera fokus polom tekstowym — inaczej G / R / S trafiałyby do pola zamiast do widoku.
+    (document.activeElement as HTMLElement | null)?.blur?.();
     mouse = pos(e);
     noCtx = false;
     // Prawy przy rysowaniu kończy od razu (bez czekania na puszczenie i bez progu ruchu).
@@ -745,37 +837,56 @@
     draw();
   }
 
+  // Podpowiedź narzędzia — w pasku stanu na dole (jak w Blenderze), nie na widoku.
+  const hint = $derived(
+    edInfo ? edInfo + t(" · X/Y oś · wpisz wartość · Ctrl przyciąga · Enter / LPM ok · Esc / PPM anuluj")
+    : view !== "original"
+      ? (isDraw && tool === "fill" && shape !== "pen" ? t("Przeciągnij od rogu · Shift = kwadrat / koło")
+        : isDraw ? t("Klik = punkt · przeciągnij = łuk · Enter, dwuklik lub PPM kończy · Backspace cofa punkt · Esc anuluje")
+        : !isOrig && tool === "text" ? t("Kliknij na tamborku, żeby wstawić tekst")
+        : edOn && editMode ? t("Edit Mode · klik / Shift+klik zaznacza · przeciągnij po pustym = prostokąt · G R S · Alt+S szerokość · E wyciągnij · Ctrl+klik dodaje · V uchwyty · PPM menu · Tab wyjście")
+        : edOn ? (editObj?.vector.text?.font.startsWith("✿ ") ? t("G / R / S — przesuń, obróć, skaluj (wysokość liter)") : t("Tab — edycja punktów · G / R / S — cały kształt"))
+        : "")
+      : sourceImage || blank
+        ? (tool === "wand" ? t("Różdżka: kliknij obszar · Shift dodaj · Alt odejmij")
+          : tool === "lasso" ? t("Lasso: obrysuj obszar · Shift dodaj · Alt odejmij")
+          : tool === "pipette" ? t("Pipeta: kliknij tło, żeby go nie wyszywać")
+          : tool === "eraser" ? t("Gumka: przeciągnij, żeby wymazać piksele · Ctrl+Z cofa")
+          : t("Wybierz różdżkę lub lasso (W), żeby zaznaczyć obszar"))
+        : "",
+  );
+  $effect(() => {
+    onhint?.(hint);
+  });
   const zoomPct = $derived(Math.round((scale / (isOrig ? 1 : oneToOne)) * 100));
 </script>
+
+<!-- W trakcie G / R / S klik w dowolnym miejscu okna (też na pływających panelach) zatwierdza / anuluje — jak w Blenderze. -->
+<svelte:window onpointerdowncapture={(e) => {
+  if (e.target === canvas || isOrig || !((edOn && ed.xf) || grabbing)) return;
+  e.stopPropagation();
+  e.preventDefault();
+  down(e);
+}} />
 
 <div class="vp" bind:this={wrap} onpointerenter={() => { inside = true; onhover?.(); }} onpointerleave={() => { inside = false; hoverPt = null; draw(); }} role="presentation">
   <canvas bind:this={canvas} style="width:{w}px;height:{h}px" onwheel={wheel} onpointerdown={down} onpointermove={move}
     onpointerup={up} oncontextmenu={(e) => { e.preventDefault(); if (!noCtx && edOn && editMode && !ed.busy) oncontext?.(e.clientX, e.clientY); noCtx = false; }} class:pick={(isOrig && tool !== "pick") || isDraw} class:brush={isOrig && tool === "eraser"}
     class:editing={edOn && (editMode || !!edInfo)} class:texting={!isOrig && tool === "text"}
     class:panning={drag?.mode === "pan" && drag.moved}></canvas>
-  <div class="overlay">
-    <div>{view === "stitches" ? t("Haft") : view === "colors" ? t("Kolory") : t("Oryginał")}</div>
+  <div class="overlay" style:left="{12 + toolbarW}px">
+    <div class="ovtitle">{view === "stitches" ? t("Haft") : view === "colors" ? t("Kolory") : t("Oryginał")}</div>
     {#if view !== "original"}
       <div class="dim">{hoop.name}</div>
-      {#if isDraw && tool === "fill" && shape !== "pen"}<div class="dim">{t("Przeciągnij od rogu · Shift = kwadrat / koło")}</div>
-      {:else if isDraw}<div class="dim">{t("Klik = punkt · przeciągnij = łuk · Enter, dwuklik lub PPM kończy · Backspace cofa punkt · Esc anuluje")}</div>{/if}
-      {#if !isOrig && tool === "text"}<div class="dim">{t("Kliknij na tamborku, żeby wstawić tekst")}</div>{/if}
-      {#if edOn && editMode}<div class="dim">{t("Edit Mode · klik / Shift+klik zaznacza · przeciągnij po pustym = prostokąt · G R S · Alt+S szerokość · E wyciągnij · Ctrl+klik dodaje · V uchwyty · PPM menu · Tab wyjście")}</div>{/if}
-      {#if edOn && !editMode}<div class="dim">{t("Tab — edycja punktów · G / R / S — cały kształt")}</div>{/if}
-      {#if edInfo}<div class="xfinfo">{edInfo}{t(" · X/Y oś · wpisz wartość · Ctrl przyciąga · Enter / LPM ok · Esc / PPM anuluj")}</div>{/if}
       {#if out?.stitches}
         <div class="dim">{t("Wzór {0} × {1} mm", out.width_mm.toFixed(0), out.height_mm.toFixed(0))}</div>
       {/if}
       <div class="dim">{t("Skala {0}%", zoomPct)}</div>
+      {#if edInfo}<div class="xfinfo">{edInfo}</div>{/if}
     {:else if !sourceImage && !blank}
       <div class="dim">{t("Brak obrazu")}</div>
     {:else}
       <div class="dim">{t("Skala {0}%", zoomPct)}</div>
-      <div class="dim">{tool === "wand" ? t("Różdżka: kliknij obszar · Shift dodaj · Alt odejmij")
-        : tool === "lasso" ? t("Lasso: obrysuj obszar · Shift dodaj · Alt odejmij")
-        : tool === "pipette" ? t("Pipeta: kliknij tło, żeby go nie wyszywać")
-        : tool === "eraser" ? t("Gumka: przeciągnij, żeby wymazać piksele · Ctrl+Z cofa")
-        : t("Wybierz różdżkę lub lasso (W), żeby zaznaczyć obszar")}</div>
     {/if}
   </div>
   {#if !sourceImage && !blank}
@@ -825,11 +936,16 @@
   }
   .overlay {
     position: absolute;
-    top: 10px;
+    top: 8px;
     left: 12px;
+    max-width: 360px;
     pointer-events: none;
     text-shadow: 0 1px 2px #000;
     line-height: 1.5;
+    font-size: 12px;
+  }
+  .ovtitle {
+    color: var(--text);
   }
   .empty {
     position: absolute;

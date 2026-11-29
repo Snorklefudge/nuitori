@@ -439,6 +439,44 @@ mod tests {
 
     /// Ink/Stitch zainstalowany lokalnie: każda czcionka się wczytuje i składa tekst.
     #[test]
+    fn lettering_stays_editable() {
+        use crate::objects::{stitch, Object, StitchParams, TextSpec};
+        let Some((name, _)) = list().into_iter().next() else { return };
+        let th = crate::threads::Thread { code: "1".into(), name: "t".into(), rgb: [0, 0, 0] };
+        let spec = TextSpec { text: "Ab".into(), font: format!("{PREFIX}{name}"), size: 10.0, bold: false, italic: false, spacing: 0.0, angle: 0.0 };
+        let mut o = Object::new_lettering("t".into(), th, spec, 50.0, 40.0).unwrap();
+        let w1 = o.bbox.2 - o.bbox.0;
+        o.vector.as_mut().unwrap().text.as_mut().unwrap().text = "Abcd".into();
+        assert!(o.rebuild());
+        assert!(o.bbox.2 - o.bbox.0 > w1);
+        assert!(((o.bbox.0 + o.bbox.2) / 2.0 - 50.0).abs() < 0.5);
+        o.translate(10.0, 0.0);
+        assert!(o.rebuild());
+        assert!(((o.bbox.0 + o.bbox.2) / 2.0 - 60.0).abs() < 0.5);
+        let (w, h) = (o.bbox.2 - o.bbox.0, o.bbox.3 - o.bbox.1);
+        o.vector.as_mut().unwrap().text.as_mut().unwrap().angle = 90.0;
+        assert!(o.rebuild());
+        assert!(((o.bbox.2 - o.bbox.0) - h).abs() < 0.5 && ((o.bbox.3 - o.bbox.1) - w).abs() < 0.5);
+        assert!((crate::objects::frame_metrics(o.vector.as_ref().unwrap()).unwrap().2 - 90.0).abs() < 0.1);
+        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, underlay: false };
+        let d1 = stitch(std::slice::from_mut(&mut o), p);
+        assert!(o.stitches > 50);
+        // Drugie przeliczenie z pamięci ściegów — identyczny wynik.
+        assert!(o.stitch_cache.is_some());
+        let d2 = stitch(std::slice::from_mut(&mut o), p);
+        let pts = |d: &crate::design::Design| d.blocks.iter().flat_map(|b| b.points.iter().map(|q| (q.x, q.y))).collect::<Vec<_>>();
+        assert_eq!(pts(&d1), pts(&d2));
+        assert!(!o.outline().is_empty());
+        // Zapis projektu i odczyt: napis wraca jako edytowalny, z literami i kątem.
+        let data = crate::project::ObjData::from(&o);
+        let json = serde_json::to_string(&data).unwrap();
+        let back = serde_json::from_str::<crate::project::ObjData>(&json).unwrap().into_object().unwrap().unwrap();
+        assert!(back.lettering() && !back.parts.is_empty());
+        assert_eq!(back.vector.as_ref().unwrap().text.as_ref().unwrap().angle, 90.0);
+        assert!((back.bbox.2 - back.bbox.0 - (o.bbox.2 - o.bbox.0)).abs() < 0.5);
+    }
+
+    #[test]
     fn installed_fonts_load() {
         for (name, dir) in list() {
             let f = load(&dir).unwrap_or_else(|e| panic!("{name}: {e}"));

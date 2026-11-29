@@ -8,16 +8,17 @@
   import Dropdown from "./Dropdown.svelte";
   import Check from "./Check.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
+  import FontPicker from "./FontPicker.svelte";
   import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings } from "./types.ts";
   import { HOOPS, PRESETS, KIND_LABELS, CURRENCIES } from "./constants.ts";
   let { source, out, obj, hoop, heightMm, fits, usable, editMode, price, currency, curSym, money,
     fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings,
-    tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), params = $bindable(), settings = $bindable(), fonts = $bindable() }: {
+    tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), params = $bindable(), settings = $bindable() }: {
     source: Source | null; out: Output | null; obj: Obj | null | undefined; hoop: Hoop; heightMm: number; fits: boolean;
     usable: Thread[]; editMode: boolean; price: number; currency: string; curSym: string; money: (p: number) => string;
     fitHoop: () => void; setTool: (t: string) => void; applyPreset: (i: number) => void; edit: (patch: ObjPatch) => void;
     setText: (patch: Partial<TextSpec>) => void; toggleEditMode: () => void; saveSettings: () => void;
-    tab: string; hoopIdx: number; preset: number; params: Params; settings: Settings; fonts: string[];
+    tab: string; hoopIdx: number; preset: number; params: Params; settings: Settings;
   } = $props();
   const tabs = [
     // Kolory jak ikony zakładek Properties w Blenderze (scena, świat, materiał, obiekt, wyjście).
@@ -90,27 +91,29 @@
           </div>
           {#if obj.vector?.text}
             {@const ts = obj.vector.text}
+            {@const digi = ts.font.startsWith("✿ ")}
             <div class="field"><span class="dim">{t("Tekst")}</span>
               <input value={ts.text} onchange={(e) => setText({ text: e.currentTarget.value })} /></div>
             <div class="field"><span class="dim">{t("Czcionka")}</span>
-              <input value={ts.font} list="fontlist" onfocus={() => !fonts.length && invoke<string[]>("list_fonts").then((f) => (fonts = f))}
-                onchange={(e) => setText({ font: e.currentTarget.value })} /></div>
+              <FontPicker value={ts.font} onchange={(f) => setText({ font: f })} /></div>
             <NumField label={t("Wysokość")} value={ts.size} min={3} max={150} step={0.5} decimals={1} unit=" mm" onchange={(v) => setText({ size: v })} />
             <NumField label={t("Odstęp liter")} value={ts.spacing ?? 0} min={-5} max={20} step={0.1} decimals={1} unit=" mm" onchange={(v) => setText({ spacing: v })} />
-            <div class="row-inline">
+            {#if !digi}<div class="row-inline">
               <button class="flat" class:on={ts.bold} onclick={() => setText({ bold: !ts.bold })}><b>B</b></button>
               <button class="flat" class:on={ts.italic} onclick={() => setText({ italic: !ts.italic })}><i>I</i></button>
               <span class="dim small">{t("Zmiana tekstu odrzuca ręczne zmiany punktów")}</span>
-            </div>
+            </div>{/if}
           {/if}
-          {#if obj.kind === "satin" && obj.vector?.rail}
+          {#if obj.vector?.text?.font.startsWith("✿ ")}
+            <div class="dim small">{t("Czcionka haftu: gotowe satyny liter, generowane od nowa po każdej zmianie.")}</div>
+          {:else if obj.kind === "satin" && obj.vector?.rail}
             <div class="dim small">{t("Kierunek ściegu wyznaczają szczeble (punkty o tym samym numerze na obu szynach) — przesuń punkty w Edit Mode.")}</div>
           {:else if obj.width == null && obj.kind !== "contour"}
             <NumField label={obj.kind === "gradient" ? t("Kierunek") : t("Kąt")} value={obj.angle} min={0} max={180} unit="°" onchange={(v) => edit({ angle: v })} />
           {:else if obj.kind === "satin"}
             <NumField label={t("Szerokość")} value={obj.width!} min={0.8} max={8} step={0.1} decimals={1} unit=" mm" onchange={(v) => edit({ width: v })} />
           {/if}
-          {#if obj.vector && obj.layer !== 0}
+          {#if obj.vector && obj.layer !== 0 && !obj.vector.text?.font.startsWith("✿ ")}
             <button onclick={toggleEditMode}>{editMode ? t("Zakończ edycję punktów") : t("Edytuj punkty (Tab)")}</button>
           {/if}
           <Check checked={obj.visible} label={t("Widoczny")} onchange={(v) => edit({ visible: v })} />

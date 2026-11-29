@@ -16,7 +16,7 @@ export interface Params {
 
 export interface Rail { pts: Pt[]; handles: Handles[]; types: HandleTypes[] }
 
-export interface TextSpec { text: string; font: string; size: number; bold: boolean; italic: boolean; spacing: number }
+export interface TextSpec { text: string; font: string; size: number; bold: boolean; italic: boolean; spacing: number; angle?: number }
 
 export interface Vector extends Rail {
   widths: number[]; closed: boolean; smooth: boolean;
@@ -33,10 +33,10 @@ export interface Layer { id: number; name: string; visible: boolean; raster: boo
 
 export interface Block { rgb: RGB; runs: number[][] }
 
-export interface FlatImage { url: string; origin: Pt; size_mm: Pt }
+export interface FlatShape { obj: number; rgb: RGB; rings: Pt[][]; nonzero: boolean }
 
 export interface Output {
-  objects: Obj[]; layers: Layer[]; blocks: Block[]; threads: Thread[]; flat: FlatImage | null;
+  objects: Obj[]; layers: Layer[]; blocks: Block[]; threads: Thread[]; flat: FlatShape[];
   aspect: number; stitches: number; trims: number; colors: number; width_mm: number; height_mm: number; minutes: number;
 }
 
