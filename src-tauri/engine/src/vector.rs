@@ -104,7 +104,7 @@ fn paint_rgb(paint: &usvg::Paint) -> [u8; 3] {
 }
 
 /// Krzywe → łamane w mm. Zwraca (punkty, czy_zamknięta) dla każdej podścieżki.
-fn flatten(path: &usvg::tiny_skia_path::Path, ts: tiny_skia::Transform, to_mm: &dyn Fn(f32, f32) -> (f32, f32)) -> Vec<(Poly, bool)> {
+pub(crate) fn flatten(path: &usvg::tiny_skia_path::Path, ts: tiny_skia::Transform, to_mm: &dyn Fn(f32, f32) -> (f32, f32)) -> Vec<(Poly, bool)> {
     let tf = |x: f32, y: f32| to_mm(ts.sx * x + ts.kx * y + ts.tx, ts.ky * x + ts.sy * y + ts.ty);
     let mut out: Vec<(Poly, bool)> = Vec::new();
     let mut cur: Poly = Vec::new();

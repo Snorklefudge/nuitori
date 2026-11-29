@@ -30,6 +30,7 @@
         item(t("Zapisz projekt jako…"), "Ctrl Shift S", () => saveProject(true), !source),
         null,
         item(t("Eksport PES (maszyna)"), "F5", () => save("pes"), !out?.stitches),
+        item(t("Eksport do innej maszyny (DST, JEF, EXP)…"), "", () => save("machine"), !out?.stitches),
         item(t("Podgląd haftu PNG"), "", () => save("png"), !out?.stitches),
         item(t("Oryginał PNG bez tła"), "", () => save("cutout"), noRaster),
         item(t("Karta haftu (TXT)"), "", () => save("card"), !out?.stitches),

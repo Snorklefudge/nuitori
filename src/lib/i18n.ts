@@ -91,6 +91,8 @@ const EN = {
   "Pobieranie…": "Downloading…", "Zainstaluj i uruchom ponownie": "Install and restart", "Później": "Later",
   "Masz najnowszą wersję": "You have the latest version", "Nie udało się sprawdzić aktualizacji: {0}": "Could not check for updates: {0}",
   "Sprawdź aktualizacje": "Check for updates",
+  "Czcionka: ✿ = czcionki haftu Ink/Stitch (gotowe satyny), reszta to czcionki systemowe": "Font: ✿ = Ink/Stitch embroidery fonts (ready-made satins), the rest are system fonts",
+  "kliknij na tamborku · wysokość = wielkie litery · napis trafia na nową warstwę": "click on the hoop · height = capital letters · the text goes on a new layer", "Eksport do innej maszyny (DST, JEF, EXP)…": "Export for other machines (DST, JEF, EXP)…",
   "Wesprzyj Nuitori": "Support Nuitori", "Wesprzyj Nuitori…": "Support Nuitori…", Wesprzyj: "Support", "Już wspieram": "I already support", "Nie teraz": "Not now",
   "Nuitori jest darmowe i zostanie darmowe — bez subskrypcji i płatnych funkcji.": "Nuitori is free and will stay free — no subscription, no paid features.",
   "Jeśli program Ci się przydaje, możesz dobrowolnie wesprzeć jego rozwój. Każda kwota pomaga.": "If it is useful to you, you can support its development. Any amount helps.",

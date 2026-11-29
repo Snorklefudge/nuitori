@@ -6,7 +6,7 @@ use stitch_engine::photo;
 use stitch_engine::threads::{self, Thread};
 use stitch_engine::select::{self, Mode};
 use stitch_engine::project::{Layer, self, ObjData, Project};
-use stitch_engine::{pes, render, vector};
+use stitch_engine::{formats, render, vector};
 use stitch_engine::project::Params;
 use base64::Engine;
 use image::{GrayImage, RgbaImage};
@@ -894,12 +894,17 @@ fn push_object(core: &mut Core, params: &Params, layer: u32, mut obj: Object) ->
 /// Rodziny czcionek systemowych (narzędzie Tekst).
 #[tauri::command]
 pub async fn list_fonts() -> Vec<String> {
-    stitch_engine::shapes::font_families()
+    // Najpierw czcionki haftu Ink/Stitch (gotowe satyny), potem systemowe.
+    let ink = stitch_engine::inkstitch::list().into_iter().map(|(n, _)| format!("{}{n}", stitch_engine::inkstitch::PREFIX));
+    ink.chain(stitch_engine::shapes::font_families()).collect()
 }
 
 /// Tekst jako obiekt (kontury liter z dziurami), środek w (x, y) mm.
 #[tauri::command]
 pub async fn add_text(state: tauri::State<'_, AppState>, params: Params, layer: u32, spec: TextSpec, x: f32, y: f32, thread: String) -> Res<AddResult> {
+    if spec.font.starts_with(stitch_engine::inkstitch::PREFIX) {
+        return add_stitch_text(state, params, spec, x, y, thread);
+    }
     let v = stitch_engine::shapes::text_vector(&spec, x, y).ok_or("no glyphs for this text / font")?;
     let mut core = lock(&state);
     let th = core.thread(&thread).or_else(|| core.usable_threads().into_iter().next()).ok_or("no thread")?;
@@ -907,6 +912,26 @@ pub async fn add_text(state: tauri::State<'_, AppState>, params: Params, layer: 
     let mut obj = Object::from_vector(text_name(&spec), th, v).ok_or("text too small")?;
     obj.angle = 45.0;
     push_object(&mut core, &params, layer, obj)
+}
+
+/// Tekst czcionką haftu Ink/Stitch: litery jako satyny / ściegi proste na nowej warstwie (warstwa = cały napis).
+fn add_stitch_text(state: tauri::State<'_, AppState>, params: Params, spec: TextSpec, x: f32, y: f32, thread: String) -> Res<AddResult> {
+    let mut core = lock(&state);
+    let th = core.thread(&thread).or_else(|| core.usable_threads().into_iter().next()).ok_or("no thread")?;
+    let objs = stitch_engine::inkstitch::text_objects(&spec.font, &spec.text, spec.size, spec.spacing, x, y, &th)?;
+    if objs.is_empty() {
+        return Err("no glyphs for this text / font".into());
+    }
+    let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+    core.layers.push(Layer { id, name: text_name(&spec), visible: true, raster: false });
+    for mut o in objs {
+        o.layer = id;
+        core.objects.push(o);
+    }
+    let output = recompute(&mut core, &params);
+    let index = core.objects.iter().rposition(|o| o.layer == id);
+    core.commit("New object", &params);
+    Ok(AddResult { index, layer: id, output })
 }
 
 fn text_name(spec: &TextSpec) -> String {
@@ -1258,7 +1283,7 @@ fn save_dialog(name: &str, ext: &str) -> Option<PathBuf> {
     rfd::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("{name}.{ext}")).save_file()
 }
 
-/// Zapis: kind = "pes" | "png" | "card" | "cutout" (oryginał po edycji, PNG z przezroczystością). Zwraca ścieżkę albo None, gdy anulowano.
+/// Zapis: kind = "pes" | "machine" (PES/DST/JEF/EXP do wyboru w oknie) | "png" | "card" | "cutout" (oryginał po edycji, PNG z przezroczystością). Zwraca ścieżkę albo None, gdy anulowano.
 #[tauri::command]
 /// `price`: cena sformatowana w interfejsie (waluta z ustawień) — do karty haftu.
 pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 3], price: Option<String>) -> Res<Option<String>> {
@@ -1273,6 +1298,17 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
     if core.design.blocks.is_empty() {
         return Err("No design to save".into());
     }
+    if kind == "machine" {
+        let mut dlg = rfd::FileDialog::new().set_file_name(format!("{stem}.pes"));
+        for (ext, label) in formats::MACHINE {
+            dlg = dlg.add_filter(label, &[ext]);
+        }
+        let Some(path) = dlg.save_file() else { return Ok(None) };
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let data = formats::write_machine(&core.design, ext, &stem).ok_or("wybierz format PES, DST, JEF albo EXP")?;
+        std::fs::write(&path, data).map_err(|e| e.to_string())?;
+        return Ok(Some(path.display().to_string()));
+    }
     let (name, ext) = match kind.as_str() {
         "pes" => (stem.clone(), "pes"),
         "png" => (format!("{stem}_podglad"), "png"),
@@ -1280,7 +1316,7 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
     };
     let Some(path) = save_dialog(&name, ext) else { return Ok(None) };
     match kind.as_str() {
-        "pes" => std::fs::write(&path, pes::write_pes(&core.design, &stem)).map_err(|e| e.to_string())?,
+        "pes" => std::fs::write(&path, stitch_engine::pes::write_pes(&core.design, &stem)).map_err(|e| e.to_string())?,
         "png" => render::render(&core.design, Some(fabric), 12.0).0.save(&path).map_err(|e| e.to_string())?,
         _ => {
             let s = core.design.stats();

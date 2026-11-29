@@ -2,14 +2,14 @@
 
 mod api;
 
-use stitch_engine::{objects, pes, photo, render, threads, vector};
+use stitch_engine::{formats, objects, pes, photo, render, threads, vector};
 use stitch_engine::design::{ColorBlock, Design};
 use stitch_engine::fill::{tatami, FillParams, Mask, PathBuilder};
 
 const CLI_STITCH: objects::StitchParams =
     objects::StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true };
 
-/// Zapis PES + podglądu PNG (tryby bez okna, do testów).
+/// Zapis pliku maszyny (format wg rozszerzenia: pes, dst, jef, exp) + podglądu PNG (tryby bez okna, do testów).
 fn export(objs: &mut [objects::Object], out: &str) {
     // Test: HAFT_KIND=contour|gradient|fur|cross|tatami wymusza rodzaj wypełnienia obszarów.
     use objects::Kind::*;
@@ -27,7 +27,8 @@ fn export(objs: &mut [objects::Object], out: &str) {
         }
     }
     let d = objects::stitch(objs, CLI_STITCH);
-    std::fs::write(out, pes::write_pes(&d, "SFORGE")).expect("zapis pliku");
+    let ext = std::path::Path::new(out).extension().and_then(|e| e.to_str()).unwrap_or("pes");
+    std::fs::write(out, formats::write_machine(&d, ext, "NUITORI").expect("format: pes, dst, jef, exp")).expect("zapis pliku");
     render::render(&d, Some([255, 255, 255]), 10.0).0.save(format!("{out}.png")).unwrap();
 }
 
@@ -57,6 +58,13 @@ fn main() {
         [_, "--svg", input, out, width] => {
             let tree = vector::load(&std::fs::read(input).expect("plik")).expect("SVG");
             export(&mut vector::segment(&tree, width.parse().unwrap(), &threads::polyneon()), out);
+            return;
+        }
+        // nuitori --font "Emilio 20" "Tekst" wyjście.pes wysokość_mm  (czcionka haftu Ink/Stitch)
+        [_, "--font", font, text, out, size] => {
+            let t = threads::polyneon()[0].clone();
+            let mut objs = stitch_engine::inkstitch::text_objects(font, text, size.parse().unwrap(), 0.0, 0.0, 0.0, &t).expect("czcionka");
+            export(&mut objs, out);
             return;
         }
         _ => {}

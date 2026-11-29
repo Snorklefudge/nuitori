@@ -47,13 +47,16 @@
   {:else if tool === "text"}
     {#if drawT}<div class="tthread"><ThreadPicker thread={drawT} threads={usable} onchange={(code) => (drawThread = code)} /></div>{/if}
     <input class="ttext" bind:value={txt.text} placeholder={t("Tekst…")} />
-    <input class="tfont" bind:value={txt.font} list="fontlist" title={t("Czcionka (czcionki systemowe)")} />
+    <input class="tfont" bind:value={txt.font} list="fontlist" title={t("Czcionka: ✿ = czcionki haftu Ink/Stitch (gotowe satyny), reszta to czcionki systemowe")} />
+    {@const stitchFont = txt.font.startsWith("✿ ")}
 
     <div class="tnum"><NumField label={t("Wysokość")} bind:value={txt.size} min={3} max={150} step={0.5} decimals={1} unit=" mm" /></div>
-    <button class="flat" class:on={txt.bold} onclick={() => (txt.bold = !txt.bold)} title={t("Pogrubienie")}><b>B</b></button>
-    <button class="flat" class:on={txt.italic} onclick={() => (txt.italic = !txt.italic)} title={t("Kursywa")}><i>I</i></button>
+    {#if !stitchFont}
+      <button class="flat" class:on={txt.bold} onclick={() => (txt.bold = !txt.bold)} title={t("Pogrubienie")}><b>B</b></button>
+      <button class="flat" class:on={txt.italic} onclick={() => (txt.italic = !txt.italic)} title={t("Kursywa")}><i>I</i></button>
+    {/if}
     <div class="tnum"><NumField label={t("Odstęp liter")} bind:value={txt.spacing} min={-5} max={20} step={0.1} decimals={1} unit=" mm" /></div>
-    <span class="dim">{t("kliknij na tamborku · małe litery (< 6 mm) szyj satyną")}</span>
+    <span class="dim">{stitchFont ? t("kliknij na tamborku · wysokość = wielkie litery · napis trafia na nową warstwę") : t("kliknij na tamborku · małe litery (< 6 mm) szyj satyną")}</span>
   {:else if tool === "eraser"}
     <div class="seg">
       <button class:on={brushMode === "erase"} onclick={() => (brushMode = "erase")}>{t("Wymaż")}</button>
