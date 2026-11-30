@@ -16,6 +16,21 @@ fn main() {
             rail(arc(70.0, 20.0, 6.0, -1.6, 1.6, 24), arc(70.0, 20.0, 12.0, -1.6, 1.6, 24)),
             rail(arc(100.0, 20.0, 1.0, -1.6, 1.6, 24), arc(100.0, 20.0, 5.0, -1.6, 1.6, 24)),
         ];
+        if std::env::var("FILLS").is_ok() {
+            let closed = |pts: Vec<[f32; 2]>, subs: Vec<Vec<[f32; 2]>>| Vector { handles: vec![[0.0; 4]; pts.len()], pts, closed: true,
+                subs: subs.into_iter().map(|h| Rail { handles: vec![[0.0; 4]; h.len()], pts: h, types: vec![] }).collect(), ..Default::default() };
+            let ring = |cx: f32, r: f32| arc(cx, 20.0, r, 0.0, 6.2, 60);
+            let mut cshape = arc(60.0, 20.0, 15.0, 0.6, 5.7, 40);
+            cshape.extend(arc(60.0, 20.0, 8.0, 5.7, 0.6, 40));
+            let v = vec![closed(ring(20.0, 15.0), vec![ring(20.0, 8.0)]), closed(cshape, vec![])];
+            let mut objs: Vec<Object> = v.into_iter().enumerate().flat_map(|(i, v)| Object::from_vector(format!("f{i}"), th.clone(), v)).collect();
+            objs.iter_mut().for_each(|o| o.kind = stitch_engine::objects::Kind::Tatami);
+            let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true });
+            eprintln!("fills stitches {} trims {}", d.stats().stitches, d.stats().trims);
+            for o in &objs { if let Some(c) = &o.stitch_cache { let t: Vec<String> = c.1.iter().enumerate().filter(|(_, p)| p.kind == stitch_engine::design::Move::TrimJump).map(|(i, p)| { let q = if i > 0 { &c.1[i - 1] } else { p }; format!("#{i}({:.0},{:.0})<-({:.0},{:.0})", p.x, p.y, q.x, q.y) }).collect(); eprintln!("{} n={} {}", o.name, c.1.len(), t.join(" ")); } }
+            render(&d, Some([245, 245, 240]), 12.0).0.save(a.last().unwrap()).unwrap();
+            return;
+        }
         let c = arc(130.0, 20.0, 8.0, -3.0, 0.5, 30);
         v.push(line(c.clone(), vec![4.0; c.len()]));
         v.into_iter().enumerate().flat_map(|(i, v)| {
@@ -35,8 +50,37 @@ fn main() {
     }
     for (i, o) in objs.iter().enumerate() { eprintln!("{i}: {} {:?}", o.name, o.bbox); }
     let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true });
+    if std::env::var("TRIMS").is_ok() {
+        let mut prev: Option<(String, (f32, f32))> = None;
+        let mut hist = std::collections::BTreeMap::new();
+        for o in &objs {
+            let Some(c) = &o.stitch_cache else { continue };
+            let pts = &c.1;
+            let trims = pts.iter().filter(|p| p.kind == stitch_engine::design::Move::TrimJump).count();
+            let first = pts.iter().find(|p| p.kind == stitch_engine::design::Move::TrimJump).map(|p| (p.x, p.y));
+            if let (Some((pn, pe)), Some(f)) = (&prev, first) {
+                let d = (f.0 - pe.0).hypot(f.1 - pe.1);
+                *hist.entry(format!("{}->{}", pn.split(' ').nth(1).unwrap_or(""), o.name.split(' ').nth(1).unwrap_or(""))).or_insert(0) += 1;
+                if d < 6.0 {
+                    let v = o.vector.as_ref().unwrap();
+                    let dd = |q: [f32; 2]| (q[0] - pe.0).hypot(q[1] - pe.1);
+                    let mut ends = vec![("a0", dd(v.pts[0])), ("a1", dd(*v.pts.last().unwrap()))];
+                    if let Some(r) = &v.rail { ends.push(("b0", dd(r.pts[0]))); ends.push(("b1", dd(*r.pts.last().unwrap()))); }
+                    let mid0 = v.rail.as_ref().map(|r| dd([(v.pts[0][0] + r.pts[0][0]) / 2.0, (v.pts[0][1] + r.pts[0][1]) / 2.0]));
+                    let n = v.pts.len(); let mid1 = v.rail.as_ref().map(|r| dd([(v.pts[n-1][0] + r.pts[n-1][0]) / 2.0, (v.pts[n-1][1] + r.pts[n-1][1]) / 2.0]));
+                    let ol = o.outline();
+                    let ins = |x: f32, y: f32| { let mut odd = false; for r in ol.iter() { let n = r.len(); for i in 0..n { let (a, b) = (r[i], r[(i + 1) % n]); if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) { odd = !odd; } } } odd };
+                    eprintln!("    inside: prev_end {} target {} rings {} kind {:?} geom_region {}", ins(pe.0, pe.1), ins(f.0, f.1), ol.len(), o.kind, matches!(o.geom, stitch_engine::objects::Geom::Region(_)));
+                    eprintln!("  trim {d:.1}mm {pn} -> {} ends {:?} mid0 {:?} mid1 {:?}", o.name, ends.iter().map(|e| format!("{}={:.1}", e.0, e.1)).collect::<Vec<_>>(), mid0, mid1);
+                }
+            }
+            if trims > 1 { eprintln!("  internal trims {} in {}", trims - 1, o.name); }
+            prev = pts.last().map(|p| (o.name.clone(), (p.x, p.y)));
+        }
+        eprintln!("trim between kinds: {hist:?}");
+    }
     let st = d.stats();
-    eprintln!("stitches {}", st.stitches);
+    eprintln!("stitches {} trims {}", st.stitches, st.trims);
     // jak src/lib/density.ts: nić (mm) i wkłucia na komórkę 1 mm
     let (mut cov, mut pen) = (std::collections::HashMap::new(), std::collections::HashMap::new());
     let key = |x: f32, y: f32| (x.floor() as i32, y.floor() as i32);

@@ -1,6 +1,7 @@
 //! Wypełnienie tatami maski rastrowej: równoległe rzędy pod kątem, przesunięte wkłucia,
 //! łączenie rzędów wężykiem, obcięcia + ściegi ryglujące między odległymi fragmentami.
 
+use std::sync::Arc;
 use crate::design::{Move, Pt};
 
 #[derive(Clone)]
@@ -76,6 +77,8 @@ pub struct FillParams {
     pub ragged: f32,
     /// Losowość długości ściegu 0..1 (sierść).
     pub len_jitter: f32,
+    /// Podkład: przejścia mogą iść gdziekolwiek wewnątrz kształtu (i tak zakryje je warstwa wierzchnia).
+    pub hidden: bool,
 }
 
 /// Prosty deterministyczny generator liczb losowych (powtarzalny wynik).
@@ -94,7 +97,7 @@ impl Rng {
 }
 
 /// Odległość, do której przechodzimy ściegiem zamiast obcinać nić.
-const MAX_TRAVEL_STITCH: f32 = 2.5;
+const MAX_TRAVEL_STITCH: f32 = 3.0;
 /// Maks. przesunięcie końców między rzędami, żeby jeszcze łączyć je wężykiem.
 const MAX_ROW_LINK: f32 = 3.0;
 const MIN_RUN: f32 = 0.5;
@@ -112,6 +115,26 @@ struct Seg {
 pub struct PathBuilder {
     pub pts: Vec<Pt>,
     cur: Option<(f32, f32)>,
+    /// Obrys szytego właśnie obiektu (pierścienie, parzyste-nieparzyste): przejście w jego wnętrzu idzie ściegami
+    /// zamiast obcięcia — zakryje je ten obiekt (albo leży na nim, jak przejścia w wypełnieniu).
+    pub cover: Option<Arc<Vec<Vec<[f32; 2]>>>>,
+}
+
+/// Najdłuższe przejście ściegami wewnątrz obrysu (mm).
+const MAX_COVERED_TRAVEL: f32 = 30.0;
+
+fn inside(rings: &[Vec<[f32; 2]>], x: f32, y: f32) -> bool {
+    let mut odd = false;
+    for r in rings {
+        let n = r.len();
+        for i in 0..n {
+            let (a, b) = (r[i], r[(i + 1) % n]);
+            if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                odd = !odd;
+            }
+        }
+    }
+    odd
 }
 
 impl PathBuilder {
@@ -143,9 +166,20 @@ impl PathBuilder {
     }
 
     /// Przejście do punktu: krótko ściegiem, daleko z obcięciem i ryglami.
+    /// Wejście do obiektu (pierwsze `go` po ustawieniu `cover`) może iść ściegami po jego jeszcze pustym wnętrzu.
     pub fn go(&mut self, x: f32, y: f32) {
+        self.go_inner(x, y);
+        self.cover = None;
+    }
+
+    fn go_inner(&mut self, x: f32, y: f32) {
         match self.cur {
             Some((cx, cy)) if (x - cx).hypot(y - cy) <= MAX_TRAVEL_STITCH => self.stitch(x, y),
+            Some((cx, cy)) if self.covered((cx, cy), (x, y)) => {
+                for &(px, py) in &resample(&[(cx, cy), (x, y)], 2.0)[1..] {
+                    self.stitch(px, py);
+                }
+            }
             Some(_) => {
                 self.lock();
                 self.push(x, y, Move::TrimJump);
@@ -156,6 +190,17 @@ impl PathBuilder {
                 self.lock();
             }
         }
+    }
+
+    /// Odcinek a→b w całości wewnątrz `cover` (pół milimetra przy końcach może wystawać).
+    fn covered(&self, a: (f32, f32), b: (f32, f32)) -> bool {
+        let Some(rings) = &self.cover else { return false };
+        let l = (b.0 - a.0).hypot(b.1 - a.1);
+        if l > MAX_COVERED_TRAVEL {
+            return false;
+        }
+        let n = (l / 0.3).ceil() as usize;
+        (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.5 && (1.0 - t) * l >= 0.5).all(|t| inside(rings, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
     }
 
     pub fn finish(&mut self) {
@@ -229,9 +274,11 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         to_xy(if at_b { seg.b } else { seg.a }, rows[r].0)
     };
     loop {
-        // Najbliższy nieużyty odcinek (koniec bliższy igle).
-        let here = path.pos().unwrap_or((0.0, 0.0));
-        let mut best: Option<(usize, usize, bool, f32)> = None;
+        // Następny blok: najbliższy koniec nieużytego odcinka, do którego da się dojść po niewyszytym (bez obcięcia);
+        // gdy takiego nie ma w pobliżu — po prostu najbliższy.
+        let here = path.pos();
+        let h = here.unwrap_or((0.0, 0.0));
+        let mut cands: Vec<(usize, usize, bool, f32)> = Vec::new();
         for (r, (_, segs)) in rows.iter().enumerate() {
             for (s, seg) in segs.iter().enumerate() {
                 if seg.used {
@@ -239,16 +286,27 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
                 }
                 for at_b in [false, true] {
                     let (x, y) = end_xy(&rows, r, s, at_b);
-                    let d = (x - here.0).hypot(y - here.1);
-                    if best.is_none_or(|b| d < b.3) {
-                        best = Some((r, s, at_b, d));
-                    }
+                    cands.push((r, s, at_b, (x - h.0).hypot(y - h.1)));
                 }
             }
         }
+        cands.sort_by(|a, b| a.3.total_cmp(&b.3));
+        let reachable = |c: &(usize, usize, bool, f32)| {
+            let t = end_xy(&rows, c.0, c.1, c.2);
+            c.3 <= MAX_TRAVEL_STITCH || here.is_some_and(|h| unsewn_path(&rows, sin, cos, h, t) || (p.hidden && in_mask(mask, h, t)))
+        };
+        let best = cands.iter().take(40).take_while(|c| c.3 <= MAX_COVERED_TRAVEL).find(|c| reachable(c)).or(cands.first()).copied();
         let Some((mut r, mut s, mut from_b, _)) = best else { break };
         let (x, y) = end_xy(&rows, r, s, from_b);
-        path.go(x, y);
+        // Przejście po rzędach jeszcze niewyszytych (zakryją je) — zamiast obcięcia.
+        match path.pos() {
+            Some(here) if unsewn_path(&rows, sin, cos, here, (x, y)) || (p.hidden && in_mask(mask, here, (x, y))) => {
+                for &(px, py) in &resample(&[here, (x, y)], 2.0)[1..] {
+                    path.stitch(px, py);
+                }
+            }
+            _ => path.go(x, y),
+        }
         loop {
             rows[r].1[s].used = true;
             let seg = rows[r].1[s];
@@ -345,6 +403,29 @@ pub fn resample(poly: &[(f32, f32)], step: f32) -> Vec<(f32, f32)> {
         out.push(last);
     }
     out
+}
+
+/// Odcinek a→b (do MAX_COVERED_TRAVEL) w całości wewnątrz maski.
+fn in_mask(mask: &Mask, a: (f32, f32), b: (f32, f32)) -> bool {
+    let l = (b.0 - a.0).hypot(b.1 - a.1);
+    let n = (l / 0.3).ceil().max(1.0) as usize;
+    l <= MAX_COVERED_TRAVEL && (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.6 && (1.0 - t) * l >= 0.6).all(|t| mask.get_mm(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+}
+
+/// Odcinek a→b (do MAX_COVERED_TRAVEL) leży na rzędach tatami, które jeszcze będą wyszyte (pół milimetra przy końcach może wystawać).
+fn unsewn_path(rows: &[(f32, Vec<Seg>)], sin: f32, cos: f32, a: (f32, f32), b: (f32, f32)) -> bool {
+    let l = (b.0 - a.0).hypot(b.1 - a.1);
+    if l > MAX_COVERED_TRAVEL || rows.is_empty() {
+        return false;
+    }
+    let n = (l / 0.3).ceil().max(1.0) as usize;
+    (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.6 && (1.0 - t) * l >= 0.6).all(|t| {
+        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let (u, v) = (x * cos + y * sin, -x * sin + y * cos);
+        let i = rows.partition_point(|r| r.0 < v);
+        // najbliższy rząd nad i pod punktem: wystarczy, że jeden z nich przykryje to miejsce
+        [i.wrapping_sub(1), i].into_iter().filter_map(|j| rows.get(j)).filter(|r| (r.0 - v).abs() < 0.8).any(|r| r.1.iter().any(|sg| !sg.used && sg.a.min(sg.b) <= u && u <= sg.a.max(sg.b)))
+    })
 }
 
 /// Ścieg prosty wzdłuż łamanej.
@@ -482,27 +563,28 @@ fn satin_pairs(dense: &[Pair], pull_comp: f32, underlay: bool, path: &mut PathBu
     let mut lens: Vec<f32> = rungs.iter().map(|&(a, b)| dist(a, b)).collect();
     lens.sort_by(f32::total_cmp);
     let width = lens[lens.len() / 2];
-    // `forward` — kierunek ściegów kryjących: po podkładzie igła jest na początku albo na końcu kolumny.
-    let forward = if underlay && width > 2.0 {
+    // Każdy podkład wraca na początek kolumny, a ściegi kryjące idą do przodu i kończą się na jej końcu
+    // (jak w Ink/Stitch — czcionki łączą kolejny element właśnie tam).
+    let mid: Vec<(f32, f32)> = rungs.iter().map(|&(a, b)| lerp(a, b, 0.5)).collect();
+    let entered = underlay;
+    if underlay && width > 2.0 {
         // krawędzie: tam wzdłuż jednej, z powrotem wzdłuż drugiej (kotwiczą brzegi)
         let ea: Vec<(f32, f32)> = rungs.iter().map(|&(a, b)| inset(a, b, 0.4, 0.25)).collect();
         let eb: Vec<(f32, f32)> = rungs.iter().rev().map(|&(a, b)| inset(b, a, 0.4, 0.25)).collect();
         running(&ea, 2.0, path);
         stitch_line(&eb, 2.0, path);
         if width > 4.5 {
-            // zygzak podkładu tam, satyna z powrotem
-            stitch_line(&zigzag_underlay(&rungs, 0.6, 2.0), 3.0, path);
-            false
-        } else {
-            true
+            // zygzak podkładu tam i z powrotem (krzyżujące się warstwy)
+            stitch_line(&zigzag_underlay(&rungs, 0.6, 2.0, 0), 3.0, path);
+            let back: Vec<Pair> = rungs.iter().rev().copied().collect();
+            stitch_line(&zigzag_underlay(&back, 0.6, 2.0, 1), 3.0, path);
         }
-    } else {
-        // środkiem tam, satyna z powrotem (podkład i zarazem dojście na koniec kolumny)
-        let mid: Vec<(f32, f32)> = rungs.iter().map(|&(a, b)| lerp(a, b, 0.5)).collect();
+    } else if underlay {
+        // środkiem tam i z powrotem
         running(&mid, 2.5, path);
-        false
-    };
-    let order: Vec<Pair> = if forward { rungs } else { rungs.into_iter().rev().collect() };
+        stitch_line(&mid.iter().rev().copied().collect::<Vec<_>>(), 2.5, path);
+    }
+    let order = rungs;
 
     // Ściegi kryjące: zygzak b→a, a→b, … z kompensacją ściągania na obu końcach.
     let mut last_full: [Option<(f32, f32)>; 2] = [None, None];
@@ -522,8 +604,9 @@ fn satin_pairs(dense: &[Pair], pull_comp: f32, underlay: bool, path: &mut PathBu
             prev_short[s] = false;
         }
         if k == 0 {
-            // pierwszy ścieg zaczyna się po przeciwnej stronie; dojście z końca podkładu krótkimi ściegami
-            stitch_line(&[(from.0 - u.0 * pull_comp, from.1 - u.1 * pull_comp)], 2.0, path);
+            // pierwszy ścieg zaczyna się po przeciwnej stronie; po podkładzie dojście krótkimi ściegami
+            let q = (from.0 - u.0 * pull_comp, from.1 - u.1 * pull_comp);
+            if entered { stitch_line(&[q], 2.0, path) } else { path.go(q.0, q.1) }
         }
         let start = path.pos().unwrap_or(from);
         let len = dist(start, p);
@@ -558,13 +641,13 @@ fn stitch_line(line: &[(f32, f32)], len: f32, path: &mut PathBuilder) {
 }
 
 /// Zygzak podkładu wewnątrz kolumny (odsunięty od brzegów o `ins`), szczyty co ~`step` mm wzdłuż.
-fn zigzag_underlay(rungs: &[Pair], ins: f32, step: f32) -> Vec<(f32, f32)> {
+fn zigzag_underlay(rungs: &[Pair], ins: f32, step: f32, phase: usize) -> Vec<(f32, f32)> {
     let every = ((step / 2.0 / SATIN_SPACING).round() as usize).max(1);
     let mut out: Vec<(f32, f32)> = rungs
         .iter()
         .step_by(every)
         .enumerate()
-        .map(|(i, &(a, b))| if i % 2 == 0 { inset(a, b, ins, 0.3) } else { inset(b, a, ins, 0.3) })
+        .map(|(i, &(a, b))| if (i + phase) % 2 == 0 { inset(a, b, ins, 0.3) } else { inset(b, a, ins, 0.3) })
         .collect();
     if let Some(&(a, b)) = rungs.last() {
         out.push(lerp(a, b, 0.5));

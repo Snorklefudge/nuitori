@@ -588,9 +588,9 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
             }
             _ => {
                 if obj.parts.is_empty() {
-                    stitch_one(obj, p, &mut path);
+                    stitch_covered(obj, p, &mut path);
                 } else {
-                    obj.parts.iter().for_each(|part| stitch_one(part, p, &mut path));
+                    obj.parts.iter().for_each(|part| stitch_covered(part, p, &mut path));
                 }
                 obj.stitch_cache = Some(Arc::new((key, path.pts[before..].to_vec())));
             }
@@ -599,6 +599,14 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
     }
     flush(&mut design, &mut path, current);
     design
+}
+
+/// Jak stitch_one; przejścia wewnątrz obrysu obiektu (który je zakryje) idą ściegami zamiast obcięcia.
+fn stitch_covered(obj: &Object, p: StitchParams, path: &mut PathBuilder) {
+    let fills = !matches!(obj.kind, Kind::Running | Kind::Cross) && (obj.kind == Kind::Satin || matches!(obj.geom, Geom::Region(_)));
+    path.cover = fills.then(|| obj.outline());
+    stitch_one(obj, p, path);
+    path.cover = None;
 }
 
 fn stitch_one(obj: &Object, p: StitchParams, path: &mut PathBuilder) {
@@ -640,7 +648,7 @@ fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathB
     let base = FillParams { angle_deg: angle, spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, ..Default::default() };
     let underlay = |m: &Mask, path: &mut PathBuilder| {
         if p.underlay {
-            let up = FillParams { angle_deg: angle + 90.0, spacing: 2.0, stitch_len: 3.0, ..Default::default() };
+            let up = FillParams { angle_deg: angle + 90.0, spacing: 2.0, stitch_len: 3.0, hidden: true, ..Default::default() };
             tatami(&m.eroded(0.5), up, path);
         }
     };
