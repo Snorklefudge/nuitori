@@ -559,6 +559,19 @@ mod tests {
         }
         let c1 = ((o.bbox.0 + o.bbox.2) / 2.0, (o.bbox.1 + o.bbox.3) / 2.0);
         assert!((c0.0 - c1.0).abs() < 0.01 && (c0.1 - c1.1).abs() < 0.01, "{c0:?} -> {c1:?}");
+        // Skala obiektu 2 × 1 w osiach napisu (obrócony o 90°: na ekranie rośnie wysokość), wysokość liter bez zmian.
+        let (bw, bh) = (o.bbox.2 - o.bbox.0, o.bbox.3 - o.bbox.1);
+        let size = o.vector.as_ref().unwrap().text.as_ref().unwrap().size;
+        o.vector.as_mut().unwrap().scale = Some([2.0, 1.0]);
+        assert!(o.rebuild());
+        let (bw2, bh2) = (o.bbox.2 - o.bbox.0, o.bbox.3 - o.bbox.1);
+        assert!((bh2 / bh - 2.0).abs() < 0.08 && (bw2 - bw).abs() < 0.5, "{bw}x{bh} -> {bw2}x{bh2}");
+        assert_eq!(o.vector.as_ref().unwrap().scale, Some([2.0, 1.0]));
+        assert_eq!(o.vector.as_ref().unwrap().text.as_ref().unwrap().size, size);
+        assert!(o.rebuild());
+        assert!(((o.bbox.3 - o.bbox.1) - bh2).abs() < 0.05);
+        o.vector.as_mut().unwrap().scale = None;
+        assert!(o.rebuild());
         let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, underlay: false };
         let d1 = stitch(std::slice::from_mut(&mut o), p);
         assert!(o.stitches > 50);

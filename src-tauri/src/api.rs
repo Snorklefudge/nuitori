@@ -935,7 +935,7 @@ pub async fn set_text(state: tauri::State<'_, AppState>, params: Params, index: 
     let mut spec = spec;
     // Obrót i skala przechodzą na nowy kształt (też przy zmianie czcionki zwykła ↔ haftu).
     let (rot, scale) = match &o.vector {
-        Some(v) if o.lettering() => (-v.text.as_ref().map_or(0.0, |t| t.angle), None),
+        Some(v) if o.lettering() => (-v.text.as_ref().map_or(0.0, |t| t.angle), v.scale),
         Some(v) => (v.rot, v.scale),
         None => (0.0, None),
     };
@@ -944,6 +944,7 @@ pub async fn set_text(state: tauri::State<'_, AppState>, params: Params, index: 
         let mut v = o.vector.clone().filter(|_| o.lettering()).unwrap_or_else(|| stitch_engine::objects::Vector {
             pts: vec![[cx, cy]; 4], widths: vec![], closed: true, smooth: false, handles: vec![[0.0; 4]; 4], types: vec![[1, 1]; 4], rail: None, subs: vec![], text: None, ..Default::default() });
         spec.angle = (-rot).rem_euclid(360.0);
+        v.scale = scale;
         v.text = Some(spec.clone());
         v
     } else {
@@ -1094,17 +1095,17 @@ pub async fn set_vector(state: tauri::State<'_, AppState>, params: Params, index
     if vector.text.is_none() {
         vector.text = text;
     }
-    // Napis czcionką haftu: skalowanie ramki zmienia wysokość liter, obrót — kąt napisu.
+    // Napis czcionką haftu: skalowanie ramki = skala obiektu (w osiach napisu), obrót = kąt napisu.
     if o.lettering() {
-        if let (Some((_, h0, a0)), Some((_, h1, a1)), Some(spec)) =
-            (o.vector.as_ref().and_then(objects::frame_metrics), objects::frame_metrics(&vector), vector.text.as_mut())
-        {
-            if h0 > 0.01 && h1 > 0.01 {
-                let k = h1 / h0;
-                spec.size = (spec.size * k).clamp(1.0, 300.0);
-                spec.spacing *= k;
+        let old_scale = o.vector.as_ref().and_then(|v| v.scale).unwrap_or([1.0, 1.0]);
+        if let (Some((w0, h0, a0)), Some((w1, h1, a1))) = (o.vector.as_ref().and_then(objects::frame_metrics), objects::frame_metrics(&vector)) {
+            let k = |n: f32, d: f32| if d > 0.01 && n > 0.01 { n / d } else { 1.0 };
+            let r4 = |x: f32| (x * 10_000.0).round() / 10_000.0;
+            let s = [r4(old_scale[0] * k(w1, w0)), r4(old_scale[1] * k(h1, h0))];
+            vector.scale = Some(s).filter(|s| (s[0] - 1.0).abs() > 1e-4 || (s[1] - 1.0).abs() > 1e-4);
+            if let Some(spec) = vector.text.as_mut() {
+                spec.angle = (spec.angle + a1 - a0).rem_euclid(360.0);
             }
-            spec.angle = (spec.angle + a1 - a0).rem_euclid(360.0);
         }
     }
     let old = o.vector.replace(vector);

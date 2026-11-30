@@ -36,12 +36,16 @@ const PL_BACK_RE: [RegExp, string][] = [
 ];
 
 const EN = {
-  "G / R / S — przesuń, obróć, skaluj (wysokość liter)": "G / R / S — move, rotate, scale (letter height)",
+  "G / R / S — przesuń, obróć, skaluj": "G / R / S — move, rotate, scale",
   "Dodano napis — tekst, czcionkę i wysokość zmienisz w panelu Obiekt · G R S przesuwa, obraca, skaluje": "Text added — change text, font and height in the Object panel · G R S move, rotate, scale",
   Pomoc: "Help", "Zgłoś problem…": "Report a problem…", "Strona projektu": "Project website", Widok: "View", Element: "Item",
   "Pasek narzędzi": "Toolbar", "Panel boczny": "Sidebar", "Położenie": "Location", Wymiary: "Dimensions", "Nic nie zaznaczono": "Nothing selected",
   Nakładki: "Overlays", Wzór: "Design",
-  Transformacja: "Transform", Obrót: "Rotation", "Kolory czcionki": "Font colors",
+  Transformacja: "Transform", Obrót: "Rotation",
+  "Przywróć domyślną wartość": "Reset to Default Value", "Przywróć wszystkie w grupie": "Reset All to Default Values",
+  "Kopiuj wartość": "Copy Value", "Wklej wartość": "Paste Value", "Wyczyść położenie (środek tamborka)": "Clear location (hoop center)",
+  "Wyczyść obrót": "Clear Rotation", "Wyczyść skalę": "Clear Scale", "Wyczyść położenie": "Clear Location",
+  "ściegów": "stitches", Duplikuj: "Duplicate", Kopiuj: "Copy", Wklej: "Paste", Ukryj: "Hide", Usuń: "Delete", "Edycja punktów": "Edit Points", "Kolory czcionki": "Font colors",
   "Napis czcionką haftu jest zawsze edytowalny w panelu Obiekt (tekst, czcionka, wysokość) — punktów się nie edytuje": "Embroidery-font text stays editable in the Object panel (text, font, height); it has no editable points",
   "Czcionka haftu: gotowe satyny liter, generowane od nowa po każdej zmianie.": "Embroidery font: ready-made satin letters, regenerated after every change.",
   "kliknij na tamborku · wysokość = wielkie litery": "click on the hoop · height = capital letters",

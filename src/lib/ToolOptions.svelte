@@ -87,7 +87,7 @@
     <span class="mode">Object Mode</span>
     <span class="dim">{tb(obj!.name)}</span>
     {#if editObj.vector.text?.font.startsWith("✿ ")}
-      <span class="dim">{t("G / R / S — przesuń, obróć, skaluj (wysokość liter)")}</span>
+      <span class="dim">{t("G / R / S — przesuń, obróć, skaluj")}</span>
     {:else}
       <button class="flat" onclick={toggleEditMode} title="Tab">{t("Edytuj punkty (Tab)")}</button>
     {/if}

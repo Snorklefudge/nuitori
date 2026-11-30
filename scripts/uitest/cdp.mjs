@@ -19,7 +19,6 @@ export async function launch(file) {
   file = file?.split(String.fromCharCode(92)).join("/"); // ukośniki wsteczne giną w cytowaniu PowerShella
   // Osobne APPDATA / LOCALAPPDATA: test nie rusza ustawień ani localStorage użytkownika (czcionki Ink/Stitch przez junction).
   // Osobne APPDATA: test nie zmienia ustawień użytkownika (czcionki Ink/Stitch przez junction).
-  // Uwaga: localStorage interfejsu (panel N, pasek narzędzi) jest wspólny z normalną aplikacją.
   const env = join(OUT, "env");
   mkdirSync(join(env, "roaming"), { recursive: true });
   mkdirSync(join(env, "local"), { recursive: true });
@@ -27,6 +26,8 @@ export async function launch(file) {
   if (existsSync(ink) && !existsSync(join(env, "roaming", "inkscape"))) symlinkSync(ink, join(env, "roaming", "inkscape"), "junction");
   const cmd = "$env:APPDATA='" + env + "\\roaming'; $env:LOCALAPPDATA='" + env + "\\local'; " +
     "$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=" + PORT + "'; " +
+    // własny folder WebView2: działa obok otwartej aplikacji użytkownika i nie rusza jej localStorage
+    "$env:WEBVIEW2_USER_DATA_FOLDER='" + env + "\wv2'; " +
     "(Start-Process -PassThru -WindowStyle Minimized '" + EXE + "'" + (file ? " -ArgumentList '" + file + "'" : "") + ").Id";
   const pid = +execFileSync("powershell", ["-NoProfile", "-Command", cmd]).toString().trim();
   let target;

@@ -6,6 +6,7 @@
   import Icon from "./lib/Icon.svelte";
   import Viewport from "./lib/Viewport.svelte";
   import ContextMenu from "./lib/ContextMenu.svelte";
+  import * as X from "./lib/transform.ts";
   import Modal from "./lib/Modal.svelte";
   import TopBar from "./lib/TopBar.svelte";
   import Tools from "./lib/Tools.svelte";
@@ -421,6 +422,49 @@
     { label: t("Przełącz wolny / wyrównany"), fn: () => E()?.toggleFreeAligned(), dis: !ed?.count },
   ];
   const key1 = (id) => pretty(settings.ui?.keymap?.[id]?.[0] ?? "");
+
+  // Menu PPM pól liczbowych (NumField wysyła zdarzenie).
+  $effect(() => {
+    const f = (e: Event) => (ctxMenu = (e as CustomEvent).detail);
+    window.addEventListener("nui-menu", f);
+    return () => window.removeEventListener("nui-menu", f);
+  });
+
+  /// Alt+G / Alt+R / Alt+S (jak w Blenderze): położenie → środek tamborka, obrót → 0, skala → 1.
+  function clearXf(what: "loc" | "rot" | "scale") {
+    const o = obj, i = selected;
+    if (!o || i == null) return;
+    if (what === "loc") {
+      const [cx, cy] = [(o.bbox[0] + o.bbox[2]) / 2, (o.bbox[1] + o.bbox[3]) / 2];
+      if (Math.hypot(cx, cy) > 1e-6) moveObject(i, -cx, -cy);
+      return;
+    }
+    const v = o.vector && o.layer !== 0 ? (what === "rot" ? X.rotated(o.vector, 0) : X.scaled(o.vector, [1, 1])) : null;
+    if (v) setVector(i, v);
+  }
+
+  /// PPM w widoku: Edit Mode — menu punktów, Object Mode — menu obiektu (jak w Blenderze).
+  function rmbMenu(x, y) {
+    if (editMode) return pointMenu(x, y);
+    if (selected == null || !obj) return;
+    const canXf = !!obj.vector && obj.layer !== 0;
+    ctxMenu = {
+      x, y, title: t("Obiekt"),
+      items: [
+        { label: t("Duplikuj"), fn: () => run("duplicate"), key: key1("duplicate") },
+        { label: t("Kopiuj"), fn: () => run("copy"), key: key1("copy") },
+        { label: t("Wklej"), fn: () => run("paste"), key: key1("paste") },
+        null,
+        { label: t("Wyczyść położenie"), fn: () => clearXf("loc"), key: key1("clear_loc") },
+        { label: t("Wyczyść obrót"), fn: () => clearXf("rot"), key: key1("clear_rot"), dis: !canXf || !X.rotOf(obj.vector) },
+        { label: t("Wyczyść skalę"), fn: () => clearXf("scale"), key: key1("clear_scale"), dis: !canXf || X.scaleOf(obj.vector).every((s) => s === 1) },
+        null,
+        ...(canXf && !obj.vector!.text?.font.startsWith("✿ ") ? [{ label: t("Edycja punktów"), fn: () => toggleEditMode(), key: key1("edit_mode") }, null] : []),
+        { label: t("Ukryj"), fn: () => run("hide"), key: key1("hide") },
+        { label: t("Usuń"), fn: () => run("delete"), key: key1("delete") },
+      ],
+    };
+  }
   function pointMenu(x, y) {
     ctxMenu = {
       x, y, title: t("Punkty"),
@@ -619,6 +663,9 @@
       case "cyclic": return E()?.toggleCyclic();
       case "subdivide": return E()?.subdivide();
       case "reverse": return E()?.reverse();
+      case "clear_loc": return clearXf("loc");
+      case "clear_rot": return clearXf("rot");
+      case "clear_scale": return clearXf("scale");
       case "duplicate": return startGrab(true);
       case "copy": return copyObj();
       case "paste": return pasteObj();
@@ -822,7 +869,7 @@
         <Viewport bind:this={vp} {out} view={split && view === "original" ? "stitches" : view} {hoop} {fabric}
           sourceImage={source?.image} {selected} {oneToOne} onpick={pick} onsample={sample} {drawWidth} ondraw={addObject}
           shape={fillShape} ontext={addText} {density} blank={!!source?.blank} onmove={moveObject} onmoveimage={moveImage}
-          {editObj} {editMode} onvector={setVector} onedit={(st) => (ed = st)} oncontext={pointMenu}
+          {editObj} {editMode} onvector={setVector} onedit={(st) => (ed = st)} oncontext={rmbMenu}
           nav={settings.ui ?? {}} onhover={() => (hoverOrig = false)} onhint={(h) => (hintMain = h)} toolbarW={showToolbar && !(split && source?.image) ? 52 : 0}
           {tool} {selImage} onwand={(fx, fy, m) => doSelect("wand", [[fx, fy]], m)} onlasso={(pts, m) => doSelect("lasso", pts, m)}
             brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} />

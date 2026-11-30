@@ -63,7 +63,10 @@ export const ACTIONS = [
   { id: "grab", label: t("Przesuń (obiekt / zaznaczone punkty)"), keys: ["G"] },
   { id: "rotate", label: t("Obróć (obiekt / punkty; jeden punkt — uchwyty)"), keys: ["R"] },
   { id: "scale", label: t("Skaluj (satyna w Edit Mode: szerokość punktów)"), keys: ["S"] },
-  { id: "width", label: t("Skaluj punkty satyny (zamiast szerokości)"), keys: ["Alt+S"] },
+  { id: "width", label: t("Skaluj punkty satyny (zamiast szerokości)"), keys: ["Alt+S"], ctx: "edit" },
+  { id: "clear_loc", label: t("Wyczyść położenie (środek tamborka)"), keys: ["Alt+G"] },
+  { id: "clear_rot", label: t("Wyczyść obrót"), keys: ["Alt+R"] },
+  { id: "clear_scale", label: t("Wyczyść skalę"), keys: ["Alt+S"] },
   // Edit Mode — te same klawisze co gdzie indziej, ale tylko podczas edycji punktów (mają pierwszeństwo).
   { id: "pt_all", label: t("Edit: zaznacz wszystkie punkty"), keys: ["A"], ctx: "edit" },
   { id: "pt_none", label: t("Edit: odznacz punkty"), keys: ["Alt+A"], ctx: "edit" },

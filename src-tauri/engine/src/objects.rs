@@ -379,16 +379,24 @@ impl Object {
         // Środek obrysu dokładnie w (cx, cy) — każde przebudowanie (tekst, kolory, wysokość) zostawia napis w miejscu.
         let (dx, dy) = (cx - (b.0 + b.2) / 2.0, cy - (b.1 + b.3) / 2.0);
         parts.iter_mut().for_each(|p| p.translate(dx, dy));
-        let (w, h, mx, my) = (b.2 - b.0, b.3 - b.1, cx, cy);
-        if spec.angle != 0.0 {
+        // Skala obiektu (jak w Blenderze: osobno od wysokości liter), potem obrót napisu.
+        let [sx, sy] = v.scale.unwrap_or([1.0, 1.0]);
+        let (w, h, mx, my) = ((b.2 - b.0) * sx.abs(), (b.3 - b.1) * sy.abs(), cx, cy);
+        if spec.angle != 0.0 || sx != 1.0 || sy != 1.0 {
+            let (sn, cs) = spec.angle.to_radians().sin_cos();
+            let m = [cs * sx, -sn * sy, sn * sx, cs * sy]; // R · S
+            let wk = (sx * sy).abs().sqrt(); // szerokość satyny z jednej linii
             for p in &mut parts {
-                if let Some(v) = &mut p.vector {
-                    v.rotate(mx, my, spec.angle);
+                if let Some(pv) = &mut p.vector {
+                    pv.linear(mx, my, m);
+                    pv.widths.iter_mut().for_each(|w| *w *= wk);
                 }
                 p.rebuild();
             }
         }
-        let frame = lettering_frame(spec, mx, my, w, h);
+        let scale = v.scale;
+        let mut frame = lettering_frame(spec, mx, my, w, h);
+        frame.scale = scale;
         let corners: Vec<(f32, f32)> = frame.pts.iter().map(|p| (p[0], p[1])).collect();
         self.vector = Some(frame);
         let (m, bb) = polygon_mask(&corners).ok_or("text too small")?;

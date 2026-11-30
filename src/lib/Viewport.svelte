@@ -396,11 +396,13 @@
 
     // Zaznaczony obiekt.
     const o = selected != null ? out?.objects?.[selected] : null;
-    if (o && !(edOn && ed.xf && !editMode)) {
-      // Ramka w osiach obiektu (obrócona razem z nim), odsunięta o 2 px na zewnątrz.
+    if (o) {
+      // Ramka w osiach obiektu (obrócona razem z nim), odsunięta o 2 px na zewnątrz; w trakcie G / R / S / pola N — w nowym położeniu.
       const box = C.objectBox(o, (out?.flat ?? []).filter((f) => f.obj === selected).flatMap((f) => f.rings));
+      const pm = panelPrev?.m ?? (edOn && ed.xf && !editMode ? affineOf(ed.xf.v0.pts, ed.xf.v.pts) : null);
       if (box) {
-        const cs = box.corners.map(([x, y]) => [tx + x * scale, ty + y * scale]);
+        const at = ([x, y]: number[]) => (pm ? [pm[0] * x + pm[2] * y + pm[4], pm[1] * x + pm[3] * y + pm[5]] : [x, y]);
+        const cs = box.corners.map(at).map(([x, y]) => [tx + x * scale, ty + y * scale]);
         const mx = cs.reduce((a, p) => a + p[0] / 4, 0), my = cs.reduce((a, p) => a + p[1] / 4, 0);
         const pad = cs.map(([x, y]) => { const d = Math.hypot(x - mx, y - my) || 1; return [x + ((x - mx) / d) * 2.8, y + ((y - my) / d) * 2.8]; });
         const poly = () => { ctx.beginPath(); pad.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke(); };
@@ -414,16 +416,18 @@
       }
     }
 
-    // G / R / S całego obiektu: podgląd prawdziwego kształtu (litery, wypełnienie) w nowym położeniu.
-    if (edOn && ed.xf && !editMode) {
-      const m = affineOf(ed.xf.v0.pts, ed.xf.v.pts);
+    // G / R / S całego obiektu albo pole panelu N: podgląd prawdziwego kształtu (litery, wypełnienie) w nowym położeniu.
+    const xfm = panelPrev?.m ?? (edOn && ed.xf && !editMode ? affineOf(ed.xf.v0.pts, ed.xf.v.pts) : null);
+    const xfIndex = panelPrev?.index ?? ed.index;
+    {
+      const m = xfm;
       if (m) {
         ctx.save();
         ctx.translate(tx, ty);
         ctx.scale(scale, scale);
         ctx.transform(...m);
         ctx.globalAlpha = 0.85;
-        for (const f of flatPaths) if (f.obj === ed.index) {
+        for (const f of flatPaths) if (f.obj === xfIndex) {
           ctx.fillStyle = f.fill;
           ctx.fill(f.p, f.rule);
         }
@@ -795,23 +799,22 @@
     return edOn ? ed : undefined;
   }
 
-  /// Podgląd zmiany z panelu N (przeciąganie pola): obiekt narysowany w nowym kształcie, bez liczenia ściegów.
+  /// Podgląd zmiany z panelu N (przeciąganie pola), przy każdym narzędziu: obiekt w nowym kształcie, bez liczenia ściegów.
   /// null = koniec podglądu. Po zatwierdzeniu podgląd znika, gdy przyjdzie nowy wynik z backendu.
+  let panelPrev: { index: number; m: [number, number, number, number, number, number] } | null = null;
   export function preview(v) {
-    if (!edOn || editMode || (ed.xf && !ed.xf.panel)) return;
-    if (v) ed.xf = { type: "grab", panel: true, keys: [], pivot: [0, 0], start: [0, 0], axis: null, num: "", v0: ed.xf?.v0 ?? C.clone(ed.v), v, revert: ed.xf?.revert ?? ed.v };
-    else if (ed.xf?.panel) {
-      ed.v = ed.xf.revert;
-      ed.xf = null;
-    }
+    const o = selected != null ? out?.objects?.[selected] : null;
+    // v = nowy kształt wektorowy albo { translate: [dx, dy] } (obiekty bez wektora: samo przesunięcie)
+    const m = v?.translate ? ([1, 0, 0, 1, v.translate[0], v.translate[1]] as [number, number, number, number, number, number])
+      : v && o?.vector ? affineOf(o.vector.pts, v.pts) : null;
+    panelPrev = m ? { index: selected!, m } : null;
     draw();
   }
   $effect(() => {
     void out;
     untrack(() => {
-      if (!ed.xf?.panel) return;
-      ed.xf = null;
-      ed.attach(edOn ? editObj!.index : null, edOn ? editObj!.vector : null, editMode ? "edit" : "object");
+      if (!panelPrev) return;
+      panelPrev = null;
       draw();
     });
   });
@@ -873,7 +876,7 @@
         : isDraw ? t("Klik = punkt · przeciągnij = łuk · Enter, dwuklik lub PPM kończy · Backspace cofa punkt · Esc anuluje")
         : !isOrig && tool === "text" ? t("Kliknij na tamborku, żeby wstawić tekst")
         : edOn && editMode ? t("Edit Mode · klik / Shift+klik zaznacza · przeciągnij po pustym = prostokąt · G R S · Alt+S szerokość · E wyciągnij · Ctrl+klik dodaje · V uchwyty · PPM menu · Tab wyjście")
-        : edOn ? (editObj?.vector.text?.font.startsWith("✿ ") ? t("G / R / S — przesuń, obróć, skaluj (wysokość liter)") : t("Tab — edycja punktów · G / R / S — cały kształt"))
+        : edOn ? (editObj?.vector.text?.font.startsWith("✿ ") ? t("G / R / S — przesuń, obróć, skaluj") : t("Tab — edycja punktów · G / R / S — cały kształt"))
         : "")
       : sourceImage || blank
         ? (tool === "wand" ? t("Różdżka: kliknij obszar · Shift dodaj · Alt odejmij")
@@ -899,7 +902,7 @@
 
 <div class="vp" bind:this={wrap} onpointerenter={() => { inside = true; onhover?.(); }} onpointerleave={() => { inside = false; hoverPt = null; draw(); }} role="presentation">
   <canvas bind:this={canvas} style="width:{w}px;height:{h}px" onwheel={wheel} onpointerdown={down} onpointermove={move}
-    onpointerup={up} oncontextmenu={(e) => { e.preventDefault(); if (!noCtx && edOn && editMode && !ed.busy) oncontext?.(e.clientX, e.clientY); noCtx = false; }} class:pick={(isOrig && tool !== "pick") || isDraw} class:brush={isOrig && tool === "eraser"}
+    onpointerup={up} oncontextmenu={(e) => { e.preventDefault(); if (!noCtx && !isOrig && !(edOn && ed.busy)) oncontext?.(e.clientX, e.clientY); noCtx = false; }} class:pick={(isOrig && tool !== "pick") || isDraw} class:brush={isOrig && tool === "eraser"}
     class:editing={edOn && (editMode || !!edInfo)} class:texting={!isOrig && tool === "text"}
     class:panning={drag?.mode === "pan" && drag.moved}></canvas>
   <div class="overlay" style:left="{12 + toolbarW}px">

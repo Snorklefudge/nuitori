@@ -76,7 +76,7 @@ try {
   await pickFont("", "✿");
   log("font now:", await font());
   check("✿ font keeps rotation", near(await num("Rotation", "Z"), 30), String(await num("Rotation", "Z")));
-  check("✿ font hides scale", (await num("Scale", "X")) === null);
+  check("✿ font keeps scale", near(await num("Scale", "X"), 1.5, 0.001), String(await num("Scale", "X")));
   await p.shot(OUT + "/tr2.png");
 
   await setNum("Rotation", "Z", -45);
