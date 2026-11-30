@@ -455,7 +455,7 @@ fn output(core: &Core, p: &Params) -> Output {
                 } else if pt.kind != Move::Stitch {
                     cur.clear();
                 }
-                cur.extend([pt.x, pt.y]);
+                cur.extend([(pt.x * 100.0).round() / 100.0, (pt.y * 100.0).round() / 100.0]); // 0,01 mm: krótszy JSON
             }
             if cur.len() >= 4 {
                 runs.push(cur);

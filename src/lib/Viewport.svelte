@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { t, tb } from "./i18n.ts";
   // Płótno w milimetrach: tamborek z materiałem, ściegi rysowane wektorowo (ostre przy każdym zoomie).
   // Nawigacja jak w Blenderze: kółko = zoom, środkowy = przesuwanie, Ctrl+środkowy = zoom przeciąganiem.
@@ -395,16 +396,22 @@
 
     // Zaznaczony obiekt.
     const o = selected != null ? out?.objects?.[selected] : null;
-    if (o) {
-      const [x0, y0, x1, y1] = o.bbox;
-      const r: [number, number, number, number] = [tx + x0 * scale - 2, ty + y0 * scale - 2, (x1 - x0) * scale + 4, (y1 - y0) * scale + 4];
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = "#0009";
-      ctx.strokeRect(...r);
-      ctx.strokeStyle = "#ffa033";
-      ctx.setLineDash([5, 3]);
-      ctx.strokeRect(...r);
-      ctx.setLineDash([]);
+    if (o && !(edOn && ed.xf && !editMode)) {
+      // Ramka w osiach obiektu (obrócona razem z nim), odsunięta o 2 px na zewnątrz.
+      const box = C.objectBox(o, (out?.flat ?? []).filter((f) => f.obj === selected).flatMap((f) => f.rings));
+      if (box) {
+        const cs = box.corners.map(([x, y]) => [tx + x * scale, ty + y * scale]);
+        const mx = cs.reduce((a, p) => a + p[0] / 4, 0), my = cs.reduce((a, p) => a + p[1] / 4, 0);
+        const pad = cs.map(([x, y]) => { const d = Math.hypot(x - mx, y - my) || 1; return [x + ((x - mx) / d) * 2.8, y + ((y - my) / d) * 2.8]; });
+        const poly = () => { ctx.beginPath(); pad.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke(); };
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#0009";
+        poly();
+        ctx.strokeStyle = "#ffa033";
+        ctx.setLineDash([5, 3]);
+        poly();
+        ctx.setLineDash([]);
+      }
     }
 
     // G / R / S całego obiektu: podgląd prawdziwego kształtu (litery, wypełnienie) w nowym położeniu.
@@ -787,6 +794,27 @@
   export function editor(): CurveEditor | undefined {
     return edOn ? ed : undefined;
   }
+
+  /// Podgląd zmiany z panelu N (przeciąganie pola): obiekt narysowany w nowym kształcie, bez liczenia ściegów.
+  /// null = koniec podglądu. Po zatwierdzeniu podgląd znika, gdy przyjdzie nowy wynik z backendu.
+  export function preview(v) {
+    if (!edOn || editMode || (ed.xf && !ed.xf.panel)) return;
+    if (v) ed.xf = { type: "grab", panel: true, keys: [], pivot: [0, 0], start: [0, 0], axis: null, num: "", v0: ed.xf?.v0 ?? C.clone(ed.v), v, revert: ed.xf?.revert ?? ed.v };
+    else if (ed.xf?.panel) {
+      ed.v = ed.xf.revert;
+      ed.xf = null;
+    }
+    draw();
+  }
+  $effect(() => {
+    void out;
+    untrack(() => {
+      if (!ed.xf?.panel) return;
+      ed.xf = null;
+      ed.attach(edOn ? editObj!.index : null, edOn ? editObj!.vector : null, editMode ? "edit" : "object");
+      draw();
+    });
+  });
 
   /// G / R / S / Alt+S: Object Mode — cały kształt, Edit Mode — zaznaczone punkty.
   export function xf(type) {

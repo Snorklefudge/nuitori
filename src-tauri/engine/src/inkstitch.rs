@@ -71,7 +71,21 @@ pub fn list() -> Vec<(String, PathBuf)> {
         })
         .collect();
     out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    *dirs().lock().unwrap() = out.iter().cloned().collect();
     out
+}
+
+fn dirs() -> &'static Mutex<HashMap<String, PathBuf>> {
+    static DIRS: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    DIRS.get_or_init(Default::default)
+}
+
+/// Folder czcionki po nazwie — z pamięci; pełne skanowanie (setki dużych font.json) tylko, gdy nazwy tam nie ma.
+fn font_dir(name: &str) -> Option<PathBuf> {
+    if let Some(d) = dirs().lock().unwrap().get(name) {
+        return Some(d.clone());
+    }
+    list().into_iter().find(|(n, _)| n == name).map(|(_, d)| d)
 }
 
 /// SVG wariantu od lewej do prawej (`→.svg`), a gdy go brak — pierwszy SVG w folderze.
@@ -158,9 +172,10 @@ pub fn load(dir: &Path) -> Result<Font, String> {
         glyphs.insert(ch, Glyph { parts, colors: Vec::new(), min_x: l, width: r - l });
     }
 
-    let f = |k: &str| meta[k].as_f64().map(|v| v as f32 * unit);
+    // Odstępy z font.json są w px (jak w Ink/Stitch), niezależnie od viewBox pliku — tylko prowadnice są w jednostkach SVG.
+    let f = |k: &str| meta[k].as_f64().map(|v| v as f32);
     let map = |k: &str| -> HashMap<String, f32> {
-        meta[k].as_object().map_or_else(HashMap::new, |o| o.iter().filter_map(|(c, v)| Some((c.clone(), v.as_f64()? as f32 * unit))).collect())
+        meta[k].as_object().map_or_else(HashMap::new, |o| o.iter().filter_map(|(c, v)| Some((c.clone(), v.as_f64()? as f32))).collect())
     };
     let cap_px = caps.map(|c| baseline - c).filter(|h| *h > 0.0).unwrap_or_else(|| {
         let h = glyphs.get("H").or_else(|| glyphs.values().next());
@@ -537,6 +552,13 @@ mod tests {
         assert!(o.rebuild());
         assert!(((o.bbox.2 - o.bbox.0) - h).abs() < 0.5 && ((o.bbox.3 - o.bbox.1) - w).abs() < 0.5);
         assert!((crate::objects::frame_metrics(o.vector.as_ref().unwrap()).unwrap().2 - 90.0).abs() < 0.1);
+        // Kolejne przebudowania nie przesuwają napisu.
+        let c0 = ((o.bbox.0 + o.bbox.2) / 2.0, (o.bbox.1 + o.bbox.3) / 2.0);
+        for _ in 0..5 {
+            assert!(o.rebuild());
+        }
+        let c1 = ((o.bbox.0 + o.bbox.2) / 2.0, (o.bbox.1 + o.bbox.3) / 2.0);
+        assert!((c0.0 - c1.0).abs() < 0.01 && (c0.1 - c1.1).abs() < 0.01, "{c0:?} -> {c1:?}");
         let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, underlay: false };
         let d1 = stitch(std::slice::from_mut(&mut o), p);
         assert!(o.stitches > 50);
@@ -608,7 +630,7 @@ pub const PREFIX: &str = "✿ ";
 /// Czcionka haftu ma co najmniej dwa kolory (np. kwiaty i liście) — wtedy można szyć jej kolorami.
 pub fn multicolor(font: &str) -> bool {
     let name = font.strip_prefix(PREFIX).unwrap_or(font);
-    let Some((_, dir)) = list().into_iter().find(|(n, _)| n == name) else { return false };
+    let Some(dir) = font_dir(name) else { return false };
     let Ok(f) = cached(&dir) else { return false };
     let mut first: Option<[u8; 3]> = None;
     f.glyphs.values().flat_map(|g| g.colors.iter().flatten()).any(|c| *first.get_or_insert(*c) != *c)
@@ -618,7 +640,7 @@ pub fn multicolor(font: &str) -> bool {
 /// części pogrupowane kolorami (mniej zmian nici).
 pub fn text_objects(font: &str, text: &str, size: f32, spacing: f32, cx: f32, cy: f32, thread: &Thread, mono: bool) -> Result<Vec<Object>, String> {
     let name = font.strip_prefix(PREFIX).unwrap_or(font);
-    let (_, dir) = list().into_iter().find(|(n, _)| n == name).ok_or_else(|| format!("no Ink/Stitch font {name}"))?;
+    let dir = font_dir(name).ok_or_else(|| format!("no Ink/Stitch font {name}"))?;
     let f = cached(&dir)?;
     let parts = f.layout(text, size / (f.cap_px * PX_MM), spacing);
     // Kolory czcionki: tylko gdy ma ich co najmniej dwa (czarne / brak koloru = jedna nić użytkownika).

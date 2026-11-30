@@ -4,6 +4,24 @@ use stitch_engine::objects::{stitch, Object, Rail, StitchParams, Vector};
 use stitch_engine::render::render;
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if std::env::var("TIMING").is_ok() {
+        use stitch_engine::objects::TextSpec;
+        let th = stitch_engine::threads::polyneon().remove(3);
+        let spec = TextSpec { text: a[1].clone(), font: format!("✿ {}", a[0]), size: a[2].parse().unwrap(), bold: false, italic: false, spacing: 0.0, angle: 0.0, mono: false };
+        let p = StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true };
+        let _ = Object::new_lettering("w".into(), th.clone(), spec.clone(), 0.0, 0.0); // rozgrzanie (wczytanie czcionki)
+        for size in [20.0f32, 20.5, 21.0] {
+            let t0 = std::time::Instant::now();
+            let mut o = Object::new_lettering("t".into(), th.clone(), TextSpec { size, ..spec.clone() }, 0.0, 0.0).unwrap();
+            let t1 = t0.elapsed();
+            let d = stitch(std::slice::from_mut(&mut o), p);
+            let t2 = t0.elapsed();
+            let ol = o.outline().len();
+            let t3 = t0.elapsed();
+            eprintln!("size {size}: build {:?} stitch {:?} outline {:?} parts {} stitches {} rings {ol}", t1, t2 - t1, t3 - t2, o.parts.len(), d.stats().stitches);
+        }
+        return;
+    }
     let th = stitch_engine::threads::polyneon().remove(3);
     let mut objs: Vec<Object> = if a[0] == "shapes" {
         let line = |pts: Vec<[f32; 2]>, w: Vec<f32>| Vector { handles: vec![[0.0; 4]; pts.len()], pts, widths: w, smooth: true, ..Default::default() };

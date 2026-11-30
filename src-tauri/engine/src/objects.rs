@@ -337,9 +337,9 @@ impl Object {
                     }
                     (Geom::Region(m), _) => crate::shapes::trace_mask(m).map(|v| v.contours().iter().map(|c| ring(c)).collect()).unwrap_or_default(),
                 };
-                // 0,01 mm wystarczy do podglądu, a JSON wysyłany po każdej zmianie jest dużo krótszy.
+                // 0,01 mm i uproszczenie (0,02 mm) wystarczą do podglądu, a JSON wysyłany po każdej zmianie jest dużo krótszy.
                 let r2 = |v: f32| (v * 100.0).round() / 100.0;
-                Arc::new(rings.into_iter().map(|c| c.into_iter().map(|p| [r2(p[0]), r2(p[1])]).collect()).collect())
+                Arc::new(rings.into_iter().map(|c| simplify(&c, 0.02).into_iter().map(|p| [r2(p[0]), r2(p[1])]).collect()).collect())
             })
             .clone()
     }
@@ -375,9 +375,11 @@ impl Object {
             }
             self.thread = best.unwrap().0.clone();
         }
-        let _ = &mut parts;
         let b = parts.iter().map(|p| p.bbox).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).ok_or("no glyphs for this text / font")?;
-        let (w, h, mx, my) = (b.2 - b.0, b.3 - b.1, (b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
+        // Środek obrysu dokładnie w (cx, cy) — każde przebudowanie (tekst, kolory, wysokość) zostawia napis w miejscu.
+        let (dx, dy) = (cx - (b.0 + b.2) / 2.0, cy - (b.1 + b.3) / 2.0);
+        parts.iter_mut().for_each(|p| p.translate(dx, dy));
+        let (w, h, mx, my) = (b.2 - b.0, b.3 - b.1, cx, cy);
         if spec.angle != 0.0 {
             for p in &mut parts {
                 if let Some(v) = &mut p.vector {
@@ -792,11 +794,42 @@ pub fn flat_shapes(objects: &[Object]) -> Vec<FlatShape> {
         for s in list {
             let rings = s.outline();
             if !rings.is_empty() {
-                out.push(FlatShape { obj, rgb: o.thread.rgb, rings, nonzero: matches!(s.geom, Geom::Line { .. }) });
+                out.push(FlatShape { obj, rgb: s.thread.rgb, rings, nonzero: matches!(s.geom, Geom::Line { .. }) });
             }
         }
     }
     out
+}
+
+/// Douglas–Peucker: łamana uproszczona do odchyłki `tol` mm (końce zostają).
+fn simplify(pts: &[[f32; 2]], tol: f32) -> Vec<[f32; 2]> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let mut keep = vec![false; pts.len()];
+    let (first, last) = (0, pts.len() - 1);
+    keep[first] = true;
+    keep[last] = true;
+    let mut stack = vec![(first, last)];
+    while let Some((a, b)) = stack.pop() {
+        let (p, q) = (pts[a], pts[b]);
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let l = dx.hypot(dy);
+        let mut best = (0.0f32, 0usize);
+        for i in a + 1..b {
+            let r = pts[i];
+            let d = if l > 1e-9 { ((r[0] - p[0]) * dy - (r[1] - p[1]) * dx).abs() / l } else { (r[0] - p[0]).hypot(r[1] - p[1]) };
+            if d > best.0 {
+                best = (d, i);
+            }
+        }
+        if best.0 > tol {
+            keep[best.1] = true;
+            stack.push((a, best.1));
+            stack.push((best.1, b));
+        }
+    }
+    pts.iter().zip(keep).filter_map(|(p, k)| k.then_some(*p)).collect()
 }
 
 /// Pas wokół linii o szerokości w każdym punkcie → zamknięty kontur.

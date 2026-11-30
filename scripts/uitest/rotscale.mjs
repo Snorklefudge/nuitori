@@ -69,7 +69,7 @@ try {
   log("rot 30:", JSON.stringify(s1));
   check("rotation field = 30", near(s1.rot, 30, 0.01));
   check("location kept after rotate", near(s1.loc[0], s0.loc[0], 0.3) && near(s1.loc[1], s0.loc[1], 0.3), `${s1.loc} vs ${s0.loc}`);
-  check("bbox grew after rotate", s1.dims[0] > s0.dims[0] || s1.dims[1] > s0.dims[1], `${s1.dims}`);
+  check("dimensions stay in object axes after rotate", Math.abs(s1.dims[0] - s0.dims[0]) < 0.3 && Math.abs(s1.dims[1] - s0.dims[1]) < 0.3, `${s1.dims}`);
 
   await setField(2, 0);
   const s2 = await st();
@@ -90,14 +90,14 @@ try {
   const s4 = await st();
   log("R 90:", JSON.stringify(s4));
   check("R key updates rotation field", near(s4.rot, 90, 0.01), String(s4.rot));
-  check("after R 90 dims swap", near(s4.dims[0], s3.dims[1], 0.4) && near(s4.dims[1], s3.dims[0], 0.4), `${s4.dims} vs ${s3.dims}`);
+  check("after R 90 dims unchanged (object axes)", near(s4.dims[0], s3.dims[0], 0.4) && near(s4.dims[1], s3.dims[1], 0.4), `${s4.dims} vs ${s3.dims}`);
 
   // Skala Y w polu przy obrocie 90° — w osiach obiektu, więc rośnie szerokość na ekranie.
   await setField(4, 1.5);
   const s5 = await st();
   log("scale y 1.5 @90:", JSON.stringify(s5));
   check("scale Y = 1.5", near(s5.scale[1], 1.5, 0.001));
-  check("local Y scale → screen X grows", near(s5.dims[0] / s4.dims[0], 1.5, 0.06) && near(s5.dims[1], s4.dims[1], 0.4), `${s5.dims} vs ${s4.dims}`);
+  check("scale Y grows local Y dimension", near(s5.dims[1] / s4.dims[1], 1.5, 0.06) && near(s5.dims[0], s4.dims[0], 0.4), `${s5.dims} vs ${s4.dims}`);
 
   // S 0.5 w widoku — skala jednolita.
   await p.move(700, 500);
@@ -125,7 +125,20 @@ try {
   const s9 = await st();
   check("typed 22.5° kept", near(s9.rot, 22.5, 0.01), String(s9.rot));
 
-  // Edit Mode: przesunięcie punktów nie zmienia obrotu / skali obiektu.
+  // Podgląd na żywo: przeciąganie pola obrotu nie wysyła nic do backendu, puszczenie — jeden zapis.
+  await p.eval(`window.__pumpLog = []`);
+  const rxy = await p.eval(`(() => { const e = document.querySelectorAll(".sb .num")[2]; const r = e.getBoundingClientRect(); return [r.x + 30, r.y + r.height / 2]; })()`);
+  await p.mouse("mouseMoved", ...rxy); p._down = true; await p.mouse("mousePressed", ...rxy);
+  for (let i = 1; i <= 20; i++) await p.mouse("mouseMoved", rxy[0] + i * 2, rxy[1]);
+  const during = await p.eval(`window.__pumpLog.filter(e => e[0] === "vec").length`);
+  const fieldDuring = (await st()).rot;
+  await p.shot(OUT + "/live.png");
+  p._down = false; await p.mouse("mouseReleased", rxy[0] + 40, rxy[1]);
+  await sleep(1500);
+  const after = await p.eval(`window.__pumpLog.filter(e => e[0] === "vec").length`);
+  check("live drag: no backend calls while dragging", during === 0, String(during));
+  check("live drag: one commit on release", after === 1, String(after));
+  check("live drag: value applied", near((await st()).rot, fieldDuring, 0.05), `${(await st()).rot} vs ${fieldDuring}`);
   await p.shot(OUT + "/rotscale.png");
 } catch (e) {
   fails++;

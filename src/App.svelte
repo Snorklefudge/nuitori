@@ -132,9 +132,12 @@
     if (running) return;
     running = busy = true;
     while (queue.length) {
-      const { fn } = queue.shift()!;
+      const { key, fn } = queue.shift()!;
       try {
+        const t0 = performance.now();
         const r = await fn();
+        const pl = (window as any).__pumpLog; // pomiary scripts/uitest
+        if (pl) pl.push([key.split(":")[0], performance.now() - t0], ...(r ? Object.entries(r).map(([k, v]) => ["size." + k, JSON.stringify(v ?? null).length / 1000]) : []));
         if (r) {
           out = r;
           aspect = r.aspect;
@@ -830,7 +833,7 @@
           <button class="gz txt" onclick={() => vp?.actual()} title={t("Skala 1:1")}>1:1</button>
         </div>
         <Sidebar bind:open={sidebar} bind:tab={sidebarTab} bind:width={sidebarW} {obj} {selected} {hoop} {out} bind:split bind:showDensity bind:fabric
-          canSplit={!!source?.image} {moveObject} {setVector} fit={() => vp?.fit()} actual={() => vp?.actual()} />
+          canSplit={!!source?.image} {moveObject} {setVector} preview={(v) => vp?.preview(v)} fit={() => vp?.fit()} actual={() => vp?.actual()} />
       </div>
     </section>
 

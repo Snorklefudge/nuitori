@@ -398,6 +398,30 @@ export const normDeg = (a: number) => {
   return +(r > 180 ? r - 360 : r).toFixed(2);
 };
 
+/// Ramka obiektu w jego własnych osiach (obiekt obrócony o `rot` °, przeciwnie do wskazówek, Y w dół):
+/// narożniki w mm (lewy-górny, prawy-górny, prawy-dolny, lewy-dolny przed obrotem) i wymiary w tych osiach.
+/// Napis czcionką haftu: gotowa ramka z `vector.pts`. null = brak punktów.
+export function objectBox(o: { vector: any; bbox: number[]; obj?: number }, rings: number[][][]) {
+  const v = o.vector;
+  if (v?.text?.font?.startsWith("✿ ") && v.pts?.length === 4) {
+    const [p0, p1, , p3] = v.pts;
+    return { corners: v.pts.map((p) => [p[0], p[1]]), w: Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), h: Math.hypot(p3[0] - p0[0], p3[1] - p0[1]) };
+  }
+  const rot = v?.rot ?? 0;
+  const [b0, b1, b2, b3] = o.bbox;
+  if (!rot || !rings.length) return { corners: [[b0, b1], [b2, b1], [b2, b3], [b0, b3]], w: b2 - b0, h: b3 - b1 };
+  const a = (rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  let [u0, v0, u1, v1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rings)
+    for (const [x, y] of r) {
+      const u = x * c - y * s, w = x * s + y * c;
+      (u0 = Math.min(u0, u)), (u1 = Math.max(u1, u)), (v0 = Math.min(v0, w)), (v1 = Math.max(v1, w));
+    }
+  if (!(u0 <= u1)) return null;
+  const back = ([u, w]: number[]) => [u * c + w * s, -u * s + w * c];
+  return { corners: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(back), w: u1 - u0, h: v1 - v0 };
+}
+
 /// Przekształcenie liniowe całego kształtu wokół `pivot`: x' = m0·x + m1·y, y' = m2·x + m3·y.
 export function linearXf(v0, pivot: Pt, m: number[]) {
   const v = normalize(clone(v0));
