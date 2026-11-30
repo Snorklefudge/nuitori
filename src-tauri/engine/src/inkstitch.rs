@@ -21,8 +21,12 @@ pub enum Part {
     Fill(Vec<Poly>),
 }
 
+type Rgb = Option<[u8; 3]>;
+
 struct Glyph {
     parts: Vec<Part>,
+    /// Kolor każdej części z pliku czcionki (obrys satyny / ściegu, wypełnienie obszaru).
+    colors: Vec<Rgb>,
     /// Lewa krawędź litery (px), jak `glyph.min_x` w Ink/Stitch.
     min_x: f32,
     width: f32,
@@ -134,7 +138,7 @@ pub fn load(dir: &Path) -> Result<Font, String> {
     let vb_h = vb_h.filter(|h| *h > 0.0).unwrap_or(page_px);
     let unit = page_px / vb_h;
     let mut raw: HashMap<String, Vec<Part>> = HashMap::new();
-    collect(tree.root(), &info, f32::MAX, &mut raw);
+    collect(tree.root(), &info, f32::MAX, &mut raw, &mut HashMap::new());
     // Prowadnice w układzie Inkscape: oś Y w górę od dołu strony.
     let guide_px = |label: &str| guide(label).map(|y| (vb_h - y) * unit);
     // Bez prowadnicy linii bazowej: dół litery „H” (Ink/Stitch przyjąłby 0, czyli górę strony).
@@ -151,7 +155,7 @@ pub fn load(dir: &Path) -> Result<Font, String> {
         }
         // Do układu litery: x od lewej krawędzi, y od linii bazowej; px → mm dopiero przy składaniu.
         let parts = parts.into_iter().map(|p| map_part(p, |(x, y)| (x - l, y - baseline))).collect();
-        glyphs.insert(ch, Glyph { parts, min_x: l, width: r - l });
+        glyphs.insert(ch, Glyph { parts, colors: Vec::new(), min_x: l, width: r - l });
     }
 
     let f = |k: &str| meta[k].as_f64().map(|v| v as f32 * unit);
@@ -163,12 +167,14 @@ pub fn load(dir: &Path) -> Result<Font, String> {
         h.map_or(10.0, |g| -g.parts.iter().flat_map(part_points).map(|p| p.1).fold(0.0, f32::min))
     });
     // Drugi przebieg: szyny satyn z parami punktów co 1/40 wysokości wersalików.
-    let mut fine: HashMap<String, Vec<Part>> = HashMap::new();
-    collect(tree.root(), &info, cap_px / 40.0, &mut fine);
+    let (mut fine, mut fine_cols): (HashMap<String, Vec<Part>>, HashMap<String, Vec<Rgb>>) = (HashMap::new(), HashMap::new());
+    collect(tree.root(), &info, cap_px / 40.0, &mut fine, &mut fine_cols);
     for (ch, g) in glyphs.iter_mut() {
         if let Some(parts) = fine.remove(ch) {
             g.parts = parts.into_iter().map(|p| map_part(p, |(x, y)| (x - g.min_x, y - baseline))).collect();
+            g.colors = fine_cols.remove(ch).unwrap_or_default();
         }
+        g.colors.resize(g.parts.len(), None);
     }
     Ok(Font {
         name: meta["name"].as_str().unwrap_or("Ink/Stitch").to_owned(),
@@ -202,12 +208,17 @@ fn map_part(p: Part, f: impl Fn((f32, f32)) -> (f32, f32)) -> Part {
     }
 }
 
-fn collect(group: &usvg::Group, info: &HashMap<String, PathInfo>, step: f32, out: &mut HashMap<String, Vec<Part>>) {
+fn collect(group: &usvg::Group, info: &HashMap<String, PathInfo>, step: f32, out: &mut HashMap<String, Vec<Part>>, cols: &mut HashMap<String, Vec<Rgb>>) {
     for node in group.children() {
         match node {
-            usvg::Node::Group(g) => collect(g, info, step, out),
+            usvg::Node::Group(g) => collect(g, info, step, out, cols),
             usvg::Node::Path(path) => {
                 let Some(pi) = info.get(path.id()) else { continue };
+                let rgb = |p: &usvg::Paint| match p {
+                    usvg::Paint::Color(c) => Some([c.red, c.green, c.blue]),
+                    _ => None,
+                };
+                let color = if pi.satin || path.fill().is_none() { path.stroke().and_then(|s| rgb(s.paint())) } else { path.fill().and_then(|f| rgb(f.paint())) };
                 let ts = path.abs_transform();
                 let subs = flatten(path.data(), ts, &|x, y| (x, y));
                 let parts = out.entry(pi.glyph.clone()).or_default();
@@ -231,6 +242,8 @@ fn collect(group: &usvg::Group, info: &HashMap<String, PathInfo>, step: f32, out
                         parts.push(Part::Run(p));
                     }
                 }
+                let n = parts.len();
+                cols.entry(pi.glyph.clone()).or_default().resize(n, color);
             }
             _ => {}
         }
@@ -439,7 +452,7 @@ fn satin(paths: Vec<Poly>, reverse: &str, width: f32, step: f32) -> Option<Part>
 impl Font {
     /// Tekst → części w mm; (0, 0) = lewy koniec linii bazowej pierwszego wiersza.
     /// `scale` = mm na px czcionki, `spacing` = dodatkowy odstęp liter (mm).
-    pub fn layout(&self, text: &str, scale: f32, spacing: f32) -> Vec<(char, Part)> {
+    pub fn layout(&self, text: &str, scale: f32, spacing: f32) -> Vec<(char, Part, Rgb)> {
         let mut out = Vec::new();
         let sp = spacing / scale;
         for (line_no, line) in text.lines().enumerate() {
@@ -464,8 +477,8 @@ impl Font {
                         let kern = self.kerning.get(&format!("{l} {key}")).or_else(|| self.kerning.get(&format!("{l}{key}"))).copied().unwrap_or(0.0);
                         x += g.min_x - kern + sp;
                     }
-                    for p in &g.parts {
-                        out.push((ch, map_part(p.clone(), |(px, py)| ((x + px) * scale * PX_MM, (y + py) * scale * PX_MM))));
+                    for (p, c) in g.parts.iter().zip(&g.colors) {
+                        out.push((ch, map_part(p.clone(), |(px, py)| ((x + px) * scale * PX_MM, (y + py) * scale * PX_MM)), *c));
                     }
                     x += self.adv.get(&key).copied().or(self.adv_default).unwrap_or(g.width + g.min_x) - g.min_x;
                     last = Some(key);
@@ -509,7 +522,7 @@ mod tests {
         use crate::objects::{stitch, Object, StitchParams, TextSpec};
         let Some((name, _)) = list().into_iter().next() else { return };
         let th = crate::threads::Thread { code: "1".into(), name: "t".into(), rgb: [0, 0, 0] };
-        let spec = TextSpec { text: "Ab".into(), font: format!("{PREFIX}{name}"), size: 10.0, bold: false, italic: false, spacing: 0.0, angle: 0.0 };
+        let spec = TextSpec { text: "Ab".into(), font: format!("{PREFIX}{name}"), size: 10.0, bold: false, italic: false, spacing: 0.0, angle: 0.0, mono: false };
         let mut o = Object::new_lettering("t".into(), th, spec, 50.0, 40.0).unwrap();
         let w1 = o.bbox.2 - o.bbox.0;
         o.vector.as_mut().unwrap().text.as_mut().unwrap().text = "Abcd".into();
@@ -528,7 +541,7 @@ mod tests {
         let d1 = stitch(std::slice::from_mut(&mut o), p);
         assert!(o.stitches > 50);
         // Drugie przeliczenie z pamięci ściegów — identyczny wynik.
-        assert!(o.stitch_cache.is_some());
+        assert!(o.parts.iter().all(|q| q.stitch_cache.is_some()));
         let d2 = stitch(std::slice::from_mut(&mut o), p);
         let pts = |d: &crate::design::Design| d.blocks.iter().flat_map(|b| b.points.iter().map(|q| (q.x, q.y))).collect::<Vec<_>>();
         assert_eq!(pts(&d1), pts(&d2));
@@ -540,6 +553,22 @@ mod tests {
         assert!(back.lettering() && !back.parts.is_empty());
         assert_eq!(back.vector.as_ref().unwrap().text.as_ref().unwrap().angle, 90.0);
         assert!((back.bbox.2 - back.bbox.0 - (o.bbox.2 - o.bbox.0)).abs() < 0.5);
+    }
+
+    #[test]
+    fn multicolor_font_keeps_colors_grouped() {
+        use crate::objects::{stitch, Object, StitchParams, TextSpec};
+        let Some((name, _)) = list().into_iter().find(|(n, _)| n.contains("Abril")) else { return };
+        let th = crate::threads::Thread { code: "1".into(), name: "t".into(), rgb: [0, 0, 0] };
+        let spec = |mono| TextSpec { text: "Nu".into(), font: format!("{PREFIX}{name}"), size: 20.0, bold: false, italic: false, spacing: 0.0, angle: 0.0, mono };
+        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, underlay: false };
+        let mut o = Object::new_lettering("t".into(), th.clone(), spec(false), 0.0, 0.0).unwrap();
+        let d = stitch(std::slice::from_mut(&mut o), p);
+        let colors: std::collections::HashSet<_> = o.parts.iter().map(|q| q.thread.code.clone()).collect();
+        assert!(colors.len() >= 2, "kolory czcionki");
+        assert_eq!(d.blocks.len(), colors.len(), "jeden blok na kolor");
+        let mut m = Object::new_lettering("t".into(), th, spec(true), 0.0, 0.0).unwrap();
+        assert_eq!(stitch(std::slice::from_mut(&mut m), p).blocks.len(), 1);
     }
 
     #[test]
@@ -576,12 +605,41 @@ pub const PREFIX: &str = "✿ ";
 
 /// Tekst czcionką haftu → obiekty (satyny, ściegi proste, wypełnienia), środek w (cx, cy) mm.
 /// `size` = wysokość wersalików (mm), `spacing` = dodatkowy odstęp liter (mm).
-pub fn text_objects(font: &str, text: &str, size: f32, spacing: f32, cx: f32, cy: f32, thread: &Thread) -> Result<Vec<Object>, String> {
+/// Czcionka haftu ma co najmniej dwa kolory (np. kwiaty i liście) — wtedy można szyć jej kolorami.
+pub fn multicolor(font: &str) -> bool {
+    let name = font.strip_prefix(PREFIX).unwrap_or(font);
+    let Some((_, dir)) = list().into_iter().find(|(n, _)| n == name) else { return false };
+    let Ok(f) = cached(&dir) else { return false };
+    let mut first: Option<[u8; 3]> = None;
+    f.glyphs.values().flat_map(|g| g.colors.iter().flatten()).any(|c| *first.get_or_insert(*c) != *c)
+}
+
+/// `mono` = wszystko nicią `thread`; inaczej czcionka wielokolorowa szyje się swoimi kolorami (najbliższe nici Polyneon),
+/// części pogrupowane kolorami (mniej zmian nici).
+pub fn text_objects(font: &str, text: &str, size: f32, spacing: f32, cx: f32, cy: f32, thread: &Thread, mono: bool) -> Result<Vec<Object>, String> {
     let name = font.strip_prefix(PREFIX).unwrap_or(font);
     let (_, dir) = list().into_iter().find(|(n, _)| n == name).ok_or_else(|| format!("no Ink/Stitch font {name}"))?;
     let f = cached(&dir)?;
     let parts = f.layout(text, size / (f.cap_px * PX_MM), spacing);
-    let (x0, y0, x1, y1) = parts.iter().flat_map(|(_, p)| part_points(p)).fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)));
+    // Kolory czcionki: tylko gdy ma ich co najmniej dwa (czarne / brak koloru = jedna nić użytkownika).
+    let mut order: Vec<[u8; 3]> = Vec::new();
+    for c in parts.iter().filter_map(|p| p.2) {
+        if !order.contains(&c) {
+            order.push(c);
+        }
+    }
+    let multi = !mono && order.len() >= 2;
+    let palette = if multi { crate::threads::polyneon() } else { Vec::new() };
+    let thread_of = |c: Rgb| match c.filter(|_| multi) {
+        Some(c) => palette[crate::objects::nearest_thread(c, &palette)].clone(),
+        None => thread.clone(),
+    };
+    let mut parts = parts;
+    if multi {
+        // stabilnie: w obrębie koloru kolejność liter bez zmian
+        parts.sort_by_key(|p| p.2.and_then(|c| order.iter().position(|o| *o == c)).unwrap_or(0));
+    }
+    let (x0, y0, x1, y1) = parts.iter().flat_map(|(_, p, _)| part_points(p)).fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)));
     if x0 > x1 {
         return Err("no glyphs for this text / font".into());
     }
@@ -589,7 +647,7 @@ pub fn text_objects(font: &str, text: &str, size: f32, spacing: f32, cx: f32, cy
     let pts = |p: &Poly| p.iter().map(|&(x, y)| [x + dx, y + dy]).collect::<Vec<[f32; 2]>>();
     let straight = |n: usize| vec![[0.0f32; 4]; n];
     let mut out = Vec::new();
-    for (i, (ch, part)) in parts.iter().enumerate() {
+    for (i, (ch, part, color)) in parts.iter().enumerate() {
         let n = i + 1;
         let (label, v) = match part {
             Part::Satin(a, b) => ("satin", Vector { pts: pts(a), widths: vec![], closed: false, smooth: false, handles: straight(a.len()), types: vec![],
@@ -601,7 +659,7 @@ pub fn text_objects(font: &str, text: &str, size: f32, spacing: f32, cx: f32, cy
                 subs: c[1..].iter().map(|r| Rail { pts: pts(r), handles: straight(r.len()), types: vec![] }).collect(), text: None, ..Default::default() }),
             Part::Fill(_) => continue,
         };
-        out.extend(Object::from_vector(format!("{ch} {label} {n}"), thread.clone(), v));
+        out.extend(Object::from_vector(format!("{ch} {label} {n}"), thread_of(*color), v));
     }
     Ok(out)
 }

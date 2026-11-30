@@ -39,7 +39,7 @@ fn main() {
             Some(o)
         }).collect()
     } else {
-        stitch_engine::inkstitch::text_objects(&a[0], &a[1], a[2].parse().unwrap(), 0.0, 0.0, 0.0, &th).unwrap()
+        stitch_engine::inkstitch::text_objects(&a[0], &a[1], a[2].parse().unwrap(), 0.0, 0.0, 0.0, &th, false).unwrap()
     };
     if let Ok(k) = std::env::var("PART") {
         let ks: Vec<usize> = k.split(',').map(|x| x.parse().unwrap()).collect();

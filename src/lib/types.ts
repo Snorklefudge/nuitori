@@ -16,7 +16,7 @@ export interface Params {
 
 export interface Rail { pts: Pt[]; handles: Handles[]; types: HandleTypes[] }
 
-export interface TextSpec { text: string; font: string; size: number; bold: boolean; italic: boolean; spacing: number; angle?: number }
+export interface TextSpec { text: string; font: string; size: number; bold: boolean; italic: boolean; spacing: number; angle?: number; mono?: boolean }
 
 export interface Vector extends Rail {
   widths: number[]; closed: boolean; smooth: boolean;
@@ -28,7 +28,7 @@ export interface Vector extends Rail {
 export interface Obj {
   name: string; layer: number; vector: Vector | null; thread: Thread; visible: boolean;
   kind: string; kinds: string[]; angle: number; width: number | null; stitches: number;
-  bbox: [number, number, number, number];
+  bbox: [number, number, number, number]; multicolor?: boolean;
 }
 
 export interface Layer { id: number; name: string; visible: boolean; raster: boolean }

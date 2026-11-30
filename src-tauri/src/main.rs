@@ -63,7 +63,7 @@ fn main() {
         // nuitori --font "Emilio 20" "Tekst" wyjście.pes wysokość_mm  (czcionka haftu Ink/Stitch)
         [_, "--font", font, text, out, size] => {
             let t = threads::polyneon()[0].clone();
-            let mut objs = stitch_engine::inkstitch::text_objects(font, text, size.parse().unwrap(), 0.0, 0.0, 0.0, &t).expect("czcionka");
+            let mut objs = stitch_engine::inkstitch::text_objects(font, text, size.parse().unwrap(), 0.0, 0.0, 0.0, &t, false).expect("czcionka");
             export(&mut objs, out);
             return;
         }

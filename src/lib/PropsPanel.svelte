@@ -98,6 +98,9 @@
               <FontPicker value={ts.font} onchange={(f) => setText({ font: f })} /></div>
             <NumField label={t("Wysokość")} value={ts.size} min={3} max={150} step={0.5} decimals={1} unit=" mm" onchange={(v) => setText({ size: v })} />
             <NumField label={t("Odstęp liter")} value={ts.spacing ?? 0} min={-5} max={20} step={0.1} decimals={1} unit=" mm" onchange={(v) => setText({ spacing: v })} />
+            {#if obj.multicolor}
+              <Check checked={!ts.mono} label={t("Kolory czcionki")} onchange={(v) => setText({ mono: !v })} />
+            {/if}
             {#if !digi}<div class="row-inline">
               <button class="flat" class:on={ts.bold} onclick={() => setText({ bold: !ts.bold })}><b>B</b></button>
               <button class="flat" class:on={ts.italic} onclick={() => setText({ italic: !ts.italic })}><i>I</i></button>

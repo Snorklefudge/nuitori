@@ -65,6 +65,9 @@ pub struct TextSpec {
     /// Obrót napisu czcionką haftu, stopnie (zgodnie z ruchem wskazówek, oś Y w dół).
     #[serde(default)]
     pub angle: f32,
+    /// Czcionka haftu wielokolorowa szyta jedną nicią obiektu (zamiast kolorów z czcionki).
+    #[serde(default)]
+    pub mono: bool,
 }
 
 /// Druga szyna satyny (otwarta, tyle samo punktów co pierwsza — punkty o tym samym numerze tworzą szczebel).
@@ -360,8 +363,19 @@ impl Object {
         let v = self.vector.as_ref().unwrap();
         let spec = v.text.clone().unwrap();
         let (cx, cy) = crate::shapes::center(v).unwrap_or((0.0, 0.0));
-        let parts = crate::inkstitch::text_objects(&spec.font, &spec.text, spec.size, spec.spacing, cx, cy, &self.thread)?;
-        let mut parts = parts;
+        let mut parts = crate::inkstitch::text_objects(&spec.font, &spec.text, spec.size, spec.spacing, cx, cy, &self.thread, spec.mono)?;
+        // Kolory czcionki: nić obiektu (lista, kolor w Outlinerze) = najczęstsza nić części.
+        if parts.iter().any(|p| p.thread != self.thread) {
+            let mut best: Option<(&Thread, usize)> = None;
+            for p in &parts {
+                let n = parts.iter().filter(|q| q.thread == p.thread).count();
+                if best.is_none_or(|b| n > b.1) {
+                    best = Some((&p.thread, n));
+                }
+            }
+            self.thread = best.unwrap().0.clone();
+        }
+        let _ = &mut parts;
         let b = parts.iter().map(|p| p.bbox).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).ok_or("no glyphs for this text / font")?;
         let (w, h, mx, my) = (b.2 - b.0, b.3 - b.1, (b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
         if spec.angle != 0.0 {
@@ -568,37 +582,48 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
         if !obj.shown() {
             continue;
         }
-        if current.as_ref() != Some(&obj.thread) {
-            flush(&mut design, &mut path, current.take());
-            current = Some(obj.thread.clone());
-        }
-        let before = path.pts.len();
-        let key = StitchKey {
-            entry: path.pos().map(|(x, y)| (x.to_bits(), y.to_bits())),
-            kind: obj.kind,
-            angle: obj.angle.to_bits(),
-            width: match obj.geom { Geom::Line { width, .. } => width.to_bits(), _ => 0 },
-            params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits()],
-            underlay: p.underlay,
+        // Obiekt złożony (napis czcionką haftu): każda część osobno — własna nić i własna pamięć ściegów.
+        let n = if obj.parts.is_empty() {
+            let th = obj.thread.clone();
+            stitch_unit(obj, &th, p, &mut path, &mut design, &mut current)
+        } else {
+            obj.parts.iter_mut().map(|part| {
+                let th = part.thread.clone();
+                stitch_unit(part, &th, p, &mut path, &mut design, &mut current)
+            }).sum()
         };
-        match &obj.stitch_cache {
-            Some(c) if c.0 == key => {
-                path.pts.extend_from_slice(&c.1);
-                path.set_pos(c.1.last().map(|q| (q.x, q.y)).or(path.pos()));
-            }
-            _ => {
-                if obj.parts.is_empty() {
-                    stitch_covered(obj, p, &mut path);
-                } else {
-                    obj.parts.iter().for_each(|part| stitch_covered(part, p, &mut path));
-                }
-                obj.stitch_cache = Some(Arc::new((key, path.pts[before..].to_vec())));
-            }
-        }
-        obj.stitches = path.pts[before..].iter().filter(|p| p.kind == crate::design::Move::Stitch).count();
+        obj.stitches = n;
     }
     flush(&mut design, &mut path, current);
     design
+}
+
+/// Jeden obiekt (albo część napisu) nicią `thread`; zwraca liczbę ściegów.
+fn stitch_unit(obj: &mut Object, thread: &Thread, p: StitchParams, path: &mut PathBuilder, design: &mut Design, current: &mut Option<Thread>) -> usize {
+    if current.as_ref() != Some(thread) {
+        flush(design, path, current.take());
+        *current = Some(thread.clone());
+    }
+    let before = path.pts.len();
+    let key = StitchKey {
+        entry: path.pos().map(|(x, y)| (x.to_bits(), y.to_bits())),
+        kind: obj.kind,
+        angle: obj.angle.to_bits(),
+        width: match obj.geom { Geom::Line { width, .. } => width.to_bits(), _ => 0 },
+        params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits()],
+        underlay: p.underlay,
+    };
+    match &obj.stitch_cache {
+        Some(c) if c.0 == key => {
+            path.pts.extend_from_slice(&c.1);
+            path.set_pos(c.1.last().map(|q| (q.x, q.y)).or(path.pos()));
+        }
+        _ => {
+            stitch_covered(obj, p, path);
+            obj.stitch_cache = Some(Arc::new((key, path.pts[before..].to_vec())));
+        }
+    }
+    path.pts[before..].iter().filter(|p| p.kind == crate::design::Move::Stitch).count()
 }
 
 /// Jak stitch_one; przejścia wewnątrz obrysu obiektu (który je zakryje) idą ściegami zamiast obcięcia.

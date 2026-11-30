@@ -307,6 +307,8 @@ pub struct ObjInfo {
     width: Option<f32>,
     stitches: usize,
     bbox: [f32; 4],
+    /// Napis czcionką haftu z kolorami (przełącznik „Kolory czcionki”).
+    multicolor: bool,
 }
 
 #[derive(Serialize)]
@@ -480,6 +482,7 @@ fn output(core: &Core, p: &Params) -> Output {
                     Geom::Region(_) => None,
                 },
                 stitches: o.stitches,
+                multicolor: o.lettering() && o.vector.as_ref().and_then(|v| v.text.as_ref()).is_some_and(|t| stitch_engine::inkstitch::multicolor(&t.font)),
                 bbox: [o.bbox.0, o.bbox.1, o.bbox.2, o.bbox.3],
             })
             .collect(),
@@ -718,6 +721,15 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
     }
     if let Some(t) = thread {
         o.thread = t;
+        // Napis w kolorach czcionki: wybór jednej nici = szyj całość tą nicią.
+        if o.lettering() && o.parts.iter().any(|q| q.thread != o.thread) {
+            if let Some(spec) = o.vector.as_mut().and_then(|v| v.text.as_mut()) {
+                spec.mono = true;
+            }
+        }
+        if o.lettering() {
+            o.rebuild();
+        }
     }
     if let Some(k) = patch.kind.as_deref().and_then(Kind::from_name) {
         if o.kinds().contains(&k) {
