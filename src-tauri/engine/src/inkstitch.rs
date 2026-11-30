@@ -280,6 +280,40 @@ fn intersects(a: &[(f32, f32)], b: &[(f32, f32)]) -> bool {
     b.windows(2).any(|w| cross_at(a, w[0], w[1]).is_some())
 }
 
+fn dst(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (b.0 - a.0).hypot(b.1 - a.1)
+}
+
+fn is_closed(p: &[(f32, f32)]) -> bool {
+    p.len() > 3 && dst(p[0], *p.last().unwrap()) <= 1e-3 * len(p).max(1.0)
+}
+
+/// Podwójne pole wielokąta ze znakiem (kierunek obiegu).
+fn area(p: &[(f32, f32)]) -> f32 {
+    p.windows(2).map(|w| w[0].0 * w[1].1 - w[1].0 * w[0].1).sum()
+}
+
+/// Zamknięta łamana zaczynająca się (i kończąca) w odległości `s` od dotychczasowego początku.
+fn reroot(p: &[(f32, f32)], s: f32) -> Poly {
+    let mut acc = 0.0;
+    let mut idx = p.len() - 2;
+    for (i, w) in p.windows(2).enumerate() {
+        let d = dst(w[0], w[1]);
+        if acc + d >= s {
+            idx = i;
+            break;
+        }
+        acc += d;
+    }
+    let q = at(p, s);
+    let mut out = vec![q];
+    out.extend_from_slice(&p[idx + 1..]);
+    out.extend_from_slice(&p[1..=idx]);
+    out.push(q);
+    out.dedup_by(|x, y| dst(*x, *y) < 1e-6);
+    out
+}
+
 /// Ścieżka satyny Ink/Stitch → szyny z parami punktów (wg szczebli). Jedna podścieżka = satyna o szerokości obrysu.
 fn satin(paths: Vec<Poly>, reverse: &str, width: f32, step: f32) -> Option<Part> {
     let paths: Vec<Poly> = paths.into_iter().filter(|p| p.len() > 1).collect();
@@ -305,6 +339,34 @@ fn satin(paths: Vec<Poly>, reverse: &str, width: f32, step: f32) -> Option<Part>
         }
     };
     let (mut a, mut b) = (paths[rails[0]].clone(), paths[rails[1]].clone());
+    let rungs: Vec<&Poly> = (0..n).filter(|i| !rails.contains(i)).map(|i| &paths[i]).collect();
+    // Zamknięte szyny (obwódka wokół dziury): obie pętle zaczynają się na pierwszym szczeblu i biegną w tę samą stronę,
+    // inaczej ściegi przechodzą w poprzek dziury (skręcona satyna).
+    let closed = is_closed(&a) && is_closed(&b);
+    if closed {
+        let cross = |r: &Poly, p: &Poly| r.windows(2).find_map(|w| cross_at(p, w[0], w[1]));
+        match rungs.first().and_then(|r| Some((cross(r, &a)?, cross(r, &b)?))) {
+            Some((sa, sb)) => {
+                a = reroot(&a, sa);
+                b = reroot(&b, sb);
+            }
+            None => {
+                let near = b.windows(2).scan(0.0f32, |acc, w| { let s = *acc; *acc += (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1); Some((s, w[0])) })
+                    .min_by(|x, y| dst(x.1, a[0]).total_cmp(&dst(y.1, a[0]))).map_or(0.0, |x| x.0);
+                b = reroot(&b, near);
+            }
+        }
+        // kierunek: drugi szczebel w podobnym ułamku długości obu pętli; bez niego — znak pola
+        let (la, lb) = (len(&a), len(&b));
+        let same = match rungs.get(1).and_then(|r| Some((cross(r, &a)?, cross(r, &b)?))) {
+            Some((sa, sb)) => (sa / la - sb / lb).abs() <= (sa / la - (1.0 - sb / lb)).abs(),
+            None => area(&a).signum() == area(&b).signum(),
+        };
+        if !same {
+            b.reverse();
+        }
+    }
+    let reverse = if closed { "none" } else { reverse };
     let (ra, rb) = match reverse {
         "first" => (true, false),
         "second" => (false, true),
@@ -330,7 +392,6 @@ fn satin(paths: Vec<Poly>, reverse: &str, width: f32, step: f32) -> Option<Part>
     if rb {
         b.reverse();
     }
-    let rungs: Vec<&Poly> = (0..n).filter(|i| !rails.contains(i)).map(|i| &paths[i]).collect();
 
     // Pary odległości (wzdłuż a, wzdłuż b) w miejscach szczebli; bez szczebli — węzły (gdy jest ich tyle samo) albo tylko końce.
     let (la, lb) = (len(&a), len(&b));
@@ -341,7 +402,12 @@ fn satin(paths: Vec<Poly>, reverse: &str, width: f32, step: f32) -> Option<Part>
     } else {
         for r in rungs {
             let (sa, sb) = (r.windows(2).find_map(|w| cross_at(&a, w[0], w[1])), r.windows(2).find_map(|w| cross_at(&b, w[0], w[1])));
+            // zamknięte szyny: szczebel na początku pętli (0 na jednej, pełna długość na drugiej) już jest parą (0, 0)
+            let edge = |s: f32, l: f32| s < 1e-3 * l || s > l * (1.0 - 1e-3);
             if let (Some(sa), Some(sb)) = (sa, sb) {
+                if closed && (edge(sa, la) || edge(sb, lb)) {
+                    continue;
+                }
                 pairs.push((sa, sb));
             }
         }
@@ -527,12 +593,12 @@ pub fn text_objects(font: &str, text: &str, size: f32, spacing: f32, cx: f32, cy
         let n = i + 1;
         let (label, v) = match part {
             Part::Satin(a, b) => ("satin", Vector { pts: pts(a), widths: vec![], closed: false, smooth: false, handles: straight(a.len()), types: vec![],
-                rail: Some(Rail { pts: pts(b), handles: straight(b.len()), types: vec![] }), subs: vec![], text: None }),
+                rail: Some(Rail { pts: pts(b), handles: straight(b.len()), types: vec![] }), subs: vec![], text: None, ..Default::default() }),
             Part::SatinLine(a, w) => ("satin", Vector { pts: pts(a), widths: vec![w * size / (f.cap_px * PX_MM) * PX_MM; a.len()], closed: false, smooth: false,
-                handles: straight(a.len()), types: vec![], rail: None, subs: vec![], text: None }),
-            Part::Run(a) => ("run", Vector { pts: pts(a), widths: vec![], closed: false, smooth: false, handles: straight(a.len()), types: vec![], rail: None, subs: vec![], text: None }),
+                handles: straight(a.len()), types: vec![], rail: None, subs: vec![], text: None, ..Default::default() }),
+            Part::Run(a) => ("run", Vector { pts: pts(a), widths: vec![], closed: false, smooth: false, handles: straight(a.len()), types: vec![], rail: None, subs: vec![], text: None, ..Default::default() }),
             Part::Fill(c) if !c.is_empty() => ("fill", Vector { pts: pts(&c[0]), widths: vec![], closed: true, smooth: false, handles: straight(c[0].len()), types: vec![], rail: None,
-                subs: c[1..].iter().map(|r| Rail { pts: pts(r), handles: straight(r.len()), types: vec![] }).collect(), text: None }),
+                subs: c[1..].iter().map(|r| Rail { pts: pts(r), handles: straight(r.len()), types: vec![] }).collect(), text: None, ..Default::default() }),
             Part::Fill(_) => continue,
         };
         out.extend(Object::from_vector(format!("{ch} {label} {n}"), thread.clone(), v));

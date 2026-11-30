@@ -15,8 +15,9 @@
 
   const fill = $derived(Math.max(0, Math.min(1, (value - min) / (max - min))) * 100);
 
-  function set(v) {
-    v = Math.max(min, Math.min(max, Math.round(v / step) * step));
+  // snap = false: wartość wpisana ręcznie — bez zaokrąglania do kroku (jak w Blenderze), tylko do `decimals`.
+  function set(v, snap = true) {
+    v = Math.max(min, Math.min(max, snap ? Math.round(v / step) * step : v));
     v = Number(v.toFixed(decimals));
     if (v !== value) {
       value = v;
@@ -53,7 +54,7 @@
   function commit() {
     if (!editing) return;
     const v = parseFloat(text.replace(",", "."));
-    if (!isNaN(v)) set(v);
+    if (!isNaN(v)) set(v, false);
     editing = false;
     oncommit?.(value);
   }

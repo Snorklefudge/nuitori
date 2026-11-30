@@ -278,6 +278,7 @@ export class CurveEditor {
   confirm() {
     const xf = this.xf;
     this.xf = null;
+    if (xf && this.mode === "object") C.trackXf(xf.v, xf.v0, xf);
     if (xf) this.done(xf.v);
   }
 

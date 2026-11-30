@@ -21,6 +21,8 @@ export interface TextSpec { text: string; font: string; size: number; bold: bool
 export interface Vector extends Rail {
   widths: number[]; closed: boolean; smooth: boolean;
   rail: Rail | null; subs: Rail[]; text: TextSpec | null;
+  /** Obrót (°, przeciwnie do wskazówek) i skala [x, y] obiektu — do panelu N; kształt już je zawiera. */
+  rot?: number; scale?: [number, number] | null;
 }
 
 export interface Obj {

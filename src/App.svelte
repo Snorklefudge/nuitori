@@ -830,7 +830,7 @@
           <button class="gz txt" onclick={() => vp?.actual()} title={t("Skala 1:1")}>1:1</button>
         </div>
         <Sidebar bind:open={sidebar} bind:tab={sidebarTab} bind:width={sidebarW} {obj} {selected} {hoop} {out} bind:split bind:showDensity bind:fabric
-          canSplit={!!source?.image} {moveObject} fit={() => vp?.fit()} actual={() => vp?.actual()} />
+          canSplit={!!source?.image} {moveObject} {setVector} fit={() => vp?.fit()} actual={() => vp?.actual()} />
       </div>
     </section>
 

@@ -4,12 +4,13 @@
   import Panel from "./Panel.svelte";
   import NumField from "./NumField.svelte";
   import Check from "./Check.svelte";
-  import type { Obj, Hoop, Output } from "./types.ts";
+  import * as C from "./curves.ts";
+  import type { Obj, Hoop, Output, Vector } from "./types.ts";
   let { open = $bindable(), tab = $bindable(), width = $bindable(), obj, selected, hoop, out, split = $bindable(), showDensity = $bindable(),
-    fabric = $bindable(), canSplit, moveObject, fit, actual }: {
+    fabric = $bindable(), canSplit, moveObject, setVector, fit, actual }: {
     open: boolean; tab: string; width: number; obj: Obj | null | undefined; selected: number | null; hoop: Hoop; out: Output | null;
     split: boolean; showDensity: boolean; fabric: string; canSplit: boolean;
-    moveObject: (i: number, dx: number, dy: number) => void; fit: () => void; actual: () => void;
+    moveObject: (i: number, dx: number, dy: number) => void; setVector: (i: number, v: Vector) => void; fit: () => void; actual: () => void;
   } = $props();
   // Szerokość przeciąganiem lewej krawędzi (jak region w Blenderze); zwężony poniżej minimum — chowa się.
   // Jak region w Blenderze: przeciąganie trwa do puszczenia LPM — zwężony poniżej progu chowa się,
@@ -48,6 +49,41 @@
   const TABS = [["item", t("Element")], ["view", t("Widok")]];
   const cx = $derived(obj ? (obj.bbox[0] + obj.bbox[2]) / 2 : 0);
   const cy = $derived(obj ? (obj.bbox[1] + obj.bbox[3]) / 2 : 0);
+
+  // Obrót / skala / wymiary: tylko kształty wektorowe na warstwach haftu (jak G R S w widoku).
+  const vec = $derived(obj?.vector && obj.layer !== 0 ? obj.vector : null);
+  const letter = $derived(!!vec?.text?.font.startsWith("✿ ")); // napis czcionką haftu: obrót = kąt napisu, skala = wysokość liter (panel Obiekt)
+  const rotV = $derived(vec ? (letter ? C.normDeg(-(vec.text!.angle ?? 0)) : (vec.rot ?? 0)) : 0);
+  const sc = $derived(vec?.scale ?? [1, 1]);
+  const bw = $derived(obj ? obj.bbox[2] - obj.bbox[0] : 0);
+  const bh = $derived(obj ? obj.bbox[3] - obj.bbox[1] : 0);
+  // Środek = średnia punktów kontrolnych — nie zmienia się przy obrocie i skali (obrót tam i z powrotem wraca w to samo miejsce).
+  const pivot = (v: Vector) => {
+    const ps = C.curves(v).flatMap((cv) => cv.pts);
+    return ps.reduce((a, p) => [a[0] + p[0] / ps.length, a[1] + p[1] / ps.length], [0, 0]) as [number, number];
+  };
+  function apply(m: number[], patch: (v: Vector) => void) {
+    if (!vec || selected == null) return;
+    const v = C.linearXf(vec, pivot(vec), m);
+    patch(v);
+    setVector(selected, v);
+  }
+  function setRot(deg: number) {
+    const a = (-(deg - rotV) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    if (Math.abs(deg - rotV) > 1e-6) apply([c, -s, s, c], (v) => (v.rot = C.normDeg(deg)));
+  }
+  function setScale(i: number, val: number) {
+    const ns = [...sc];
+    ns[i] = val;
+    if (Math.abs(val - sc[i]) < 1e-6 || !sc[i]) return;
+    apply(C.scaleInFrame(rotV, ns[0] / sc[0], ns[1] / sc[1]), (v) => (v.scale = ns.map((x) => +x.toFixed(4)) as [number, number]));
+  }
+  function setDim(axis: "x" | "y", val: number) {
+    const old = axis === "x" ? bw : bh;
+    if (old < 0.05 || val <= 0 || Math.abs(val - old) < 1e-6) return;
+    const f = val / old;
+    apply(axis === "x" ? [f, 0, 0, 1] : [1, 0, 0, f], (v) => C.trackXf(v, vec!, { type: "scale", f, axis }));
+  }
 </script>
 
 {#if open}
@@ -55,14 +91,29 @@
   <div class="sb" style:width="{width}px" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
     {#if tab === "item"}
       {#if obj && selected != null}
-        <Panel title={t("Położenie")}>
+        <Panel title={t("Transformacja")}>
           <div class="dim small">{tb(obj.name)}</div>
+          <div class="grp">{t("Położenie")}</div>
           <NumField label="X" value={cx} slider={false} step={0.1} decimals={1} unit=" mm" oncommit={(v) => moveObject(selected!, v - cx, 0)} />
           <NumField label="Y" value={cy} slider={false} step={0.1} decimals={1} unit=" mm" oncommit={(v) => moveObject(selected!, 0, v - cy)} />
+          {#if vec}
+            <div class="grp">{t("Obrót")}</div>
+            <NumField label="Z" value={rotV} slider={false} step={1} decimals={1} unit="°" oncommit={setRot} />
+            {#if !letter}
+              <div class="grp">{t("Skala")}</div>
+              <NumField label="X" value={sc[0]} slider={false} min={0.01} max={100} step={0.01} decimals={3} oncommit={(v) => setScale(0, v)} />
+              <NumField label="Y" value={sc[1]} slider={false} min={0.01} max={100} step={0.01} decimals={3} oncommit={(v) => setScale(1, v)} />
+            {/if}
+          {/if}
         </Panel>
         <Panel title={t("Wymiary")}>
-          <div class="kv"><span class="dim">{t("Szerokość")}</span><span>{(obj.bbox[2] - obj.bbox[0]).toFixed(1)} mm</span></div>
-          <div class="kv"><span class="dim">{t("Wysokość")}</span><span>{(obj.bbox[3] - obj.bbox[1]).toFixed(1)} mm</span></div>
+          {#if vec && !letter}
+            <NumField label="X" value={bw} slider={false} min={0.1} max={1000} step={0.1} decimals={1} unit=" mm" oncommit={(v) => setDim("x", v)} />
+            <NumField label="Y" value={bh} slider={false} min={0.1} max={1000} step={0.1} decimals={1} unit=" mm" oncommit={(v) => setDim("y", v)} />
+          {:else}
+            <div class="kv"><span class="dim">{t("Szerokość")}</span><span>{bw.toFixed(1)} mm</span></div>
+            <div class="kv"><span class="dim">{t("Wysokość")}</span><span>{bh.toFixed(1)} mm</span></div>
+          {/if}
           <div class="kv"><span class="dim">{t("Ściegi")}</span><span>{obj.stitches}</span></div>
         </Panel>
       {:else}
@@ -123,6 +174,11 @@
   .sb .pad {
     background: var(--float);
     border-radius: 6px;
+  }
+  .grp {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    margin: 4px 0 -2px;
   }
   .grip {
     position: absolute;

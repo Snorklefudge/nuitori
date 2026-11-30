@@ -386,9 +386,51 @@ export function applyXf(v0, xf, cur) {
     cv.handles[i] = [...tf([h0[0], h0[1]]), ...tf([h0[2], h0[3]])];
     if (handlesOnly) cv.types[i] = cv.types[i].map((t) => (t === AUTO ? ALIGNED : t === VECTOR ? FREE : t));
   }
+  (xf.ang = ang), (xf.f = f); // dla obrotu / skali obiektu po zatwierdzeniu (editor.confirm)
   const deg = ((-ang * 180) / Math.PI).toFixed(1);
   xf.info = type === "rotate" ? t("Obróć {0}°", num ?? deg) : t(type === "width" ? "Szerokość ×{0}" : "Skaluj ×{0}", `${(num ?? f).toFixed?.(2) ?? num}${axis ? " " + axis.toUpperCase() : ""}`);
   return resolve(v);
+}
+
+/// Kąt w (-180, 180], zaokrąglony do 0,01°.
+export const normDeg = (a: number) => {
+  const r = (((a % 360) + 360) % 360);
+  return +(r > 180 ? r - 360 : r).toFixed(2);
+};
+
+/// Przekształcenie liniowe całego kształtu wokół `pivot`: x' = m0·x + m1·y, y' = m2·x + m3·y.
+export function linearXf(v0, pivot: Pt, m: number[]) {
+  const v = normalize(clone(v0));
+  const L = ([x, y]: number[]): Pt => [m[0] * x + m[1] * y, m[2] * x + m[3] * y];
+  for (const cv of curves(v))
+    cv.pts.forEach((p, i) => {
+      cv.pts[i] = add(pivot, L(sub(p, pivot)));
+      const h = cv.handles[i];
+      cv.handles[i] = [...L([h[0], h[1]]), ...L([h[2], h[3]])];
+    });
+  return resolve(v);
+}
+
+/// Macierz: skala [sx, sy] w osiach obróconych o `deg` (° przeciwnie do wskazówek, Y w dół) → [m0..m3].
+/// R · S · R⁻¹; R = obrót o −deg w układzie Y-w-dół.
+export function scaleInFrame(deg: number, sx: number, sy: number) {
+  const a = (-deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  // R = [c −s; s c], R⁻¹ = [c s; −s c]
+  return [c * c * sx + s * s * sy, c * s * sx - s * c * sy, s * c * sx - c * s * sy, s * s * sx + c * c * sy];
+}
+
+/// Po zatwierdzonym R / S w Object Mode: dopisuje do `v` obrót / skalę obiektu (panel N).
+/// Skala wzdłuż osi ekranu przy obrocie innym niż wielokrotność 90° nie da się zapisać jako skala własna — zostaje bez zmian.
+export function trackXf(v, v0, xf) {
+  const r0 = v0.rot ?? 0;
+  if (xf.type === "rotate") v.rot = normDeg(r0 + (-xf.ang * 180) / Math.PI);
+  if (xf.type !== "scale") return;
+  const [sx, sy] = v0.scale ?? [1, 1], f = xf.f;
+  const a = (r0 * Math.PI) / 180, straight = Math.abs(Math.sin(a)) < 1e-3, across = Math.abs(Math.cos(a)) < 1e-3;
+  let s = [sx, sy];
+  if (!xf.axis) s = [sx * f, sy * f];
+  else if (straight || across) s = (xf.axis === "x") === straight ? [sx * f, sy] : [sx, sy * f];
+  v.scale = s.map((x) => +x.toFixed(4));
 }
 
 /// Przeciąganie końca uchwytu: wyrównany → drugi współliniowo (swoja długość), auto → wyrównany, wektor → wolny.

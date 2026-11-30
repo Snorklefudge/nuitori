@@ -174,7 +174,7 @@ fn from_contours(mut cs: Vec<Rail>, cx: f32, cy: f32) -> Option<Vector> {
         *p = [p[0] + dx, p[1] + dy];
     }
     let main = cs.remove(0);
-    Some(Vector { pts: main.pts, widths: vec![], closed: true, smooth: true, handles: main.handles, types: main.types, rail: None, subs: cs, text: None })
+    Some(Vector { pts: main.pts, widths: vec![], closed: true, smooth: true, handles: main.handles, types: main.types, rail: None, subs: cs, text: None, ..Default::default() })
 }
 
 // ---------------- wypalanie obrazu ----------------
@@ -252,7 +252,7 @@ pub fn trace_mask(m: &Mask) -> Option<Vector> {
     loops.sort_by(|a, b| signed_area(b).abs().total_cmp(&signed_area(a).abs()));
     let cs: Vec<Rail> = loops.iter().map(|l| smooth_contour(l, true)).collect();
     let main = cs.first()?.clone();
-    Some(Vector { pts: main.pts, widths: vec![], closed: true, smooth: true, handles: main.handles, types: main.types, rail: None, subs: cs[1..].to_vec(), text: None })
+    Some(Vector { pts: main.pts, widths: vec![], closed: true, smooth: true, handles: main.handles, types: main.types, rail: None, subs: cs[1..].to_vec(), text: None, ..Default::default() })
 }
 
 /// Obiekt z obrazu → kopia edytowalna jak narysowana (ten sam ścieg, nić, kąt).
@@ -263,7 +263,7 @@ pub fn bake(o: &Object) -> Option<Object> {
             let s = simplify(pts, 0.1);
             let r = smooth_contour(&s, false);
             let satin = o.kind == crate::objects::Kind::Satin;
-            Vector { widths: if satin { vec![*width; r.pts.len()] } else { vec![] }, pts: r.pts, closed: false, smooth: true, handles: r.handles, types: r.types, rail: None, subs: vec![], text: None }
+            Vector { widths: if satin { vec![*width; r.pts.len()] } else { vec![] }, pts: r.pts, closed: false, smooth: true, handles: r.handles, types: r.types, rail: None, subs: vec![], text: None, ..Default::default() }
         }
     };
     let mut n = Object::from_vector(o.name.clone(), o.thread.clone(), v)?;

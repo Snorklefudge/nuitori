@@ -851,7 +851,7 @@ pub async fn add_object(
         _ => return Err(format!("unknown kind {kind}")),
     };
     let rail = if kind == "rails" { rail } else { None };
-    let obj = Object::from_vector(name, th, Vector { pts, widths, closed, smooth: true, handles, types, rail, subs: vec![], text: None });
+    let obj = Object::from_vector(name, th, Vector { pts, widths, closed, smooth: true, handles, types, rail, subs: vec![], text: None, ..Default::default() });
     push_object(&mut core, &params, layer, obj.ok_or("too few points")?)
 }
 
@@ -909,19 +909,39 @@ fn text_name(spec: &TextSpec) -> String {
     format!("Text \"{label}\"")
 }
 
+/// Kąt w (-180, 180].
+fn norm_deg(a: f32) -> f32 {
+    let a = a.rem_euclid(360.0);
+    if a > 180.0 { a - 360.0 } else { a }
+}
+
 /// Nowa treść / czcionka obiektu tekstowego: kształt generowany od nowa w tym samym miejscu (środek).
 #[tauri::command]
 pub async fn set_text(state: tauri::State<'_, AppState>, params: Params, index: usize, spec: TextSpec) -> Res<Output> {
     let mut core = lock(&state);
     let o = core.objects.get_mut(index).ok_or("no object")?;
+    let mut spec = spec;
+    // Obrót i skala przechodzą na nowy kształt (też przy zmianie czcionki zwykła ↔ haftu).
+    let (rot, scale) = match &o.vector {
+        Some(v) if o.lettering() => (-v.text.as_ref().map_or(0.0, |t| t.angle), None),
+        Some(v) => (v.rot, v.scale),
+        None => (0.0, None),
+    };
     let (cx, cy) = o.vector.as_ref().and_then(stitch_engine::shapes::center).unwrap_or(((o.bbox.0 + o.bbox.2) / 2.0, (o.bbox.1 + o.bbox.3) / 2.0));
     let v = if spec.font.starts_with(stitch_engine::inkstitch::PREFIX) {
         let mut v = o.vector.clone().filter(|_| o.lettering()).unwrap_or_else(|| stitch_engine::objects::Vector {
-            pts: vec![[cx, cy]; 4], widths: vec![], closed: true, smooth: false, handles: vec![[0.0; 4]; 4], types: vec![[1, 1]; 4], rail: None, subs: vec![], text: None });
+            pts: vec![[cx, cy]; 4], widths: vec![], closed: true, smooth: false, handles: vec![[0.0; 4]; 4], types: vec![[1, 1]; 4], rail: None, subs: vec![], text: None, ..Default::default() });
+        spec.angle = (-rot).rem_euclid(360.0);
         v.text = Some(spec.clone());
         v
     } else {
-        stitch_engine::shapes::text_vector(&spec, cx, cy).ok_or("no glyphs for this text / font")?
+        let mut v = stitch_engine::shapes::text_vector(&spec, cx, cy).ok_or("no glyphs for this text / font")?;
+        if let Some([sx, sy]) = scale {
+            v.linear(cx, cy, [sx, 0.0, 0.0, sy]);
+        }
+        v.rotate(cx, cy, -rot);
+        (v.rot, v.scale) = (norm_deg(rot), scale);
+        v
     };
     let old = o.vector.replace(v);
     if !o.rebuild() {

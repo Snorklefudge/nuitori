@@ -359,12 +359,17 @@ pub fn running(line: &[(f32, f32)], len: f32, path: &mut PathBuilder) {
     }
 }
 
-pub const SATIN_MAX_W: f32 = 8.0;
-const SATIN_SPACING: f32 = 0.4;
+/// Odstęp przejść satyny (mm, między kolejnymi przejściami w poprzek kolumny) — 0,4 mm szczyt–szczyt, jak domyślnie w Ink/Stitch.
+const SATIN_SPACING: f32 = 0.2;
+/// Ściegi satyny dłuższe niż to (mm) są dzielone na kilka — szeroka satyna nie wisi luźno.
+const SATIN_MAX_STITCH: f32 = 7.0;
+/// Gęsto (wewnętrzna strona łuku, zbieg szyn): co drugi ścieg skrócony, gdy nakłucia po tej stronie są bliżej niż to (mm).
+const SHORT_DIST: f32 = 0.3;
+const SHORT_INSET: f32 = 0.25;
 
-/// Satyna wzdłuż łamanej: podkład środkiem do przodu, potem zygzak z powrotem.
-pub fn satin(line: &[(f32, f32)], width: f32, pull_comp: f32, path: &mut PathBuilder) {
-    satin_var(line, &vec![width; line.len()], pull_comp, path);
+/// Satyna wzdłuż łamanej o stałej szerokości.
+pub fn satin(line: &[(f32, f32)], width: f32, pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
+    satin_var(line, &vec![width; line.len()], pull_comp, underlay, path);
 }
 
 /// Punkt w ułamku długości łamanej.
@@ -383,75 +388,224 @@ fn cumlen(poly: &[(f32, f32)]) -> Vec<f32> {
     cum
 }
 
+type Pair = ((f32, f32), (f32, f32));
+
+fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (b.0 - a.0).hypot(b.1 - a.1)
+}
+
+fn lerp(a: (f32, f32), b: (f32, f32), t: f32) -> (f32, f32) {
+    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+}
+
+/// Punkt przejścia a→b odsunięty od `a` o `d` mm (najwyżej o `max_frac` długości przejścia).
+fn inset(a: (f32, f32), b: (f32, f32), d: f32, max_frac: f32) -> (f32, f32) {
+    let l = dist(a, b);
+    lerp(a, b, if l > 1e-6 { d.min(l * max_frac) / l } else { 0.0 })
+}
+
 /// Satyna między dwiema szynami. `a[i]` i `b[i]` to odpowiadające sobie odcinki szyn (między punktami
-/// o tym samym numerze — działają jak szczeble i sterują kątem ściegu). Podkład środkiem, potem zygzak z powrotem.
-pub fn satin_rails(a: &[Vec<(f32, f32)>], b: &[Vec<(f32, f32)>], pull_comp: f32, path: &mut PathBuilder) {
-    let mut pairs: Vec<((f32, f32), (f32, f32))> = Vec::new();
+/// o tym samym numerze — działają jak szczeble i sterują kątem ściegu).
+pub fn satin_rails(a: &[Vec<(f32, f32)>], b: &[Vec<(f32, f32)>], pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
+    let mut pairs: Vec<Pair> = Vec::new();
     for (sa, sb) in a.iter().zip(b) {
         if sa.len() < 2 || sb.len() < 2 {
             continue;
         }
         let (ca, cb) = (cumlen(sa), cumlen(sb));
-        let n = ((ca.last().unwrap().max(*cb.last().unwrap()) / SATIN_SPACING).ceil() as usize).max(1);
+        // gęsto (co ~0,1 mm na dłuższej szynie) — właściwe przejścia wybiera satin_pairs
+        let n = ((ca.last().unwrap().max(*cb.last().unwrap()) / 0.1).ceil() as usize).max(1);
         let skip = usize::from(!pairs.is_empty()); // punkt łączenia odcinków tylko raz
         for k in skip..=n {
             let f = k as f32 / n as f32;
             pairs.push((point_at(sa, &ca, f), point_at(sb, &cb, f)));
         }
     }
-    if pairs.len() < 2 {
-        return;
-    }
-    let mid: Vec<(f32, f32)> = pairs.iter().map(|(p, q)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0)).collect();
-    running(&mid, 2.5, path);
-    for (i, (p, q)) in pairs.iter().rev().enumerate() {
-        // Kompensacja ściągania: oba końce ściegu odsunięte na zewnątrz.
-        let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-        let l = dx.hypot(dy).max(1e-6);
-        let (ux, uy) = (dx / l * pull_comp, dy / l * pull_comp);
-        let (p2, q2) = ((p.0 - ux, p.1 - uy), (q.0 + ux, q.1 + uy));
-        if i % 2 == 0 {
-            path.stitch(p2.0, p2.1);
-            path.stitch(q2.0, q2.1);
-        } else {
-            path.stitch(q2.0, q2.1);
-            path.stitch(p2.0, p2.1);
-        }
-    }
+    satin_pairs(&pairs, pull_comp, underlay, path);
 }
 
 /// Satyna o szerokości zmiennej wzdłuż linii (`widths` w punktach `line`, mm) — zwężenia, łezki.
-pub fn satin_var(line: &[(f32, f32)], widths: &[f32], pull_comp: f32, path: &mut PathBuilder) {
+pub fn satin_var(line: &[(f32, f32)], widths: &[f32], pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
     if line.len() < 2 || widths.len() != line.len() {
         return;
     }
-    // Długość łuku do każdego wierzchołka — szerokość interpolowana po długości.
-    let mut cum = vec![0.0f32];
-    for w in line.windows(2) {
-        cum.push(cum.last().unwrap() + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
-    }
+    let cum = cumlen(line);
     let total = *cum.last().unwrap();
     let width_at = |s: f32| {
         let i = cum.partition_point(|&c| c <= s).clamp(1, cum.len() - 1);
         let t = ((s - cum[i - 1]) / (cum[i] - cum[i - 1]).max(1e-6)).clamp(0.0, 1.0);
         widths[i - 1] + (widths[i] - widths[i - 1]) * t
     };
-    running(line, 2.5, path);
-    let fwd = resample(line, SATIN_SPACING);
-    let n = fwd.len();
-    let pts: Vec<((f32, f32), f32)> = fwd
-        .into_iter()
-        .enumerate()
-        .map(|(i, p)| (p, if i + 1 == n { total } else { i as f32 * SATIN_SPACING }))
-        .rev()
+    let c = resample(line, 0.1);
+    let n = c.len();
+    let cc = cumlen(&c);
+    let pairs: Vec<Pair> = (0..n)
+        .map(|i| {
+            let (p, q) = (c[i.saturating_sub(1)], c[(i + 1).min(n - 1)]);
+            let l = dist(p, q).max(1e-6);
+            let (nx, ny) = (-(q.1 - p.1) / l, (q.0 - p.0) / l);
+            let hw = (width_at(cc[i] / cc[n - 1].max(1e-6) * total) / 2.0).max(0.05);
+            ((c[i].0 + nx * hw, c[i].1 + ny * hw), (c[i].0 - nx * hw, c[i].1 - ny * hw))
+        })
         .collect();
-    for i in 0..n {
-        let (a, b) = (pts[i.saturating_sub(1)].0, pts[(i + 1).min(n - 1)].0);
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let len = dx.hypot(dy).max(1e-6);
-        let (nx, ny) = (-dy / len, dx / len);
-        let half = (width_at(pts[i].1).min(SATIN_MAX_W) / 2.0 + pull_comp).max(0.3);
-        let side = if i % 2 == 0 { half } else { -half };
-        path.stitch(pts[i].0 .0 + nx * side, pts[i].0 .1 + ny * side);
+    satin_pairs(&pairs, pull_comp, underlay, path);
+}
+
+/// Wspólna satyna z gęstych par punktów szyn (a, b) wzdłuż kolumny:
+/// przejścia co SATIN_SPACING na dłuższej szynie, podkład zależny od szerokości, zygzak z kompensacją ściągania,
+/// skracanie co drugiego ściegu w gęstych miejscach i dzielenie zbyt długich ściegów.
+fn satin_pairs(dense: &[Pair], pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
+    if dense.len() < 2 {
+        return;
+    }
+    // Przejścia: co SATIN_SPACING „postępu” = max(przesunięcie na a, przesunięcie na b).
+    let mut rungs: Vec<Pair> = vec![dense[0]];
+    let mut acc = 0.0f32;
+    for w in dense.windows(2) {
+        let adv = dist(w[0].0, w[1].0).max(dist(w[0].1, w[1].1));
+        let mut d = SATIN_SPACING - acc;
+        while d <= adv && adv > 0.0 {
+            let t = d / adv;
+            rungs.push((lerp(w[0].0, w[1].0, t), lerp(w[0].1, w[1].1, t)));
+            d += SATIN_SPACING;
+        }
+        acc = adv - (d - SATIN_SPACING);
+    }
+    let last = *dense.last().unwrap();
+    if acc > SATIN_SPACING * 0.3 || rungs.len() < 2 {
+        rungs.push(last);
+    } else {
+        *rungs.last_mut().unwrap() = last;
+    }
+
+    // Podkład zależny od szerokości kolumny (mediana długości przejść).
+    let mut lens: Vec<f32> = rungs.iter().map(|&(a, b)| dist(a, b)).collect();
+    lens.sort_by(f32::total_cmp);
+    let width = lens[lens.len() / 2];
+    // `forward` — kierunek ściegów kryjących: po podkładzie igła jest na początku albo na końcu kolumny.
+    let forward = if underlay && width > 2.0 {
+        // krawędzie: tam wzdłuż jednej, z powrotem wzdłuż drugiej (kotwiczą brzegi)
+        let ea: Vec<(f32, f32)> = rungs.iter().map(|&(a, b)| inset(a, b, 0.4, 0.25)).collect();
+        let eb: Vec<(f32, f32)> = rungs.iter().rev().map(|&(a, b)| inset(b, a, 0.4, 0.25)).collect();
+        running(&ea, 2.0, path);
+        stitch_line(&eb, 2.0, path);
+        if width > 4.5 {
+            // zygzak podkładu tam, satyna z powrotem
+            stitch_line(&zigzag_underlay(&rungs, 0.6, 2.0), 3.0, path);
+            false
+        } else {
+            true
+        }
+    } else {
+        // środkiem tam, satyna z powrotem (podkład i zarazem dojście na koniec kolumny)
+        let mid: Vec<(f32, f32)> = rungs.iter().map(|&(a, b)| lerp(a, b, 0.5)).collect();
+        running(&mid, 2.5, path);
+        false
+    };
+    let order: Vec<Pair> = if forward { rungs } else { rungs.into_iter().rev().collect() };
+
+    // Ściegi kryjące: zygzak b→a, a→b, … z kompensacją ściągania na obu końcach.
+    let mut last_full: [Option<(f32, f32)>; 2] = [None, None];
+    let mut prev_short = [false, false];
+    for (k, &(a, b)) in order.iter().enumerate() {
+        let (from, to) = if k % 2 == 0 { (b, a) } else { (a, b) };
+        let l = dist(from, to);
+        let u = if l > 1e-6 { ((to.0 - from.0) / l, (to.1 - from.1) / l) } else { (0.0, 0.0) };
+        let mut p = (to.0 + u.0 * pull_comp, to.1 + u.1 * pull_comp);
+        let s = k % 2;
+        // Gęsto po tej stronie (wnętrze łuku, zbieg szyn): co drugie nakłucie cofnięte w głąb kolumny.
+        if !prev_short[s] && last_full[s].is_some_and(|q| dist(q, p) < SHORT_DIST) {
+            p = lerp(p, from, SHORT_INSET);
+            prev_short[s] = true;
+        } else {
+            last_full[s] = Some(p);
+            prev_short[s] = false;
+        }
+        if k == 0 {
+            // pierwszy ścieg zaczyna się po przeciwnej stronie; dojście z końca podkładu krótkimi ściegami
+            stitch_line(&[(from.0 - u.0 * pull_comp, from.1 - u.1 * pull_comp)], 2.0, path);
+        }
+        let start = path.pos().unwrap_or(from);
+        let len = dist(start, p);
+        if len > SATIN_MAX_STITCH {
+            // Dzielenie: punkty podziału przesuwane co przejście — bez widocznej linii wzdłuż kolumny.
+            let n = (len * 1.25 / SATIN_MAX_STITCH).ceil() as usize; // z zapasem na przesunięcie ±¼ odcinka
+            let shift = ((k as f32 * 0.618_034).fract() - 0.5) * 0.5 / n as f32;
+            for j in 1..n {
+                let q = lerp(start, p, (j as f32 / n as f32 + shift).clamp(0.05, 0.95));
+                path.stitch(q.0, q.1);
+            }
+        }
+        path.stitch(p.0, p.1);
+    }
+}
+
+/// Ścieg prosty po łamanej od miejsca, w którym jest igła (dojście też ściegami, bez obcinania).
+fn stitch_line(line: &[(f32, f32)], len: f32, path: &mut PathBuilder) {
+    let pos = match (path.pos(), line.first()) {
+        (Some(p), _) => p,
+        (None, Some(&(x, y))) => {
+            path.go(x, y); // pierwszy obiekt: wejście z ryglem
+            (x, y)
+        }
+        _ => return,
+    };
+    let mut l = vec![pos];
+    l.extend_from_slice(line);
+    for &(x, y) in &resample(&l, len)[1..] {
+        path.stitch(x, y);
+    }
+}
+
+/// Zygzak podkładu wewnątrz kolumny (odsunięty od brzegów o `ins`), szczyty co ~`step` mm wzdłuż.
+fn zigzag_underlay(rungs: &[Pair], ins: f32, step: f32) -> Vec<(f32, f32)> {
+    let every = ((step / 2.0 / SATIN_SPACING).round() as usize).max(1);
+    let mut out: Vec<(f32, f32)> = rungs
+        .iter()
+        .step_by(every)
+        .enumerate()
+        .map(|(i, &(a, b))| if i % 2 == 0 { inset(a, b, ins, 0.3) } else { inset(b, a, ins, 0.3) })
+        .collect();
+    if let Some(&(a, b)) = rungs.last() {
+        out.push(lerp(a, b, 0.5));
+    }
+    out
+}
+
+#[cfg(test)]
+mod satin_tests {
+    use super::*;
+
+    fn stitches(f: impl FnOnce(&mut PathBuilder)) -> Vec<(f32, f32)> {
+        let mut p = PathBuilder::default();
+        f(&mut p);
+        p.pts.iter().map(|q| (q.x, q.y)).collect()
+    }
+
+    #[test]
+    fn wide_satin_keeps_width_and_splits_long_stitches() {
+        let s = stitches(|p| satin(&[(0.0, 0.0), (30.0, 0.0)], 12.0, 0.0, true, p));
+        let (y0, y1) = s.iter().fold((f32::MAX, f32::MIN), |a, q| (a.0.min(q.1), a.1.max(q.1)));
+        assert!((y1 - y0 - 12.0).abs() < 0.2, "szerokość {}", y1 - y0);
+        let longest = s.windows(2).map(|w| dist(w[0], w[1])).fold(0.0, f32::max);
+        assert!(longest <= SATIN_MAX_STITCH + 0.01, "najdłuższy ścieg {longest}");
+    }
+
+    #[test]
+    fn satin_density_is_two_passes_per_04mm() {
+        // 20 mm × 3 mm, bez podkładu: ~100 przejść (co 0,2 mm)
+        let s = stitches(|p| satin(&[(0.0, 0.0), (20.0, 0.0)], 3.0, 0.0, false, p));
+        let passes = s.windows(2).filter(|w| (w[1].1 - w[0].1).abs() > 2.5).count();
+        assert!((95..=105).contains(&passes), "przejść {passes}");
+    }
+
+    #[test]
+    fn tight_arc_gets_short_stitches_on_inner_side() {
+        let arc = |r: f32| (0..=40).map(|i| { let t = i as f32 / 40.0 * 3.0; (r * t.cos(), r * t.sin()) }).collect::<Vec<_>>();
+        let s = stitches(|p| satin_rails(&[arc(1.0)], &[arc(5.0)], 0.0, false, p));
+        // nakłucia wewnątrz (r < 2) — część skrócona: leżą dalej od środka niż 1 mm
+        let inner: Vec<f32> = s.iter().map(|q| q.0.hypot(q.1)).filter(|&r| r < 2.5).collect();
+        assert!(inner.iter().any(|&r| r > 1.5), "brak skróconych ściegów");
+        assert!(inner.iter().any(|&r| r < 1.05), "brak pełnych ściegów");
     }
 }

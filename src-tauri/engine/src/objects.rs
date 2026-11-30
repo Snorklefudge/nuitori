@@ -21,7 +21,7 @@ const SMOOTH_SUB: usize = 10;
 /// `types` (interfejs liczy uchwyty automatyczne / wektorowe). `types` = typ uchwytu [we, wy]:
 /// 0 automatyczny, 1 wektor (prosto do sąsiada), 2 wyrównany, 3 wolny — trzymany dla edytora.
 /// Starsze pliki: brak uchwytów + `smooth` = automatyczne, brak uchwytów bez `smooth` = łamana.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Vector {
     pub pts: Vec<[f32; 2]>,
     #[serde(default)]
@@ -41,6 +41,12 @@ pub struct Vector {
     /// Obiekt tekstowy: parametry, z których kształt da się wygenerować na nowo (zmiana treści / czcionki).
     #[serde(default)]
     pub text: Option<TextSpec>,
+    /// Obrót obiektu w stopniach (przeciwnie do wskazówek zegara, jak R w Blenderze) — do panelu N; kształt jest już obrócony.
+    #[serde(default)]
+    pub rot: f32,
+    /// Skala obiektu [x, y] w jego własnych osiach (przed obrotem); None = 1 × 1. Tylko do panelu N, jak `rot`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,15 +167,22 @@ impl Vector {
         self.subs.iter_mut().for_each(|r| mv(&mut r.pts));
     }
 
-    /// Obrót wszystkich krzywych (punkty i uchwyty) wokół (cx, cy) o `deg` stopni.
+    /// Obrót wszystkich krzywych (punkty i uchwyty) wokół (cx, cy) o `deg` stopni (zgodnie ze wskazówkami, oś Y w dół).
     pub fn rotate(&mut self, cx: f32, cy: f32, deg: f32) {
         let (s, c) = deg.to_radians().sin_cos();
+        self.linear(cx, cy, [c, -s, s, c]);
+    }
+
+    /// Przekształcenie liniowe wokół (cx, cy): x' = m0·x + m1·y, y' = m2·x + m3·y (punkty i uchwyty).
+    pub fn linear(&mut self, cx: f32, cy: f32, m: [f32; 4]) {
+        let l = |x: f32, y: f32| [m[0] * x + m[1] * y, m[2] * x + m[3] * y];
         let rp = |p: &mut [f32; 2]| {
-            let (x, y) = (p[0] - cx, p[1] - cy);
-            *p = [cx + x * c - y * s, cy + x * s + y * c];
+            let q = l(p[0] - cx, p[1] - cy);
+            *p = [cx + q[0], cy + q[1]];
         };
         let rh = |h: &mut [f32; 4]| {
-            *h = [h[0] * c - h[1] * s, h[0] * s + h[1] * c, h[2] * c - h[3] * s, h[2] * s + h[3] * c];
+            let (a, b) = (l(h[0], h[1]), l(h[2], h[3]));
+            *h = [a[0], a[1], b[0], b[1]];
         };
         self.pts.iter_mut().for_each(rp);
         self.handles.iter_mut().for_each(rh);
@@ -590,13 +603,13 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
 
 fn stitch_one(obj: &Object, p: StitchParams, path: &mut PathBuilder) {
     if let Some(v) = obj.vector.as_ref().filter(|v| v.rail.is_some() && obj.kind == Kind::Satin) {
-        return satin_rails(&v.sections(), &v.rail_sections(), p.pull_comp, path);
+        return satin_rails(&v.sections(), &v.rail_sections(), p.pull_comp, p.underlay, path);
     }
     match (&obj.geom, obj.kind) {
         (Geom::Region(mask), kind) => region(mask, kind, obj.angle, p, path),
         (Geom::Line { pts, width }, Kind::Satin) => match obj.line_profile() {
-            Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, path),
-            _ => satin(pts, *width, p.pull_comp, path),
+            Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, p.underlay, path),
+            _ => satin(pts, *width, p.pull_comp, p.underlay, path),
         },
         (Geom::Line { pts, .. }, _) => running(pts, 2.5, path),
     }
@@ -608,7 +621,7 @@ fn lettering_frame(spec: TextSpec, cx: f32, cy: f32, w: f32, h: f32) -> Vector {
     let (x0, y0, x1, y1) = (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0);
     let angle = spec.angle;
     let mut v = Vector { pts: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], widths: vec![], closed: true, smooth: false, handles: vec![[0.0; 4]; 4],
-        types: vec![[1, 1]; 4], rail: None, subs: vec![], text: Some(spec) };
+        types: vec![[1, 1]; 4], rail: None, subs: vec![], text: Some(spec), ..Default::default() };
     v.rotate(cx, cy, angle);
     v
 }
@@ -638,7 +651,7 @@ fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathB
                 let w = max_half_width(&comp) * 2.0;
                 let area = comp.data.iter().filter(|&&b| b).count() as f32 / (comp.ppm * comp.ppm);
                 if w <= AUTO_SATIN_MAX_W && area >= 3.0 * w * w {
-                    satin_region(&comp, p.pull_comp, path);
+                    satin_region(&comp, p.pull_comp, p.underlay, path);
                 } else {
                     underlay(&comp, path);
                     tatami(&comp, base, path);
@@ -804,8 +817,21 @@ mod vector_tests {
     use super::Vector;
 
     #[test]
+    fn old_files_without_rot_scale_load_and_linear_matches_rotate() {
+        let v: Vector = serde_json::from_str(r#"{"pts":[[0,0],[10,0],[10,5]],"closed":true}"#).expect("stary format");
+        assert_eq!((v.rot, v.scale), (0.0, None));
+        let (mut a, mut b) = (v.clone(), v);
+        a.rotate(5.0, 2.0, 30.0);
+        let (s, c) = 30f32.to_radians().sin_cos();
+        b.linear(5.0, 2.0, [c, -s, s, c]);
+        assert_eq!(a.pts, b.pts);
+        b.linear(5.0, 2.0, [2.0, 0.0, 0.0, 1.0]);
+        assert!((b.pts[0][0] - (5.0 + 2.0 * (a.pts[0][0] - 5.0))).abs() < 1e-4);
+    }
+
+    #[test]
     fn bezier_passes_through_points_and_sharp_handles_keep_polyline() {
-        let mut v = Vector { pts: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], widths: vec![1.0, 3.0, 1.0], closed: false, smooth: true, handles: vec![], types: vec![], rail: None, subs: vec![], text: None };
+        let mut v = Vector { pts: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], widths: vec![1.0, 3.0, 1.0], closed: false, smooth: true, handles: vec![], types: vec![], rail: None, subs: vec![], text: None, ..Default::default() };
         let (pts, w) = v.dense();
         assert_eq!(pts.first(), Some(&(0.0, 0.0)));
         assert_eq!(pts.last(), Some(&(10.0, 10.0)));
@@ -830,6 +856,7 @@ mod vector_tests {
             rail: Some(Rail { pts: vec![[0.0, 4.0], [20.0, 2.0]], handles: vec![[0.0; 4]; 2], types: vec![] }),
             subs: vec![],
             text: None,
+            ..Default::default()
         };
         let th = crate::threads::polyneon().remove(0);
         let mut objs = vec![Object::from_vector("s".into(), th, v).expect("obiekt")];

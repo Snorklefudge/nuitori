@@ -41,6 +41,7 @@ const EN = {
   Pomoc: "Help", "Zgłoś problem…": "Report a problem…", "Strona projektu": "Project website", Widok: "View", Element: "Item",
   "Pasek narzędzi": "Toolbar", "Panel boczny": "Sidebar", "Położenie": "Location", Wymiary: "Dimensions", "Nic nie zaznaczono": "Nothing selected",
   Nakładki: "Overlays", Wzór: "Design",
+  Transformacja: "Transform", Obrót: "Rotation",
   "Napis czcionką haftu jest zawsze edytowalny w panelu Obiekt (tekst, czcionka, wysokość) — punktów się nie edytuje": "Embroidery-font text stays editable in the Object panel (text, font, height); it has no editable points",
   "Czcionka haftu: gotowe satyny liter, generowane od nowa po każdej zmianie.": "Embroidery font: ready-made satin letters, regenerated after every change.",
   "kliknij na tamborku · wysokość = wielkie litery": "click on the hoop · height = capital letters",

@@ -1,7 +1,7 @@
 //! Analiza kształtów (masek): spójne składowe, transformata odległości, szkielet.
 //! Na tym: wypełnienie konturowe (rzędy wzdłuż brzegu) i satyna wzdłuż szkieletu (napisy, wąskie elementy).
 
-use crate::fill::{resample, tatami, FillParams, PathBuilder, SATIN_MAX_W};
+use crate::fill::{resample, tatami, FillParams, PathBuilder};
 use crate::fill::Mask;
 use std::collections::HashMap;
 
@@ -262,7 +262,7 @@ pub fn max_half_width(mask: &Mask) -> f32 {
 }
 
 /// Satyna wzdłuż szkieletu kształtu; szerokość z lokalnej odległości od brzegu.
-pub fn satin_region(mask: &Mask, pull_comp: f32, path: &mut PathBuilder) {
+pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
     let dist = distance(mask);
     let skel = thin(mask);
     let (w, h) = (mask.w as isize, mask.h as isize);
@@ -380,7 +380,7 @@ pub fn satin_region(mask: &Mask, pull_comp: f32, path: &mut PathBuilder) {
         if rev {
             c.reverse();
         }
-        satin_column(&c, pull_comp, path);
+        satin_column(&c, pull_comp, underlay, path);
     }
 }
 
@@ -403,41 +403,11 @@ fn smooth(pts: &mut [(f32, f32, f32)], r: usize) {
     }
 }
 
-/// Kolumna satyny o zmiennej szerokości: podkład środkiem, potem zygzak z powrotem.
-fn satin_column(c: &[(f32, f32, f32)], pull_comp: f32, path: &mut PathBuilder) {
+/// Kolumna satyny o zmiennej szerokości (punkt szkieletu + połowa szerokości) — wspólna satyna z fill.rs.
+fn satin_column(c: &[(f32, f32, f32)], pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
     let line: Vec<(f32, f32)> = c.iter().map(|p| (p.0, p.1)).collect();
-    if line.len() < 2 {
-        return;
-    }
-    // Podkład.
-    let under = resample(&line, 2.0);
-    path.go(under[0].0, under[0].1);
-    for &(x, y) in &under[1..] {
-        path.stitch(x, y);
-    }
-    // Długość łuku do interpolacji szerokości.
-    let mut acc = vec![0.0f32];
-    for w in line.windows(2) {
-        acc.push(acc.last().unwrap() + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
-    }
-    let half_at = |s: f32| {
-        let i = acc.partition_point(|&a| a < s).clamp(1, acc.len() - 1);
-        let t = ((s - acc[i - 1]) / (acc[i] - acc[i - 1]).max(1e-6)).clamp(0.0, 1.0);
-        c[i - 1].2 + (c[i].2 - c[i - 1].2) * t
-    };
-    let total = *acc.last().unwrap();
-    let pts = resample(&line, 0.4);
-    let n = pts.len();
-    for k in (0..n).rev() {
-        let (a, b) = (pts[k.saturating_sub(1)], pts[(k + 1).min(n - 1)]);
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy).max(1e-6);
-        let (nx, ny) = (-dy / l, dx / l);
-        let s = total * k as f32 / (n - 1).max(1) as f32;
-        let half = (half_at(s) + pull_comp).clamp(0.3, SATIN_MAX_W / 2.0);
-        let side = if k % 2 == 0 { half } else { -half };
-        path.stitch(pts[k].0 + nx * side, pts[k].1 + ny * side);
-    }
+    let widths: Vec<f32> = c.iter().map(|p| (p.2 * 2.0).max(0.6)).collect();
+    crate::fill::satin_var(&line, &widths, pull_comp, underlay, path);
 }
 
 /// Szkieletyzacja Zhang–Suen.
