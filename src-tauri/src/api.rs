@@ -735,7 +735,7 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
         if o.kinds().contains(&k) {
             o.kind = k;
             // Ścieg prosty → satyna: linia dostaje szerokość.
-            if let Some(v) = o.vector.as_mut().filter(|v| k == Kind::Satin && v.widths.iter().all(|&w| w <= 0.0)) {
+            if let Some(v) = o.vector.as_mut().filter(|v| k == Kind::Satin && v.rail.is_none() && v.widths.iter().all(|&w| w <= 0.0)) {
                 v.widths = vec![3.0; v.pts.len()];
                 o.rebuild();
             }

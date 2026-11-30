@@ -146,10 +146,10 @@ const EN = {
   // widok
   Haft: "Stitches", Kolory: "Colors", Oryginał: "Original", Obok: "Split", Materiał: "Fabric", Dopasuj: "Frame",
   // warstwy
-  Warstwy: "Layers", "· kolejność szycia": "· sewing order", "Pokaż / ukryj warstwę": "Show / hide layer", "Pokaż / ukryj (H)": "Show / hide (H)",
+  Warstwy: "Layers", "· góra = szyte na końcu": "· top = sewn last", "Pokaż / ukryj warstwę": "Show / hide layer", "Pokaż / ukryj (H)": "Show / hide (H)",
   "Brak obiektów": "No objects", "Pusta — narysuj coś": "Empty — draw something", "Otwórz obraz albo SVG": "Open an image or SVG",
-  "Nowa warstwa haftu (pod aktywną)": "New stitch layer (below the active one)", "Usuń zaznaczony obiekt albo aktywną warstwę (X)": "Delete selected object or active layer (X)",
-  "Wyżej — szyty wcześniej": "Up — sewn earlier", "Niżej — szyty później": "Down — sewn later",
+  "Nowa warstwa haftu (nad aktywną)": "New stitch layer (above the active one)", "Usuń zaznaczony obiekt albo aktywną warstwę (X)": "Delete selected object or active layer (X)",
+  "Wyżej — szyty później": "Up — sewn later", "Niżej — szyty wcześniej": "Down — sewn earlier",
   // panele
   Tamborek: "Hoop", "Rozmiar wzoru": "Design size", "Dopasuj do tamborka": "Fit to hoop", "Wzór nie mieści się w tamborku": "The design does not fit the hoop",
   "Kolory i kształty pochodzą z pliku. Zakryte części są wycinane, obrysy szyte satyną albo ściegiem prostym.":

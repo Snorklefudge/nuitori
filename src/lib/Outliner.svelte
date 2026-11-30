@@ -9,6 +9,9 @@
     moveObj: (dir: number, i?: number | null) => void; selected: number | null; activeLayer: number; tab: string;
   } = $props();
   const objs = $derived(out?.objects ?? []);
+  // Jak w programach graficznych: na górze listy to, co na wierzchu (szyte na końcu) — odwrotnie niż kolejność szycia.
+  const shownLayers = $derived([...layers].reverse());
+  const shownObjs = $derived(objs.map((o, i) => [o, i] as const).reverse());
   let collapsed: Record<number, boolean> = $state({}); // id warstwy → zwinięta
   let renaming: number | null = $state(null); // id warstwy w trakcie zmiany nazwy
   // Przyciski z boku listy: działają na zaznaczony obiekt, a bez niego na aktywną warstwę.
@@ -38,7 +41,7 @@
     const l = objs[rowDrag.from].layer;
     const first = objs.findIndex((o) => o.layer === l);
     const last = objs.findLastIndex((o) => o.layer === l);
-    rowDrag.to = Math.max(first, Math.min(last, rowDrag.from + Math.round(dy / ROW_H)));
+    rowDrag.to = Math.max(first, Math.min(last, rowDrag.from - Math.round(dy / ROW_H))); // lista odwrócona
   }
   function rowUp(i) {
     const d = rowDrag;
@@ -56,10 +59,10 @@
 </script>
 
 <section class="area outliner" style="height:{height}px">
-  <div class="ahead"><Icon name="layers" size={13} /> {t("Warstwy")} <span class="dim small">{t("· kolejność szycia")}</span></div>
+  <div class="ahead"><Icon name="layers" size={13} /> {t("Warstwy")} <span class="dim small">{t("· góra = szyte na końcu")}</span></div>
   <div class="olist">
     <div class="rows">
-      {#each layers as L (L.id)}
+      {#each shownLayers as L (L.id)}
         <div class="row lrow" class:sel={selected == null && activeLayer === L.id} class:active={activeLayer === L.id} class:hidden={!L.visible}
           onclick={() => { activeLayer = L.id; selected = null; }} ondblclick={() => !L.raster && (renaming = L.id)}
           role="button" tabindex="0" onkeydown={() => {}}>
@@ -81,12 +84,12 @@
           </button>
         </div>
         {#if !collapsed[L.id]}
-        {#each objs as o, i}
+        {#each shownObjs as [o, i] (i)}
         {#if o.layer === L.id}
         <div class="row child" class:sel={selected === i} class:hidden={!o.visible || !L.visible}
           class:dragging={rowDrag?.moved && rowDrag.from === i}
-          class:drop-above={rowDrag?.moved && rowDrag.to === i && rowDrag.to < rowDrag.from}
-          class:drop-below={rowDrag?.moved && rowDrag.to === i && rowDrag.to > rowDrag.from}
+          class:drop-above={rowDrag?.moved && rowDrag.to === i && rowDrag.to > rowDrag.from}
+          class:drop-below={rowDrag?.moved && rowDrag.to === i && rowDrag.to < rowDrag.from}
           onpointerdown={(e) => rowDown(e, i)} onpointermove={rowMove} onpointerup={() => rowUp(i)}
           role="button" tabindex="0" onkeydown={() => {}}>
           <span style="display:flex;color:#7bc96f"><Icon name={o.kind === "running" ? "running" : o.kind === "satin" ? (o.vector?.rail ? "rails" : "satin") : o.vector?.text ? "text" : "fill"} size={13} /></span>
@@ -108,11 +111,11 @@
     </div>
     <!-- Kolumna przycisków jak w listach Blendera -->
     <div class="ocol">
-      <button class="flat" onclick={() => layerOp("add")} disabled={!source} title={t("Nowa warstwa haftu (pod aktywną)")}><Icon name="plus" size={13} /></button>
+      <button class="flat" onclick={() => layerOp("add")} disabled={!source} title={t("Nowa warstwa haftu (nad aktywną)")}><Icon name="plus" size={13} /></button>
       <button class="flat" onclick={outRemove} disabled={selected == null && (!activeL || activeL.raster)} title={t("Usuń zaznaczony obiekt albo aktywną warstwę (X)")}><Icon name="minus" size={13} /></button>
       <div class="osep"></div>
-      <button class="flat" onclick={() => outMove(-1)} disabled={!source} title={t("Wyżej — szyty wcześniej")}><Icon name="up" size={13} /></button>
-      <button class="flat" onclick={() => outMove(1)} disabled={!source} title={t("Niżej — szyty później")}><Icon name="down" size={13} /></button>
+      <button class="flat" onclick={() => outMove(1)} disabled={!source} title={t("Wyżej — szyty później")}><Icon name="up" size={13} /></button>
+      <button class="flat" onclick={() => outMove(-1)} disabled={!source} title={t("Niżej — szyty wcześniej")}><Icon name="down" size={13} /></button>
     </div>
   </div>
 </section>

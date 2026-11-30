@@ -70,7 +70,7 @@ export class CurveEditor {
         const i = C.ki(this.sel[0]), n = C.curves(v)[C.kc(this.sel[0])].pts.length;
         return (i === 0 || i === n - 1) && (v.rail ? this.sel.every((k) => C.ki(k) === i) : this.sel.length === 1);
       })(),
-      satin: !!v?.widths?.length && !v.closed,
+      satin: !!v?.widths?.length && !v.closed && !v.rail,
       info: this.xf?.info ?? null,
     });
   }
