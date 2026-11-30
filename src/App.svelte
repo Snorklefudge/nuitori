@@ -397,9 +397,16 @@
   $effect(() => {
     if (editMode && (!editObj || tool !== "pick")) editMode = false;
   });
-  function setVector(index, vector) {
-    out!.objects[index].vector = vector; // od razu w interfejsie
-    enqueue(`vec:${index}`, () => invoke<Output>("set_vector", { params: snap(), index, vector }));
+  /// angle: kąt wypełnienia; bez niego obraca się razem z obiektem (jak tekstura w Blenderze).
+  function setVector(index, vector, angle?: number) {
+    const o = out!.objects[index];
+    if (angle == null && !X.isLettering(o.vector)) {
+      const d = (vector.rot ?? 0) - (o.vector?.rot ?? 0);
+      if (Math.abs(d) > 1e-6) angle = X.angleRotated(o.angle, d);
+    }
+    o.vector = vector; // od razu w interfejsie
+    if (angle != null) o.angle = angle;
+    enqueue(`vec:${index}`, () => invoke<Output>("set_vector", { params: snap(), index, vector, angle: angle ?? null }));
   }
   const E = () => vp?.editor();
 
@@ -443,6 +450,37 @@
     if (v) setVector(i, v);
   }
 
+  /// Ctrl+M: lustro w osi obiektu; Ctrl+A: zastosuj obrót / skalę (kształt zostaje, wartości wracają do 0° / 1).
+  const plainVec = () => (obj?.vector && obj.layer !== 0 && !X.isLettering(obj.vector) && selected != null ? obj.vector : null);
+  function mirror(axis: "x" | "y") {
+    const v = plainVec();
+    if (v) setVector(selected!, X.mirrored(v, axis), X.angleMirrored(obj!.angle, X.rotOf(v)));
+  }
+  function applyXf(what: "rot" | "scale" | "all") {
+    const v = plainVec(), r = v && X.applied(v, what);
+    if (r) setVector(selected!, r, obj!.angle);
+  }
+  const MIRROR_ITEMS = () => {
+    const dis = !plainVec();
+    return [
+      { label: t("Lustro X (lokalnie)"), fn: () => mirror("x"), key: "X", hot: "X", dis },
+      { label: t("Lustro Y (lokalnie)"), fn: () => mirror("y"), key: "Y", hot: "Y", dis },
+    ];
+  };
+  const APPLY_ITEMS = () => {
+    const v = plainVec(), noRot = !v?.rot, noSc = !v?.scale;
+    return [
+      { label: t("Obrót"), fn: () => applyXf("rot"), key: "R", hot: "R", dis: noRot },
+      { label: t("Skala"), fn: () => applyXf("scale"), key: "S", hot: "S", dis: noSc },
+      { label: t("Obrót i skala"), fn: () => applyXf("all"), key: "A", hot: "A", dis: noRot && noSc },
+    ];
+  };
+  function xfMenu(kind: "mirror" | "apply") {
+    if (!obj || selected == null || editMode) return;
+    if (!plainVec()) return (status = t("Lustro / zastosuj: tylko narysowane kształty (napis czcionką haftu — skala i obrót w panelu N)"));
+    ctxMenu = kind === "mirror" ? { x: mouseXY[0], y: mouseXY[1], title: t("Lustro"), items: MIRROR_ITEMS() } : { x: mouseXY[0], y: mouseXY[1], title: t("Zastosuj"), items: APPLY_ITEMS() };
+  }
+
   /// PPM w widoku: Edit Mode — menu punktów, Object Mode — menu obiektu (jak w Blenderze).
   function rmbMenu(x, y) {
     if (editMode) return pointMenu(x, y);
@@ -458,6 +496,8 @@
         { label: t("Wyczyść położenie"), fn: () => clearXf("loc"), key: key1("clear_loc") },
         { label: t("Wyczyść obrót"), fn: () => clearXf("rot"), key: key1("clear_rot"), dis: !canXf || !X.rotOf(obj.vector) },
         { label: t("Wyczyść skalę"), fn: () => clearXf("scale"), key: key1("clear_scale"), dis: !canXf || X.scaleOf(obj.vector).every((s) => s === 1) },
+        { label: t("Lustro"), sub: MIRROR_ITEMS(), dis: !plainVec() },
+        { label: t("Zastosuj"), sub: APPLY_ITEMS(), dis: !plainVec() },
         null,
         ...(canXf && !obj.vector!.text?.font.startsWith("✿ ") ? [{ label: t("Edycja punktów"), fn: () => toggleEditMode(), key: key1("edit_mode") }, null] : []),
         { label: t("Ukryj"), fn: () => run("hide"), key: key1("hide") },
@@ -666,6 +706,8 @@
       case "clear_loc": return clearXf("loc");
       case "clear_rot": return clearXf("rot");
       case "clear_scale": return clearXf("scale");
+      case "mirror": return xfMenu("mirror");
+      case "apply_xf": return xfMenu("apply");
       case "duplicate": return startGrab(true);
       case "copy": return copyObj();
       case "paste": return pasteObj();
@@ -774,6 +816,13 @@
     if ((t.tagName === "INPUT" && !["checkbox", "color", "range"].includes(t.type)) || t.tagName === "TEXTAREA") return;
     // Rysowanie w toku: Enter kończy, Backspace cofa punkt.
     if (ctxMenu && e.code === "Escape") return (ctxMenu = null);
+    // Menu otwarte: litera = pozycja (Ctrl+M → X / Y, jak w Blenderze).
+    const hot = ctxMenu && !e.ctrlKey && !e.altKey && ctxMenu.items.find((it) => it?.hot === e.key.toUpperCase() && !it?.dis);
+    if (hot) {
+      e.preventDefault();
+      ctxMenu = null;
+      return hot.fn?.();
+    }
     // Transformacja w toku: cyfry / X / Y / Enter idą do edytora (Esc anuluje wyżej).
     if (e.code !== "Escape" && vp?.edKey(e)) return e.preventDefault();
     if (vp?.grabbing_() && (e.code === "Enter" || e.code === "NumpadEnter")) {

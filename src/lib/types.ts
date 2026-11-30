@@ -64,7 +64,7 @@ export interface UndoResult { params: Params; overlay: string | null; image: str
 export interface ThreadsInfo { all: Thread[]; owned: string[] }
 
 /** Wpis menu kontekstowego; null = separator. */
-export type MenuItem = { label: string; fn?: () => unknown; key?: string; dis?: boolean; sub?: (MenuItem | null)[] } | null;
+export type MenuItem = { label: string; fn?: () => unknown; key?: string; hot?: string; dis?: boolean; sub?: (MenuItem | null)[] } | null;
 
 export interface Hoop { name: string; w: number; h: number }
 export interface ObjPatch { visible?: boolean; thread_code?: string; kind?: string; angle?: number; width?: number }

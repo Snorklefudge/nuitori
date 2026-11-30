@@ -67,6 +67,8 @@ export const ACTIONS = [
   { id: "clear_loc", label: t("Wyczyść położenie (środek tamborka)"), keys: ["Alt+G"] },
   { id: "clear_rot", label: t("Wyczyść obrót"), keys: ["Alt+R"] },
   { id: "clear_scale", label: t("Wyczyść skalę"), keys: ["Alt+S"] },
+  { id: "mirror", label: t("Lustro obiektu (X / Y)"), keys: ["Ctrl+M"] },
+  { id: "apply_xf", label: t("Zastosuj obrót / skalę"), keys: ["Ctrl+A"] },
   // Edit Mode — te same klawisze co gdzie indziej, ale tylko podczas edycji punktów (mają pierwszeństwo).
   { id: "pt_all", label: t("Edit: zaznacz wszystkie punkty"), keys: ["A"], ctx: "edit" },
   { id: "pt_none", label: t("Edit: odznacz punkty"), keys: ["Alt+A"], ctx: "edit" },

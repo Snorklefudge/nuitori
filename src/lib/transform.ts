@@ -34,3 +34,32 @@ export function scaled(v: Vector, ns: number[]): Vector | null {
   r.scale = ns.map((x) => +x.toFixed(4)) as [number, number];
   return r;
 }
+
+/// Kąt wypełnienia (0–180°, w prawo przy Y w dół) po obrocie obiektu o `d`° w lewo.
+export const norm180 = (a: number) => +((((a % 180) + 180) % 180).toFixed(2));
+export const angleRotated = (a: number, d: number) => norm180(a - d);
+
+/// Lustro w osi obiektu (Ctrl+M): geometria odbita względem środka, obrót i skala bez zmian.
+export function mirrored(v: Vector, axis: "x" | "y"): Vector {
+  const r = C.linearXf(v, pivot(v), C.scaleInFrame(rotOf(v), axis === "x" ? -1 : 1, axis === "y" ? -1 : 1));
+  r.rot = v.rot;
+  r.scale = v.scale;
+  return r;
+}
+/// Kąt wypełnienia po lustrze w osiach obiektu obróconego o `rot`° (odbicie kierunku ≡ −2·rot − a).
+export const angleMirrored = (a: number, rot: number) => norm180(-2 * rot - a);
+
+/// Zastosuj obrót / skalę (Ctrl+A): kształt zostaje, obiekt zaczyna od 0° / 1 (null = nic do zrobienia).
+export function applied(v: Vector, what: "rot" | "scale" | "all"): Vector | null {
+  const r: Vector = C.clone(v);
+  let changed = false;
+  if (what !== "scale" && (r.rot ?? 0) !== 0) {
+    r.rot = 0;
+    changed = true;
+  }
+  if (what !== "rot" && r.scale) {
+    delete r.scale;
+    changed = true;
+  }
+  return changed ? r : null;
+}

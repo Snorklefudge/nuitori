@@ -1084,7 +1084,7 @@ pub async fn transform_object(state: tauri::State<'_, AppState>, params: Params,
 
 /// Nowy kształt wektorowy obiektu (edycja punktów, szerokości, wygładzenia).
 #[tauri::command]
-pub async fn set_vector(state: tauri::State<'_, AppState>, params: Params, index: usize, vector: Vector) -> Res<Output> {
+pub async fn set_vector(state: tauri::State<'_, AppState>, params: Params, index: usize, vector: Vector, angle: Option<f32>) -> Res<Output> {
     let mut core = lock(&state);
     let o = core.objects.get_mut(index).ok_or("brak obiektu")?;
     if o.vector.is_none() {
@@ -1108,8 +1108,14 @@ pub async fn set_vector(state: tauri::State<'_, AppState>, params: Params, index
             }
         }
     }
+    // Kąt wypełnienia obraca się / odbija razem z kształtem (liczy interfejs).
+    let old_angle = o.angle;
+    if let Some(a) = angle.filter(|a| a.is_finite()) {
+        o.angle = a.rem_euclid(180.0);
+    }
     let old = o.vector.replace(vector);
     if !o.rebuild() {
+        o.angle = old_angle;
         o.vector = old;
         o.rebuild();
         return Err("za mało punktów".into());
