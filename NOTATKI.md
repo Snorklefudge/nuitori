@@ -1,9 +1,11 @@
-# Stitchforge (dawniej Haft) — notatki projektu
+# Nuitori (dawniej Haft / Stitchforge) — notatki projektu
 
 Program do zamiany zdjęć i plików SVG na pliki `.pes` dla Brother Innov-is NV880E (nici Madeira Polyneon).
 
 ## Uruchamianie
-- Program: `src-tauri\target\release\stitchforge.exe` (można przeciągnąć plik na ikonę albo na okno).
+- Wersja deweloperska: `src-tauri\target\release\nuitori.exe` (można przeciągnąć plik na ikonę albo na okno).
+- Wersja zainstalowana (instalator / updater): `%LOCALAPPDATA%\Nuitori\nuitori.exe`.
+- Projekt: `.nui` (stare `.sfg` / `.haft` też się otwierają). Przykładowe pliki: `samples/`. Wydanie: `scripts/release.py`.
 - Budowanie (po zmianach w kodzie; program musi być zamknięty):
   `npx tauri build --no-bundle` w folderze `E:\AI\haft`.
 - Tryb deweloperski z podglądem zmian na żywo: `npm run tauri dev`.

@@ -10,7 +10,7 @@ const check = (name, ok, info = "") => {
 };
 const near = (a, b, tol = 0.15) => Math.abs(a - b) <= tol;
 
-const p = await launch(HERE_ROOT + "/przyklad_logo.svg");
+const p = await launch(HERE_ROOT + "/samples/przyklad_logo.svg");
 const k = (n, mods = 0) => p.key(...KEYS[n], mods);
 // Pola panelu N: [{ grp, label, value }] (wartość jako liczba).
 const fields = () => p.eval(`(() => {

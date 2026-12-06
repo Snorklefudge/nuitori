@@ -3,7 +3,7 @@ const HERE_ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/[\/]
 import { launch, sleep, KEYS, OUT } from "./cdp.mjs";
 const S = OUT;
 const log = (...a) => console.log(...a);
-const p = await launch(HERE_ROOT + "/test_maszyna.pes.png");
+const p = await launch(HERE_ROOT + "/samples/test_maszyna.pes.png");
 const txt = (sel) => p.eval(`(document.querySelector(${JSON.stringify(sel)})?.innerText ?? "").split(String.fromCharCode(10)).filter(Boolean).join(" | ")`);
 const k = (n, mods = 0) => p.key(...KEYS[n], mods);
 const nobj = () => p.eval(`document.querySelectorAll(".outliner .row:not(.lrow)").length`);

@@ -5,7 +5,7 @@ const S = OUT;
 const log = (...a) => console.log(...a);
 const txt = (p, sel) => p.eval(`(document.querySelector(${JSON.stringify(sel)})?.innerText ?? "").split(String.fromCharCode(10)).filter(Boolean).join(" | ")`);
 // 1) SVG
-let p = await launch(HERE_ROOT + "/przyklad_logo.svg");
+let p = await launch(HERE_ROOT + "/samples/przyklad_logo.svg");
 const k = (n, mods = 0) => p.key(...KEYS[n], mods);
 try {
   await sleep(2500);
