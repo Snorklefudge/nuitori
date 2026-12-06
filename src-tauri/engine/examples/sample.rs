@@ -79,6 +79,7 @@ fn main() {
             if let (Some((pn, pe)), Some(f)) = (&prev, first) {
                 let d = (f.0 - pe.0).hypot(f.1 - pe.1);
                 *hist.entry(format!("{}->{}", pn.split(' ').nth(1).unwrap_or(""), o.name.split(' ').nth(1).unwrap_or(""))).or_insert(0) += 1;
+                eprintln!("  T {d:.1}mm {pn} -> {}", o.name);
                 if d < 6.0 {
                     let v = o.vector.as_ref().unwrap();
                     let dd = |q: [f32; 2]| (q[0] - pe.0).hypot(q[1] - pe.1);
@@ -92,6 +93,9 @@ fn main() {
                     eprintln!("  trim {d:.1}mm {pn} -> {} ends {:?} mid0 {:?} mid1 {:?}", o.name, ends.iter().map(|e| format!("{}={:.1}", e.0, e.1)).collect::<Vec<_>>(), mid0, mid1);
                 }
             }
+            if std::env::var("ENDS").is_ok() { let v = o.vector.as_ref().unwrap(); let f = |q: &[f32; 2]| format!("({:.1},{:.1})", q[0], q[1]);
+                eprintln!("    {} first {:?} last {:?} a {}..{} b {:?}", o.name, pts.iter().find(|p| p.kind == stitch_engine::design::Move::Stitch).map(|p| (p.x as i32, p.y as i32)), pts.last().map(|p| (p.x as i32, p.y as i32)),
+                    f(&v.pts[0]), f(v.pts.last().unwrap()), v.rail.as_ref().map(|r| (f(&r.pts[0]), f(r.pts.last().unwrap())))); }
             if trims > 1 { eprintln!("  internal trims {} in {}", trims - 1, o.name); }
             prev = pts.last().map(|p| (o.name.clone(), (p.x, p.y)));
         }

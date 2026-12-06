@@ -118,6 +118,8 @@ pub struct PathBuilder {
     /// Obrys szytego właśnie obiektu (pierścienie, parzyste-nieparzyste): przejście w jego wnętrzu idzie ściegami
     /// zamiast obcięcia — zakryje je ten obiekt (albo leży na nim, jak przejścia w wypełnieniu).
     pub cover: Option<Arc<Vec<Vec<[f32; 2]>>>>,
+    /// Przybliżony początek następnego elementu tą samą nicią (wybór szwu zamkniętej satyny).
+    pub next: Option<(f32, f32)>,
 }
 
 /// Najdłuższe przejście ściegami wewnątrz obrysu (mm).
@@ -192,7 +194,7 @@ impl PathBuilder {
         }
     }
 
-    /// Odcinek a→b w całości wewnątrz `cover` (pół milimetra przy końcach może wystawać).
+    /// Odcinek a→b wewnątrz `cover`; początek (do MAX_TRAVEL_STITCH, jak zwykłe przejście) i pół milimetra przy końcu mogą wystawać.
     fn covered(&self, a: (f32, f32), b: (f32, f32)) -> bool {
         let Some(rings) = &self.cover else { return false };
         let l = (b.0 - a.0).hypot(b.1 - a.1);
@@ -200,7 +202,9 @@ impl PathBuilder {
             return false;
         }
         let n = (l / 0.3).ceil() as usize;
-        (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.5 && (1.0 - t) * l >= 0.5).all(|t| inside(rings, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+        let out = (0..=n).map(|i| i as f32 / n as f32).filter(|t| (1.0 - t) * l >= 0.5)
+            .filter(|t| !inside(rings, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)).last();
+        out.map_or(true, |t| t * l <= MAX_TRAVEL_STITCH)
     }
 
     pub fn finish(&mut self) {
@@ -501,6 +505,17 @@ pub fn satin_rails(a: &[Vec<(f32, f32)>], b: &[Vec<(f32, f32)>], pull_comp: f32,
             let f = k as f32 / n as f32;
             pairs.push((point_at(sa, &ca, f), point_at(sb, &cb, f)));
         }
+    }
+    // Zamknięta kolumna (pierścień): szew tam, gdzie najkrócej od poprzedniego elementu do następnego —
+    // pętla kończy się w punkcie startu, więc stały szew z czcionki wymuszał długie przeskoki.
+    if pairs.len() > 3 && dist(pairs[0].0, pairs[pairs.len() - 1].0) < 0.05 && dist(pairs[0].1, pairs[pairs.len() - 1].1) < 0.05 {
+        // odległość do bliższej krawędzi — wnętrze kolumny przejście i tak zakryje
+        let near = |e: (f32, f32), (a, b): Pair| dist(e, a).min(dist(e, b));
+        let cost = |&p: &Pair| path.pos().map_or(0.0, |e| near(e, p)) + path.next.map_or(0.0, |e| near(e, p));
+        pairs.pop();
+        let k = (0..pairs.len()).min_by(|&i, &j| cost(&pairs[i]).total_cmp(&cost(&pairs[j]))).unwrap();
+        pairs.rotate_left(k);
+        pairs.push(pairs[0]);
     }
     satin_pairs(&pairs, pull_comp, underlay, path);
 }

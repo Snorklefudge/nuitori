@@ -311,9 +311,25 @@ pub struct StitchKey {
     width: u32,
     params: [u32; 3],
     underlay: bool,
+    next: Option<(u32, u32)>,
 }
 
 impl Object {
+    /// Przybliżony punkt, w którym zaczyna się szycie (początek linii / kolumny satyny); dla obszarów nieznany.
+    fn start_hint(&self) -> Option<(f32, f32)> {
+        if let Some(p) = self.parts.first() {
+            return p.start_hint();
+        }
+        match (&self.vector, &self.geom) {
+            (Some(v), _) if v.rail.is_some() => {
+                let (a, b) = (v.pts.first()?, v.rail.as_ref()?.pts.first()?);
+                Some(((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0))
+            }
+            (_, Geom::Line { pts, .. }) => pts.first().copied(),
+            _ => None,
+        }
+    }
+
     /// Obrys obiektu w mm (kontury obszaru albo pas linii).
     pub fn outline(&self) -> Arc<Vec<Vec<[f32; 2]>>> {
         self.outline
@@ -587,6 +603,12 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
     let mut design = Design::default();
     let mut path = PathBuilder::default();
     let mut current: Option<Thread> = None;
+    // Początki kolejnych elementów (części napisów osobno) — każdy element zna, dokąd idzie dalej.
+    let hints: Vec<Option<(f32, f32)>> = objects.iter().filter(|o| o.shown())
+        .flat_map(|o| if o.parts.is_empty() { vec![o.start_hint()] } else { o.parts.iter().map(Object::start_hint).collect() })
+        .collect();
+    let mut unit = 0;
+    let mut next = || { unit += 1; hints.get(unit).copied().flatten() };
     for obj in objects.iter_mut() {
         obj.stitches = 0;
         if !obj.shown() {
@@ -595,10 +617,12 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
         // Obiekt złożony (napis czcionką haftu): każda część osobno — własna nić i własna pamięć ściegów.
         let n = if obj.parts.is_empty() {
             let th = obj.thread.clone();
+            path.next = next();
             stitch_unit(obj, &th, p, &mut path, &mut design, &mut current)
         } else {
             obj.parts.iter_mut().map(|part| {
                 let th = part.thread.clone();
+                path.next = next();
                 stitch_unit(part, &th, p, &mut path, &mut design, &mut current)
             }).sum()
         };
@@ -622,6 +646,7 @@ fn stitch_unit(obj: &mut Object, thread: &Thread, p: StitchParams, path: &mut Pa
         width: match obj.geom { Geom::Line { width, .. } => width.to_bits(), _ => 0 },
         params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits()],
         underlay: p.underlay,
+        next: path.next.map(|(x, y)| (x.to_bits(), y.to_bits())),
     };
     match &obj.stitch_cache {
         Some(c) if c.0 == key => {
