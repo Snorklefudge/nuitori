@@ -25,7 +25,7 @@ export function tb(s: string) {
 const PL_BACK: Record<string, string> = {
   Settings: "Ustawienia", "Object change": "Zmiana obiektu", "Edit points": "Edycja punktów", Visibility: "Widoczność",
   "Delete object": "Usunięcie obiektu", Order: "Kolejność", "New layer": "Nowa warstwa", "Delete layer": "Usunięcie warstwy",
-  "Layer order": "Kolejność warstw", "Layer visibility": "Widoczność warstwy", "Layer name": "Nazwa warstwy",
+  "Layer order": "Kolejność warstw", "Layer visibility": "Widoczność warstwy", "Layer name": "Nazwa warstwy", "Layer opacity": "Krycie warstwy", Ungroup: "Rozgrupowanie", "Move to layer": "Przeniesienie do warstwy", "Color order": "Kolejność kolorów",
   "New object": "Nowy obiekt", Duplicate: "Duplikat", Move: "Przesunięcie", Selection: "Zaznaczenie", "Edit image": "Edycja obrazu",
   "Bake image": "Wypalenie obrazu", Paste: "Wklejenie", "Edit text": "Edycja tekstu", Original: "Oryginał", Baked: "Wypalone",
 };
@@ -250,7 +250,33 @@ const EN = {
   // widok
   Haft: "Stitches", Kolory: "Colors", Oryginał: "Original", Obok: "Split", Materiał: "Fabric", Dopasuj: "Frame",
   // warstwy
-  Warstwy: "Layers", "· góra = szyte na końcu": "· top = sewn last", "Pokaż / ukryj warstwę": "Show / hide layer", "Pokaż / ukryj (H)": "Show / hide (H)",
+  Warstwy: "Layers", "· góra = szyte na końcu": "· top = sewn last", "Pokaż / ukryj warstwę": "Show / hide layer", "Przenieś do warstwy": "Move to layer", "Mniej zmian nici": "Fewer thread changes",
+  "Co robiłeś, co się stało, czego się spodziewałeś? Jeśli możesz, dołącz plik .nui albo zrzut ekranu na GitHubie.": "What were you doing, what happened, what did you expect? If you can, attach the .nui file or a screenshot on GitHub.",
+  "Coś nie działa": "Something is broken", "Pomysł / czego brakuje": "Idea / something missing", "Ogólna opinia": "General feedback",
+  "DST czyta prawie każda maszyna. Inny format wybierzesz w Plik → Eksport do innej maszyny.": "Almost every machine reads DST. Pick another format in File → Export for another machine.",
+  "Do zgłoszenia dopiszemy wersję programu, system i maszynę — nic więcej.": "The app version, system and machine are added to the report — nothing else.",
+  "Eksport do maszyny (F5) — format ustawisz w Pomoc → Kreator startowy": "Export for the machine (F5) — set the format in Help → Setup wizard",
+  "Eksport {0}": "Export {0}", "Eksport {0} (maszyna)": "Export {0} (machine)", Gotowe: "Done", Inna: "Other", Maszyna: "Machine", Rodzaj: "Type",
+  "Każda uwaga pomaga — też „nie rozumiem, jak to zrobić”. Otworzy się GitHub z gotowym zgłoszeniem, wystarczy kliknąć Submit (potrzebne darmowe konto).": "Every note helps — including “I don't get how to do this”. GitHub opens with the report filled in; just click Submit (a free account is needed).",
+  "Kreator startowy (maszyna, tamborek)…": "Setup wizard (machine, hoop)…",
+  "Masz konkretne szpulki? Program dobierze kolory tylko z nich (72 katalogi firm).": "Have specific spools? Colours will be matched only from them (72 brand catalogues).",
+  "Napisz, co myślisz…": "Tell us what you think…", "Otwórz zgłoszenie": "Open report", "Przycisk eksportu zapisze plik {0}.": "The export button saves a {0} file.",
+  "Te maszyny używają formatu VP3, którego Nuitori jeszcze nie zapisuje. Część modeli czyta DST — sprawdź w instrukcji maszyny.": "These machines use VP3, which Nuitori can't write yet. Some models read DST — check your machine's manual.",
+  "Trzy szybkie ustawienia — zmienisz je później w Pomoc → Kreator startowy.": "Three quick settings — change them later in Help → Setup wizard.",
+  "Tytuł (krótko)": "Title (short)", "Wieloigłowa / przemysłowa (Tajima, Ricoma, SWF…)": "Multi-needle / commercial (Tajima, Ricoma, SWF…)",
+  "Witaj w Nuitori": "Welcome to Nuitori", "Wyślij opinię": "Send feedback", "Wyślij opinię / zgłoś problem…": "Send feedback / report a problem…", "Dużo bardzo krótkich ściegów (< 0,3 mm)": "Many very short stitches (< 0.3 mm)",
+  "igła trafia prawie w tę samą dziurkę — nić się przeciera i rwie; zwykle za mały kształt na wypełnienie: zmień na satynę albo Auto": "the needle hits almost the same hole — the thread frays and breaks; usually a shape too small for a fill: switch to satin or Auto", "Grubość": "Weight", "Domyślnie (2,5 mm)": "Default (2.5 mm)", "Pojedynczy": "Single",
+  "Potrójny (bean) — jak satyna ~0,6 mm": "Triple (bean) — like a ~0.6 mm satin", "Potrójny": "Triple", "Pięciokrotny — jak satyna ~0,9 mm": "Quintuple — like a ~0.9 mm satin", "Pięciokrotny": "Quintuple",
+  "Krótszy ścieg lepiej trzyma się łuków i drobnych detali; poniżej ~1,5 mm nić może się rwać.": "Shorter stitches follow curves and small details better; below ~1.5 mm the thread may break.",
+  "Na potrójny": "To triple", "Zamienia wszystkie za wąskie satyny na ścieg potrójny (bean, 2 mm) — gruba, równa linia zamiast zbitej satyny": "Turns all too-narrow satins into triple (bean) stitch, 2 mm — a bold, even line instead of a bunched satin", "Satyna za szeroka (> 8 mm)": "Satin too wide (> 8 mm)", "Satyna za wąska (< 0,6 mm)": "Satin too narrow (< 0.6 mm)",
+  "Wypełnienie za wąskie (< 1,5 mm)": "Fill too narrow (< 1.5 mm)", "Napis za mały (< 5 mm)": "Text too small (< 5 mm)", "Bardzo krótkie ściegi": "Very short stitches",
+  "ryzyko zrywania nici": "risk of thread breaks", "Kontrola i optymalizacja": "Checks and optimisation", "Sprawdzane na bieżąco po każdej zmianie.": "Checked live after every change.",
+  "Zaznacz wszystkie z tej grupy — np. żeby zmienić im rodzaj ściegu naraz": "Select all in this group — e.g. to change their stitch type at once", Zaznacz: "Select", Wszystko: "All", Nic: "None", "Zaznaczono: {0}": "Selected: {0}", "Zaznacz podobne": "Select similar",
+  "Ta sama nić (kolor)": "Same thread (colour)", "Ten sam rodzaj ściegu": "Same stitch type", "Ta sama warstwa": "Same layer",
+  "Podobne: ta sama nić (kolor)": "Similar: same thread (colour)", "Podobne: ten sam rodzaj ściegu": "Similar: same stitch type", "Podobne: ta sama warstwa": "Similar: same layer",
+  "Zaznacz podobne (nić, rodzaj ściegu, warstwa)": "Select similar (thread, stitch type, layer)", "Zmiany nici: {0} → {1}": "Thread changes: {0} → {1}",
+  "Zbiera obiekty tej samej nici; nachodzące na siebie zostają w swojej kolejności, warstwy też": "Groups objects of the same thread; overlapping objects and layers keep their order",
+  "Satyna za wąska": "Satin too narrow", "nitki zbiją się w sznurek; poszerz albo zmień na ścieg prosty": "threads bunch into a cord; widen it or switch to running stitch", "Rozgrupuj — obiekty aktywnej warstwy przechodzą do warstwy niżej, warstwa znika": "Ungroup — the active layer's objects move to the layer below, the layer is removed", "Pokaż / ukryj (H)": "Show / hide (H)",
   "Brak obiektów": "No objects", "Pusta — narysuj coś": "Empty — draw something", "Otwórz obraz albo SVG": "Open an image or SVG",
   "Nowa warstwa haftu (nad aktywną)": "New stitch layer (above the active one)", "Usuń zaznaczony obiekt albo aktywną warstwę (X)": "Delete selected object or active layer (X)",
   "Wyżej — szyty później": "Up — sewn later", "Niżej — szyty wcześniej": "Down — sewn earlier",
@@ -284,7 +310,10 @@ const EN = {
   "Klik: nić zaznaczonego obiektu (albo do rysowania)": "Click: thread of the selected object (or for drawing)",
   "{0} ściegów · {1} nici · ~{2} min · {3}": "{0} stitches · {1} threads · ~{2} min · {3}",
   // okna
-  "Moje nici · Madeira Polyneon": "My threads · Madeira Polyneon",
+  "Importuj .gpl": "Import .gpl", "Dodano paletę: {0}": "Palette added: {0}", "{0} tutaj": "{0} here",
+  "Zaznacz szpulki, które masz — program dobierze kolory tylko z nich (z różnych firm też). Nic nie zaznaczone = cały wybrany katalog.": "Tick the spools you own — colours are matched only from them (any brand). Nothing ticked = the whole selected catalogue.",
+  "Dodaj własną paletę nici (.gpl, np. z Ink/Stitch)": "Add your own thread palette (.gpl, e.g. from Ink/Stitch)",
+  "Folder własnych palet — pliki .gpl wczytują się przy starcie": "Your palettes folder — .gpl files load at startup",
   "Zaznacz szpulki, które masz — program dobierze kolory tylko z nich. Nic nie zaznaczone = cała paleta.":
     "Tick the spools you own — colors will be matched only from them. Nothing ticked = the whole palette.",
   "Szukaj…": "Search…", "{0} zaznaczonych": "{0} selected", Wyczyść: "Clear", Nawigacja: "Navigation",
@@ -328,6 +357,9 @@ const EN = {
   "Otwórz zdjęcie, logo albo plik SVG": "Open a photo, logo or SVG file", "Ctrl+O · albo przeciągnij plik na ikonę programu": "Ctrl+O · or drop a file onto the window",
   // curves.js (transformacje)
   "Przesuń {0}": "Move {0}", "Obróć {0}°": "Rotate {0}°", "Szerokość ×{0}": "Width ×{0}", "Skaluj ×{0}": "Scale ×{0}",
+  // PropsPanel (zwarty panel obiektu)
+  Konturowe: "Contour", Sierść: "Fur", Kratka: "Cross-hatch", "Z pliku": "From file", Aplikacja: "Appliqué",
+  "Liczba ściegów": "Stitch count", "Skóra / winyl": "Leather / vinyl", "Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.": "Tearaway stabilizer, no pins (they leave holes). Lighter density and no heavy underlay: every needle hole stays in the material.", "Zaimportowano {0}": "Imported {0}", "Góra listy = szyte na końcu": "Top of the list = sewn last", "Potem edycja punktów": "Then edit points",
   // ThreadPicker
   "Szukaj koloru lub numeru…": "Search color or number…",
 };

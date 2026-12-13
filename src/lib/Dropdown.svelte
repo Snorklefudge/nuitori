@@ -1,10 +1,11 @@
 <script lang="ts" generics="V">
   import Icon from "./Icon.svelte";
   import Popup from "./Popup.svelte";
-  let { value = $bindable(), options, onchange }: { value: V; options: { value: V; label: string }[]; onchange?: (v: V) => void } = $props();
+  let { value = $bindable(), options, onchange }: { value: V; options: { value: V; label: string; short?: string }[]; onchange?: (v: V) => void } = $props();
   let open = $state(false);
   let btn: HTMLElement | undefined = $state();
-  const current = $derived(options.find((o) => o.value === value)?.label ?? "");
+  const sel = $derived(options.find((o) => o.value === value));
+  const current = $derived(sel?.short ?? sel?.label ?? "");
 
   function choose(v) {
     open = false;
@@ -15,7 +16,7 @@
   }
 </script>
 
-<button class="btn" bind:this={btn} onpointerdown={(e) => e.stopPropagation()} onclick={() => (open = !open)}>
+<button class="btn" bind:this={btn} title={sel?.short ? sel.label : undefined} onpointerdown={(e) => e.stopPropagation()} onclick={() => (open = !open)}>
   <span class="cur">{current}</span>
   <Icon name="caret" size={12} />
 </button>

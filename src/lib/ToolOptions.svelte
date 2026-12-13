@@ -11,13 +11,14 @@
   import type { CurveEditor, EditorState } from "./editor.ts";
   import type { Thread, Layer, Source, EditObj, Obj, TextSpec, Params } from "./types.ts";
   let { tool, drawT, usable, activeL, source, editObj, editMode, obj, ed, selImage,
-    doEdit, doSelect, cutBackground, E, pointMenu, toggleEditMode, bake,
+    doEdit, doSelect, cutBackground, E, pointMenu, toggleEditMode, bake, editAfter, setEditAfter,
     selMode = $bindable(), wandTol = $bindable(), drawThread = $bindable(), drawWidth = $bindable(), fillShape = $bindable(), shapeOpts = $bindable(),
     txt = $bindable(), brushMode = $bindable(), brushR = $bindable(), params = $bindable() }: {
     tool: string; drawT: Thread | undefined; usable: Thread[]; activeL: Layer | undefined; source: Source | null;
     editObj: EditObj | null; editMode: boolean; obj: Obj | null | undefined; ed: EditorState | null; selImage: string | null;
     doEdit: (op: string) => void; doSelect: (op: string) => void; cutBackground: () => void; E: () => CurveEditor | undefined;
     pointMenu: (x: number, y: number) => void; toggleEditMode: () => void; bake: () => void;
+    editAfter: boolean; setEditAfter: (v: boolean) => void;
     selMode: string; wandTol: number; drawThread: string | null; drawWidth: number; fillShape: string; shapeOpts: { sides: number; points: number; inner: number };
     txt: TextSpec; brushMode: string; brushR: number; params: Params;
   } = $props();
@@ -50,6 +51,7 @@
     {/if}
     <span class="dim">{tool === "fill" ? t("przeciągnij od rogu · Shift = foremny") : tool === "pen" ? t("klik = róg · przeciągnij = łuk · pierwszy punkt zamyka · Enter = linia") : t("klik = punkt · przeciągnij = łuk")}</span>
     <span class="dim">→ {activeL && !activeL.raster ? activeL.name : t("nowa warstwa")}</span>
+    <Check checked={editAfter} label={t("Potem edycja punktów")} onchange={setEditAfter} />
   {:else if tool === "text"}
     {#if drawT}<div class="tthread"><ThreadPicker thread={drawT} threads={usable} onchange={(code) => (drawThread = code)} /></div>{/if}
     <input class="ttext" bind:value={txt.text} placeholder={t("Tekst…")} />

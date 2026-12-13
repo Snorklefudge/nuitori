@@ -14,11 +14,15 @@ pub struct Issue {
 
 /// Satyna szersza niż to: długie nitki zaczepiają się i luzują.
 pub const SATIN_MAX: f32 = 8.0;
+/// Satyna węższa niż to (narysowana szerokość, w najszerszym miejscu): nitki się zbijają w sznurek i rwą —
+/// lepszy ścieg prosty albo szersza kolumna.
+pub const SATIN_MIN: f32 = 0.6;
 /// Wypełnienie węższe niż to wychodzi poszarpane — lepsza satyna.
 pub const FILL_MIN: f32 = 1.5;
 /// Napis niższy niż to traci czytelność (wnętrza liter się zalewają).
 pub const TEXT_MIN: f32 = 5.0;
-/// Ściegi krótsze niż to (mm) rwą nić i robią supełki.
+/// Ściegi krótsze niż to (mm) rwą nić i robią supełki (igła prawie w tej samej dziurce).
+/// Nawroty między rzędami wypełnienia (≈ odstęp rzędów, 0,4–0,5 mm) są normalne — próg jest poniżej.
 pub const SHORT: f32 = 0.3;
 
 pub fn check(objects: &[Object], design: &Design) -> Vec<Issue> {
@@ -33,12 +37,13 @@ pub fn check(objects: &[Object], design: &Design) -> Vec<Issue> {
             continue;
         }
         match (&o.geom, o.kind) {
-            (Geom::Line { width, .. }, Kind::Satin) if *width > SATIN_MAX => {
-                out.push(Issue { code: "wide_satin", obj: Some(i), value: *width });
-            }
-            (Geom::Line { .. }, Kind::Satin) => {
-                if let Some(w) = o.vector.as_ref().and_then(|v| v.widths.iter().copied().reduce(f32::max)).filter(|&w| w > SATIN_MAX) {
+            (Geom::Line { width, .. }, Kind::Satin) => {
+                // Szerokości punktów (krzywe) albo stała szerokość; szyny (bez szerokości) pomijamy.
+                let w = o.vector.as_ref().and_then(|v| v.widths.iter().copied().reduce(f32::max)).unwrap_or(*width);
+                if w > SATIN_MAX {
                     out.push(Issue { code: "wide_satin", obj: Some(i), value: w });
+                } else if w > 0.0 && w < SATIN_MIN && !o.vector.as_ref().is_some_and(|v| v.rail.is_some()) {
+                    out.push(Issue { code: "thin_satin", obj: Some(i), value: w });
                 }
             }
             (Geom::Region(m), Kind::Tatami | Kind::Contour | Kind::Gradient | Kind::Fur) => {
@@ -50,20 +55,29 @@ pub fn check(objects: &[Object], design: &Design) -> Vec<Issue> {
             _ => {}
         }
     }
-    // Krótkie ściegi w całym wzorze (powyżej 2 % to już problem, nie pojedyncze wkłucia na zakrętach).
-    let (mut short, mut all) = (0usize, 0usize);
-    for b in &design.blocks {
-        for w in b.points.windows(2) {
+    // Krótkie ściegi na obiekt (znaczniki bloków mówią, od którego punktu szyje który obiekt):
+    // problem, gdy to ≥ 10 % ściegów obiektu, a nie pojedyncze wkłucia na zakrętach.
+    let mut short = vec![(0usize, 0usize); objects.len()];
+    for (b, marks) in design.blocks.iter().zip(&design.marks) {
+        let mut m = 0;
+        for (k, w) in b.points.windows(2).enumerate() {
+            while m + 1 < marks.len() && marks[m + 1].0 <= k + 1 {
+                m += 1;
+            }
+            let Some(&(_, o)) = marks.get(m).filter(|(s, o)| *s <= k + 1 && *o >= 0) else { continue };
             if w[1].kind == Move::Stitch && w[0].kind == Move::Stitch {
-                all += 1;
+                let c = &mut short[o as usize];
+                c.1 += 1;
                 if (w[1].x - w[0].x).hypot(w[1].y - w[0].y) < SHORT {
-                    short += 1;
+                    c.0 += 1;
                 }
             }
         }
     }
-    if all > 0 && short * 50 > all {
-        out.push(Issue { code: "short_stitches", obj: None, value: short as f32 });
+    for (i, &(n, all)) in short.iter().enumerate() {
+        if n >= 5 && n * 10 >= all {
+            out.push(Issue { code: "short_stitches", obj: Some(i), value: n as f32 * 100.0 / all as f32 });
+        }
     }
     out
 }
@@ -84,10 +98,12 @@ mod tests {
                 m.data[y * 100 + x] = true; // pasek 1 mm × 10 mm
             }
         }
+        let mut thin = Object::line("t".into(), t.clone(), vec![(0.0, 5.0), (30.0, 5.0)], 0.4).unwrap();
+        thin.kind = Kind::Satin;
         let mut fill = Object::region("f".into(), t, 45.0, m).unwrap();
         fill.kind = Kind::Tatami;
-        let codes: Vec<_> = check(&[sat, fill], &Design::default()).into_iter().map(|i| i.code).collect();
-        assert_eq!(codes, ["wide_satin", "narrow_fill"]);
+        let codes: Vec<_> = check(&[sat, thin, fill], &Design::default()).into_iter().map(|i| i.code).collect();
+        assert_eq!(codes, ["wide_satin", "thin_satin", "narrow_fill"]);
     }
 }
 

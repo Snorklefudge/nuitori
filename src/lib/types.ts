@@ -11,7 +11,7 @@ export interface Thread { code: string; name: string; rgb: RGB }
 
 export interface Params {
   width_mm: number; colors: number; remove_bg: boolean; bg_rgb: RGB; bg_tol: number; detail_mm: number;
-  spacing: number; stitch_len: number; pull_comp: number; underlay: boolean; img_x: number; img_y: number; image_ref: boolean; img_rot?: number;
+  spacing: number; stitch_len: number; pull_comp: number; underlay: boolean; underlay_level?: Underlay; img_x: number; img_y: number; image_ref: boolean; img_rot?: number;
 }
 
 export interface Rail { pts: Pt[]; handles: Handles[]; types: HandleTypes[] }
@@ -35,9 +35,9 @@ export interface Obj {
 }
 
 export type Underlay = "auto" | "none" | "light" | "medium" | "heavy";
-export interface StitchOpts { underlay: Underlay; spacing: number | null; pull_comp: number | null; start?: number | null }
+export interface StitchOpts { underlay: Underlay; spacing: number | null; pull_comp: number | null; start?: number | null; repeats?: number | null; run_len?: number | null }
 
-export interface Layer { id: number; name: string; visible: boolean; raster: boolean }
+export interface Layer { id: number; name: string; visible: boolean; raster: boolean; opacity?: number }
 
 export interface Block { rgb: RGB; runs: number[][]; objs?: number[] }
 
@@ -55,12 +55,13 @@ export interface Output {
 export interface ProjectInfo { file: string; params: Params; ui: ProjectUi | null; overlay: string | null }
 export interface ProjectUi { hoopIdx?: number; preset?: number; fabric?: string; wandTol?: number; refOpacity?: number }
 
-export interface Source { name: string; is_svg: boolean; image: string; bg_rgb: RGB; blank: boolean; project: ProjectInfo | null }
+export interface Source { name: string; is_svg: boolean; image: string; bg_rgb: RGB; bg_plain?: boolean; blank: boolean; project: ProjectInfo | null }
 
 export interface UiSettings {
   zoomToMouse: boolean; invertWheel: boolean; lmbPan: boolean; editAfterDraw: boolean; liveLight?: boolean;
   palette: "owned" | "all"; currency?: string; keymap: Record<string, string[]>; keymapVer?: number;
   launches?: number; supported?: boolean; // okno wsparcia
+  machine?: string; hoop?: number; setupDone?: boolean; // kreator startowy: maszyna (format eksportu), domyślny tamborek
 }
 
 export interface Settings {
@@ -71,16 +72,17 @@ export interface AddResult { index: number | null; layer: number; output: Output
 export interface SelResult { overlay: string | null; output: Output }
 export interface EditResult { image: string; overlay: string | null; output: Output }
 export interface UndoResult { params: Params; overlay: string | null; image: string | null; output: Output; label: string }
-export interface ThreadsInfo { all: Thread[]; owned: string[] }
+export interface Catalog { name: string; threads: Thread[] }
+export interface ThreadsInfo { catalogs: Catalog[]; catalog: string; owned: string[] }
 
 /** Wpis menu kontekstowego; null = separator. */
 export type MenuItem = { label: string; fn?: () => unknown; key?: string; hot?: string; dis?: boolean; sub?: (MenuItem | null)[] } | null;
 
 export interface Hoop { name: string; w: number; h: number }
 export interface ObjPatch { visible?: boolean; locked?: boolean; opacity?: number; thread_code?: string; kind?: string; angle?: number; width?: number;
-  underlay?: Underlay; spacing?: number; pull_comp?: number; start?: number }
+  underlay?: Underlay; spacing?: number; pull_comp?: number; start?: number; repeats?: number; run_len?: number }
 /** Obiekt w trybie edycji kształtu. */
 export interface EditObj { index: number; vector: Vector }
 
 /** Kontrola wzoru: code → tekst w PropsPanel; obj = indeks obiektu (null = cały wzór); value w mm albo liczba. */
-export type Issue = { code: "wide_satin" | "narrow_fill" | "small_text" | "short_stitches"; obj: number | null; value: number };
+export type Issue = { code: "wide_satin" | "thin_satin" | "narrow_fill" | "small_text" | "short_stitches"; obj: number | null; value: number };

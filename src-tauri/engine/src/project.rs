@@ -91,11 +91,14 @@ pub struct Layer {
     pub visible: bool,
     /// true = Oryginał (jedna, nieusuwalna).
     pub raster: bool,
+    /// Krycie w widoku (mnożone przez krycie obiektów i obrazów), nie wpływa na haft.
+    #[serde(default = "one")]
+    pub opacity: f32,
 }
 
 impl Layer {
     pub fn original() -> Self {
-        Layer { id: 0, name: "Original".into(), visible: true, raster: true }
+        Layer { id: 0, name: "Original".into(), visible: true, raster: true, opacity: 1.0 }
     }
 }
 
@@ -245,6 +248,9 @@ pub struct Params {
     pub stitch_len: f32,
     pub pull_comp: f32,
     pub underlay: bool,
+    /// Poziom podkładu z presetu materiału (None = Auto, jak w starszych projektach).
+    #[serde(default)]
+    pub underlay_level: Option<crate::fill::Underlay>,
     /// Przesunięcie obrazu (Oryginału) względem środka tamborka, mm.
     #[serde(default)]
     pub img_x: f32,
@@ -271,7 +277,7 @@ impl Params {
     }
 
     pub fn stitch(&self) -> StitchParams {
-        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, underlay: if self.underlay { crate::fill::Underlay::Auto } else { crate::fill::Underlay::None } }
+        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, underlay: if self.underlay { self.underlay_level.unwrap_or_default() } else { crate::fill::Underlay::None } }
     }
 }
 

@@ -22,8 +22,10 @@ const UNDO_MAX_BYTES: usize = 512 << 20;
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Kody Madeira posiadanych nici. Pusto = wszystkie.
+    /// Kody posiadanych nici (z dowolnych katalogów). Pusto = cały aktywny katalog.
     pub owned: Vec<String>,
+    /// Aktywny katalog nici (firma / seria): z niego dobierane kolory, gdy „Moje nici” są puste.
+    pub catalog: String,
     pub rate_per_1000: f32,
     pub base_price: f32,
     /// Piksele CSS na mm (z kalibracji ekranu).
@@ -35,8 +37,13 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { owned: vec![], rate_per_1000: 2.0, base_price: 15.0, css_px_per_mm: None, undo_steps: 256, ui: serde_json::Value::Null }
+        Self { owned: vec![], catalog: threads::DEFAULT_CATALOG.into(), rate_per_1000: 2.0, base_price: 15.0, css_px_per_mm: None, undo_steps: 256, ui: serde_json::Value::Null }
     }
+}
+
+/// Własne palety nici użytkownika (.gpl) — obok ustawień, poza programem.
+fn palettes_dir() -> PathBuf {
+    config_path().with_file_name("palettes")
 }
 
 fn config_path() -> PathBuf {
@@ -124,6 +131,8 @@ impl Source {
 }
 
 pub struct Core {
+    catalogs: Vec<threads::Catalog>,
+    /// Nici wszystkich katalogów (wyszukiwanie po kodzie).
     all_threads: Vec<Thread>,
     config: Config,
     source: Option<Source>,
@@ -192,8 +201,10 @@ pub struct AppState(pub Mutex<Core>);
 
 impl AppState {
     pub fn new() -> Self {
+        let catalogs = threads::catalogs(Some(&palettes_dir()));
         AppState(Mutex::new(Core {
-            all_threads: threads::polyneon(),
+            all_threads: catalogs.iter().flat_map(|c| c.threads.iter().cloned()).collect(),
+            catalogs,
             config: Config::load(),
             source: None,
             objects: vec![],
@@ -216,7 +227,17 @@ impl Core {
     fn usable_threads(&self) -> Vec<Thread> {
         let owned: Vec<Thread> =
             self.all_threads.iter().filter(|t| self.config.owned.contains(&t.code)).cloned().collect();
-        if owned.is_empty() { self.all_threads.clone() } else { owned }
+        if owned.is_empty() { self.catalog().threads.clone() } else { owned }
+    }
+
+    /// Aktywny katalog (nieznany — np. usunięty plik — to domyślny).
+    fn catalog(&self) -> &threads::Catalog {
+        self.catalogs.iter().find(|c| c.name == self.config.catalog).unwrap_or(&self.catalogs[0])
+    }
+
+    fn reload_catalogs(&mut self) {
+        self.catalogs = threads::catalogs(Some(&palettes_dir()));
+        self.all_threads = self.catalogs.iter().flat_map(|c| c.threads.iter().cloned()).collect();
     }
 
     fn thread(&self, code: &str) -> Option<Thread> {
@@ -285,6 +306,9 @@ pub struct SourceInfo {
     /// Podgląd oryginału (data URL).
     image: String,
     bg_rgb: [u8; 3],
+    /// Brzeg obrazu w jednym kolorze — tło do usunięcia (interfejs włącza „Usuń tło”).
+    #[serde(default)]
+    bg_plain: bool,
     /// Pusty projekt (bez obrazu, tylko rysowanie).
     blank: bool,
     /// Ustawiony, gdy otwarto plik projektu.
@@ -381,6 +405,10 @@ pub struct ObjPatch {
     spacing: Option<f32>,
     /// < 0 = wartość z presetu.
     pull_comp: Option<f32>,
+    /// Ścieg prosty: powtórzenia (1, 3, 5…).
+    repeats: Option<u8>,
+    /// Ścieg prosty: długość ściegu, ≤ 0 = domyślna.
+    run_len: Option<f32>,
 }
 
 fn png_url(img: &RgbaImage) -> String {
@@ -581,7 +609,7 @@ fn lock(state: &AppState) -> std::sync::MutexGuard<'_, Core> {
 
 #[tauri::command]
 /// `import`: obraz trafia do otwartego projektu jako nowy Oryginał (warstwy haftu zostają).
-pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, import: Option<bool>) -> Res<Option<SourceInfo>> {
+pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, import: Option<bool>, fit: Option<[f32; 2]>) -> Res<Option<SourceInfo>> {
     let path = match path {
         Some(p) => PathBuf::from(p),
         None => match rfd::FileDialog::new()
@@ -605,9 +633,18 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, 
         return Ok(Some(SourceInfo { name: file_name(&path), ..info }));
     }
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if is_svg {
+        // SVG = nowy projekt z edytowalnymi kształtami (grupy → warstwy, obrazy → obiekty-obrazy).
+        let info = blank_core(&mut lock(&state))?;
+        let mut core = lock(&state);
+        core.layers.retain(|l| l.raster);
+        add_svg_layers(&mut core, &path, fit.unwrap_or([200.0, 200.0]))?;
+        core.dirty = false;
+        return Ok(Some(SourceInfo { name: file_name(&path), ..info }));
+    }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let (img, svg) = decode_source(&bytes, is_svg)?;
-    let info = SourceInfo { name: file_name(&path), is_svg, blank: false, image: preview_url(&img), bg_rgb: photo::guess_background(&img), project: None };
+    let info = SourceInfo { name: file_name(&path), is_svg, blank: false, image: preview_url(&img), bg_rgb: photo::guess_background(&img), bg_plain: photo::plain_background(&img, photo::guess_background(&img)), project: None };
     let mut core = lock(&state);
     let import = import.unwrap_or(false) && core.source.is_some();
     core.source = Some(Source { path, bytes, img, svg, sel: None, keep: None, masked: None });
@@ -644,7 +681,7 @@ fn add_stitch_layer(core: &mut Core, path: &std::path::Path) -> Res<u32> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let design = formats::read_machine(&bytes, ext)?;
     let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-    core.layers.push(Layer { id, name: file_name(path), visible: true, raster: false });
+    core.layers.push(Layer { id, name: file_name(path), visible: true, raster: false, opacity: 1.0 });
     for (n, b) in design.blocks.into_iter().enumerate() {
         let name = format!("Color {} – {}", n + 1, b.thread.name);
         if let Some(mut o) = Object::stitches(name, b.thread, b.points) {
@@ -654,6 +691,43 @@ fn add_stitch_layer(core: &mut Core, path: &std::path::Path) -> Res<u32> {
     }
     core.dirty = true;
     Ok(id)
+}
+
+/// Warstwy z SVG (kształty wektorowe i obrazy) dodane na wierzch projektu.
+fn add_svg_layers(core: &mut Core, path: &std::path::Path, fit: [f32; 2]) -> Res<()> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let tree = vector::load_from(&bytes, path.parent())?;
+    let layers = vector::import(&tree, fit, &core.usable_threads());
+    if layers.is_empty() {
+        return Err("SVG has no shapes or images".into());
+    }
+    let single = layers.len() == 1;
+    for l in layers {
+        let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let name = if single { file_name(path) } else { l.name };
+        core.layers.push(Layer { id, name, visible: true, raster: false, opacity: 1.0 });
+        for mut o in l.objects {
+            o.layer = id;
+            core.objects.push(o);
+        }
+        for im in l.images {
+            let rid = core.refs.iter().map(|r| r.id).max().map_or(1, |m| m + 1);
+            let data = format!("data:{};base64,{}", im.mime, base64::engine::general_purpose::STANDARD.encode(&im.data));
+            core.refs.push(project::RefImage { id: rid, name: im.name, data: Arc::new(data), aspect: im.aspect, x: im.x, y: im.y, w: im.w, rot: im.rot, opacity: 1.0, visible: true, locked: false, layer: id, top: false });
+        }
+    }
+    core.dirty = true;
+    Ok(())
+}
+
+/// SVG dodany do otwartego projektu: nowe warstwy z kształtami.
+#[tauri::command]
+pub async fn import_svg(state: tauri::State<'_, AppState>, params: Params, path: String, fit: [f32; 2]) -> Res<Output> {
+    let mut core = lock(&state);
+    add_svg_layers(&mut core, std::path::Path::new(&path), fit)?;
+    let out = recompute(&mut core, &params);
+    core.commit("Import SVG", &params);
+    Ok(out)
 }
 
 /// Plik maszyny (PES, DST) dodany do otwartego projektu jako nowa warstwa.
@@ -699,6 +773,7 @@ fn load_project(core: &mut Core, path: PathBuf) -> Res<SourceInfo> {
         blank: src.is_blank(),
         image: if src.is_blank() { String::new() } else { preview_url(&src.edited()) },
         bg_rgb: pr.params.bg_rgb,
+        bg_plain: false,
         project: Some(ProjectInfo { file: file_name(&path), params: pr.params.clone(), ui: pr.ui, overlay }),
     };
     // Obiekty z pliku są aktualne dla zapisanych ustawień — bez ponownej segmentacji.
@@ -828,10 +903,22 @@ pub async fn undo(state: tauri::State<'_, AppState>, dir: i32) -> Res<Option<Und
 }
 
 #[tauri::command]
-pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, index: usize, patch: ObjPatch) -> Res<Output> {
+/// `more`: pozostałe zaznaczone obiekty — ta sama zmiana dla wszystkich (rodzaj ściegu tylko tam, gdzie jest dostępny).
+pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, index: usize, patch: ObjPatch, more: Option<Vec<usize>>) -> Res<Output> {
     let mut core = lock(&state);
     let thread = patch.thread_code.as_deref().and_then(|c| core.thread(c));
-    let o = core.objects.get_mut(index).ok_or("brak obiektu")?;
+    core.objects.get(index).ok_or("brak obiektu")?;
+    for i in std::iter::once(index).chain(more.unwrap_or_default()) {
+        if let Some(o) = core.objects.get_mut(i) {
+            apply_patch(o, &patch, thread.clone());
+        }
+    }
+    let out = recompute(&mut core, &params);
+    core.commit("Object change", &params);
+    Ok(out)
+}
+
+fn apply_patch(o: &mut Object, patch: &ObjPatch, thread: Option<Thread>) {
     if let Some(v) = patch.visible {
         o.visible = v;
     }
@@ -882,6 +969,12 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
     if let Some(v) = patch.pull_comp.filter(|v| v.is_finite()) {
         o.opts.pull_comp = (v >= 0.0).then_some(v.min(2.0));
     }
+    if let Some(r) = patch.repeats {
+        o.opts.repeats = (r > 1).then_some(r.min(9) | 1); // nieparzyste: kończy się na przodzie
+    }
+    if let Some(v) = patch.run_len.filter(|v| v.is_finite()) {
+        o.opts.run_len = (v > 0.0).then_some(v.clamp(0.8, 6.0));
+    }
     if let Some(w) = patch.width {
         if let Some(v) = o.vector.as_mut().filter(|v| v.rail.is_none()) {
             // Skala całego profilu (też zamknięty kształt szyty satyną po ścieżce) — zwężenia zostają.
@@ -892,9 +985,6 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
             *width = w;
         }
     }
-    let out = recompute(&mut core, &params);
-    core.commit("Object change", &params);
-    Ok(out)
 }
 
 /// Wczytane ściegi (PES/DST): obrót / skala / lustro macierzą 2×2 wokół środka obiektu.
@@ -940,16 +1030,17 @@ pub async fn move_object(state: tauri::State<'_, AppState>, params: Params, inde
 }
 
 /// Warstwy. op: "add" (nowa warstwa haftu za `id`, zwraca ją jako ostatnio dodaną), "remove" (z obiektami; nie Oryginał),
-/// "up" / "down" (kolejność szycia), "visible" (przełącza), "rename" (`name`).
+/// "up" / "down" (kolejność szycia), "visible" (przełącza), "rename" (`name`), "opacity" (`value` 0..1),
+/// "merge" (rozgrupuj: obiekty i obrazy przechodzą do sąsiedniej warstwy haftu niżej — szytej wcześniej — albo wyżej).
 #[tauri::command]
-pub async fn layer_op(state: tauri::State<'_, AppState>, params: Params, op: String, id: u32, name: Option<String>) -> Res<Output> {
+pub async fn layer_op(state: tauri::State<'_, AppState>, params: Params, op: String, id: u32, name: Option<String>, value: Option<f32>) -> Res<Output> {
     let mut core = lock(&state);
     let i = core.layers.iter().position(|l| l.id == id);
     let label = match (op.as_str(), i) {
         ("add", _) => {
             let nid = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
             let at = i.map_or(core.layers.len(), |i| i + 1);
-            core.layers.insert(at, Layer { id: nid, name: name.unwrap_or_else(|| format!("Layer {nid}")), visible: true, raster: false });
+            core.layers.insert(at, Layer { id: nid, name: name.unwrap_or_else(|| format!("Layer {nid}")), visible: true, raster: false, opacity: 1.0 });
             "New layer"
         }
         ("remove", Some(i)) if !core.layers[i].raster => {
@@ -974,10 +1065,58 @@ pub async fn layer_op(state: tauri::State<'_, AppState>, params: Params, op: Str
             core.layers[i].name = name.filter(|n| !n.trim().is_empty()).ok_or("pusta nazwa")?;
             "Layer name"
         }
+        ("opacity", Some(i)) => {
+            core.layers[i].opacity = value.ok_or("brak wartości")?.clamp(0.05, 1.0);
+            "Layer opacity"
+        }
+        ("merge", Some(i)) if !core.layers[i].raster => {
+            let into = (0..i).rev().chain(i + 1..core.layers.len()).find(|&j| !core.layers[j].raster).ok_or("brak innej warstwy haftu")?;
+            let into = core.layers[into].id;
+            core.layers.remove(i);
+            // Na wierzch docelowej: przeniesione na koniec listy, sortowanie warstw jest stabilne.
+            let (moved, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut core.objects).into_iter().partition(|o| o.layer == id);
+            rest.extend(moved.into_iter().map(|mut o| { o.layer = into; o }));
+            core.objects = rest;
+            core.refs.iter_mut().filter(|r| r.layer == id).for_each(|r| r.layer = into);
+            "Ungroup"
+        }
         _ => return Ok(recompute(&mut core, &params)),
     };
     let out = recompute(&mut core, &params);
     core.commit(label, &params);
+    Ok(out)
+}
+
+/// Kolejność szycia z mniejszą liczbą zmian nici (w obrębie warstw, nachodzące obiekty bez zmian).
+#[tauri::command]
+pub async fn optimize_order(state: tauri::State<'_, AppState>, params: Params) -> Res<Output> {
+    let mut core = lock(&state);
+    order_by_layers(&mut core);
+    let order = objects::color_order(&core.objects);
+    let mut old: Vec<Option<Object>> = std::mem::take(&mut core.objects).into_iter().map(Some).collect();
+    core.objects = order.into_iter().filter_map(|i| old[i].take()).collect();
+    let out = recompute(&mut core, &params);
+    core.commit("Color order", &params);
+    Ok(out)
+}
+
+/// Przenosi obiekty na inną warstwę haftu (na jej wierzch, w dotychczasowej kolejności).
+/// Obiekty Oryginału zostają — są przeliczane z obrazu.
+#[tauri::command]
+pub async fn set_layer(state: tauri::State<'_, AppState>, params: Params, indices: Vec<usize>, layer: u32) -> Res<Output> {
+    let mut core = lock(&state);
+    if !core.layers.iter().any(|l| l.id == layer && !l.raster) {
+        return Err("nie ma takiej warstwy haftu".into());
+    }
+    let pick = |i: usize, o: &Object| indices.contains(&i) && o.layer != 0;
+    let (mut rest, mut moved) = (vec![], vec![]);
+    for (i, o) in std::mem::take(&mut core.objects).into_iter().enumerate() {
+        if pick(i, &o) { moved.push(o) } else { rest.push(o) }
+    }
+    rest.extend(moved.into_iter().map(|mut o| { o.layer = layer; o }));
+    core.objects = rest;
+    let out = recompute(&mut core, &params);
+    core.commit("Move to layer", &params);
     Ok(out)
 }
 
@@ -1029,7 +1168,7 @@ fn target_layer(core: &mut Core, layer: u32) -> u32 {
         Some(l) => l.id,
         None => {
             let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-            core.layers.push(Layer { id, name: format!("Layer {id}"), visible: true, raster: false });
+            core.layers.push(Layer { id, name: format!("Layer {id}"), visible: true, raster: false, opacity: 1.0 });
             id
         }
     }
@@ -1184,14 +1323,14 @@ fn blank_core(core: &mut Core) -> Res<SourceInfo> {
     core.source = Some(Source { path: PathBuf::from("untitled.png"), bytes: buf.into_inner(), img, svg: None, sel: None, keep: None, masked: None });
     core.objects.clear();
     core.refs.clear();
-    core.layers = vec![Layer::original(), Layer { id: 1, name: "Layer 1".into(), visible: true, raster: false }];
+    core.layers = vec![Layer::original(), Layer { id: 1, name: "Layer 1".into(), visible: true, raster: false, opacity: 1.0 }];
     core.seg_key = None;
     core.design = Design::default();
     core.project_path = None;
     core.history.clear();
     core.hpos = 0;
     core.dirty = false;
-    Ok(SourceInfo { name: "untitled".into(), is_svg: false, blank: true, image: String::new(), bg_rgb: [255, 255, 255], project: None })
+    Ok(SourceInfo { name: "untitled".into(), is_svg: false, blank: true, image: String::new(), bg_rgb: [255, 255, 255], bg_plain: false, project: None })
 }
 
 /// Wypala obiekty z obrazu do nowej warstwy haftu jako edytowalne kształty; warstwa Oryginał zostaje ukryta.
@@ -1204,7 +1343,7 @@ pub async fn bake(state: tauri::State<'_, AppState>, params: Params) -> Res<AddR
     }
     let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
     let at = core.layers.iter().position(|l| l.raster).map_or(0, |i| i + 1);
-    core.layers.insert(at, Layer { id, name: "Baked".into(), visible: true, raster: false });
+    core.layers.insert(at, Layer { id, name: "Baked".into(), visible: true, raster: false, opacity: 1.0 });
     for l in core.layers.iter_mut().filter(|l| l.raster) {
         l.visible = false;
     }
@@ -1475,7 +1614,7 @@ pub async fn trace_ref(state: tauri::State<'_, AppState>, id: u32) -> Res<Source
     let b64 = r.data.split_once(',').map(|x| x.1).ok_or("bad image data")?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
     let (img, svg) = decode_source(&bytes, false)?;
-    let info = SourceInfo { name: r.name.clone(), is_svg: false, blank: false, image: preview_url(&img), bg_rgb: photo::guess_background(&img), project: None };
+    let info = SourceInfo { name: r.name.clone(), is_svg: false, blank: false, image: preview_url(&img), bg_rgb: photo::guess_background(&img), bg_plain: photo::plain_background(&img, photo::guess_background(&img)), project: None };
     core.source = Some(Source { path: PathBuf::from(&r.name), bytes, img, svg, sel: None, keep: None, masked: None });
     core.seg_key = None;
     core.objects.retain(|o| o.layer != 0);
@@ -1498,7 +1637,7 @@ pub async fn end_trace(state: tauri::State<'_, AppState>, params: Params, id: u3
         }
         layer = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
         let name = core.refs.iter().find(|r| r.id == id).map_or("Image".into(), |r| r.name.rsplit_once('.').map_or(r.name.clone(), |(s, _)| s.to_string()));
-        core.layers.push(Layer { id: layer, name, visible: true, raster: false });
+        core.layers.push(Layer { id: layer, name, visible: true, raster: false, opacity: 1.0 });
         for mut o in baked {
             o.layer = layer;
             core.objects.push(o);
@@ -1662,15 +1801,73 @@ pub async fn edit_image(
 }
 
 #[derive(Serialize)]
+pub struct CatalogInfo {
+    name: String,
+    threads: Vec<ThreadInfo>,
+}
+
+#[derive(Serialize)]
 pub struct ThreadsInfo {
-    all: Vec<ThreadInfo>,
+    catalogs: Vec<CatalogInfo>,
+    /// Aktywny katalog.
+    catalog: String,
     owned: Vec<String>,
+}
+
+fn threads_info(core: &Core) -> ThreadsInfo {
+    ThreadsInfo {
+        catalogs: core.catalogs.iter().map(|c| CatalogInfo { name: c.name.clone(), threads: c.threads.iter().map(Into::into).collect() }).collect(),
+        catalog: core.catalog().name.clone(),
+        owned: core.config.owned.clone(),
+    }
 }
 
 #[tauri::command]
 pub async fn get_threads(state: tauri::State<'_, AppState>) -> Res<ThreadsInfo> {
-    let core = lock(&state);
-    Ok(ThreadsInfo { all: core.all_threads.iter().map(Into::into).collect(), owned: core.config.owned.clone() })
+    Ok(threads_info(&lock(&state)))
+}
+
+#[tauri::command]
+pub async fn set_catalog(state: tauri::State<'_, AppState>, name: String) -> Res<()> {
+    let mut core = lock(&state);
+    core.config.catalog = name;
+    core.config.save();
+    core.seg_key = None; // inna paleta → obiekty od nowa
+    Ok(())
+}
+
+/// Dodaje własną paletę (.gpl, np. z Ink/Stitch) do folderu palet użytkownika; None = anulowane.
+#[tauri::command]
+pub async fn import_palette(state: tauri::State<'_, AppState>) -> Res<Option<ThreadsInfo>> {
+    let Some(src) = rfd::FileDialog::new().add_filter("GIMP Palette", &["gpl"]).pick_file() else { return Ok(None) };
+    let text = std::fs::read_to_string(&src).map_err(|e| e.to_string())?;
+    let c = threads::catalog_from_gpl(&text, &src.file_stem().unwrap_or_default().to_string_lossy());
+    if c.threads.is_empty() {
+        return Err("w pliku nie ma kolorów nici (format: R G B Nazwa Numer)".into());
+    }
+    let dir = palettes_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::copy(&src, dir.join(src.file_name().unwrap())).map_err(|e| e.to_string())?;
+    let mut core = lock(&state);
+    core.reload_catalogs();
+    core.config.catalog = c.name;
+    core.config.save();
+    core.seg_key = None;
+    Ok(Some(threads_info(&core)))
+}
+
+/// Otwiera folder własnych palet w eksploratorze plików.
+#[tauri::command]
+pub async fn open_palettes_dir() -> Res<()> {
+    let dir = palettes_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let cmd = std::process::Command::new("explorer").arg(&dir).spawn();
+    #[cfg(target_os = "macos")]
+    let cmd = std::process::Command::new("open").arg(&dir).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let cmd = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    cmd.map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1753,6 +1950,13 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
         std::fs::write(&path, data).map_err(|e| e.to_string())?;
         return Ok(Some(path.display().to_string()));
     }
+    // Format wybranej maszyny (ustawienia / kreator): od razu właściwe rozszerzenie.
+    if matches!(kind.as_str(), "dst" | "jef" | "exp") {
+        let Some(path) = save_dialog(&stem, &kind) else { return Ok(None) };
+        let data = formats::write_machine(&core.design, &kind, &stem).ok_or("nieznany format")?;
+        std::fs::write(&path, data).map_err(|e| e.to_string())?;
+        return Ok(Some(path.display().to_string()));
+    }
     let (name, ext) = match kind.as_str() {
         "pes" => (stem.clone(), "pes"),
         "png" => (format!("{stem}_podglad"), "png"),
@@ -1766,7 +1970,7 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
             let s = core.design.stats();
             let price = price.unwrap_or_else(|| format!("{:.2}", core.config.base_price + s.stitches as f32 / 1000.0 * core.config.rate_per_1000));
             let mut txt = format!(
-                "Embroidery card: {stem}\nSize: {:.0} x {:.0} mm\nStitches: {}\nColors: {}\nTrims: {}\nSewing time: ~{:.0} min\nPrice: {price}\n\nThread order (Madeira Polyneon):\n",
+                "Embroidery card: {stem}\nSize: {:.0} x {:.0} mm\nStitches: {}\nColors: {}\nTrims: {}\nSewing time: ~{:.0} min\nPrice: {price}\n\nThread order:\n",
                 s.width_mm, s.height_mm, s.stitches, s.colors, s.trims, s.minutes
             );
             for (i, b) in core.design.blocks.iter().enumerate() {
@@ -1784,13 +1988,24 @@ pub fn startup_file() -> Option<String> {
     std::env::args().nth(1).filter(|a| !a.starts_with("--"))
 }
 
-/// Otwiera stronę w przeglądarce. Tylko stałe adresy (bez dowolnych URL z interfejsu).
+/// Otwiera stronę w przeglądarce. Tylko stałe adresy (bez dowolnych URL z interfejsu);
+/// „feedback”: nowe zgłoszenie na GitHubie z wypełnionym tytułem i treścią (`title`, `body`).
 #[tauri::command]
-pub async fn open_link(which: String) -> Res<()> {
+pub async fn open_link(which: String, title: Option<String>, body: Option<String>) -> Res<()> {
+    let enc = |s: &str| s.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+        _ => format!("%{b:02X}"),
+    }).collect::<String>();
+    let feedback;
     let url = match which.as_str() {
-        "sponsors" => "https://github.com/sponsors/Snorklefudge",
+        "sponsors" => "https://ko-fi.com/snorklefudge",
         "repo" => "https://github.com/Snorklefudge/nuitori",
         "issues" => "https://github.com/Snorklefudge/nuitori/issues",
+        "feedback" => {
+            feedback = format!("https://github.com/Snorklefudge/nuitori/issues/new?title={}&body={}",
+                enc(title.as_deref().unwrap_or("")), enc(body.as_deref().unwrap_or("")));
+            &feedback
+        }
         "inkstitch" => "https://inkstitch.org/docs/install/",
         _ => return Err("nieznany link".into()),
     };

@@ -135,4 +135,13 @@ Mierzone CLI `nuitori --photo` (wypisuje stitches/trims/colors; HAFT_DBG=1 daje 
 - Zamknięty kształt szyty po ścieżce (satyna / ścieg prosty), początek pętli (`opts.start`), auto-szew omija narożniki.
 - Rygle wzdłuż ściegu (nie ukośnie — usunięte „ogonki”).
 - Pola w panelu N na żywo; Ustawienia → Wydajność → lżejszy podgląd.
-- Do sprawdzenia: przyciąganie (użytkownik zgłaszał błędy — poprawione krawędzie i oś), G/R/S w widoku dalej tylko obrys w trakcie.
+- Do sprawdzenia: przyciąganie (użytkownik zgłaszał błędy — poprawione krawędzie i oś).
+- G/R/S (grupa, cały obiekt, pola N) na żywo: obiekt znika ze starego miejsca, ściegi rysowane w nowym; po zatwierdzeniu podgląd trzyma się do przyjścia nowych ściegów. „Lżejszy podgląd” = stary tryb (kształt nad starym wzorem).
+- Panel obiektu zwarty: liczba ściegów i pióro (Edit Mode) w nagłówku, nić + ścieg w jednym wierszu, pomoc pod ⓘ. Krycie nad listą warstw (jak Affinity).
+- „Potem edycja punktów” na pasku narzędzi rysowania. Symulator naprawiony (cache tła nie znał pozycji symulatora).
+- Import PES v5/v6: prawdziwe nici z nagłówka (RGB, numer, nazwa) zamiast palety PEC; test `pes_v6_real_threads` (plik z pyembroidery).
+- Przyciąganie: edytowany obiekt nie jest już celem w Edit Mode (punkt przyklejał się do starego miejsca / ślizgał po starym obrysie); rogi obrazów podkładu są celami przy G; cache geometrii po treści punktów.
+- SVG otwierany = nowy projekt z edytowalnymi kształtami (`vector::import`): krzywe Béziera 1:1 (Tab działa), `<g>` najwyższego poziomu → warstwy (nazwa = id), `<image>` → obiekty-obrazy (też pliki względne), obrys ≥ 1,2 mm → satyna, cieńszy → ścieg prosty. Upuszczony na projekt → `import_svg` (nowe warstwy). Stare projekty z SVG jako Oryginał działają po staremu. Uwaga: zakryte części nie są wycinane (jak przy rysowaniu) — w razie potrzeby operacje logiczne.
+- Warstwy: Ctrl+klik = dodaj/odejmij, Shift+klik = zakres. Zmiany w panelu Obiekt (nić, ścieg, kąt, podkład, odstęp, kompensacja, krycie) idą na wszystkie zaznaczone (`edit_object` z `more`).
+- Zgodność ze ściągą „Digitizing 101”: wypełnienie 4 mm we wszystkich presetach, preset ustawia poziom podkładu (`Params.underlay_level`), nowy preset Skóra / winyl (0,6 mm, lekki podkład), push comp 0,2 mm na otwartych końcach satyny (`satin_var`), kontrola krótkich ściegów od 0,5 mm. Domyślnie pull comp 0,25, podkład średni.
+- Poprawka: edycja wielu obiektów gubiła zaznaczenie po pierwszej odpowiedzi silnika (efekt na `out` zamiast liczby obiektów).

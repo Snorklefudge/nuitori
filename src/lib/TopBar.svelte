@@ -3,11 +3,13 @@
   import Icon from "./Icon.svelte";
   import Popup from "./Popup.svelte";
   import type { Source, Output } from "./types.ts";
-  let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, key1, checkUpdate,
+  let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, key1, checkUpdate, fmt = "pes",
+    showSetup = $bindable(), showFeedback = $bindable(),
     showDensity = $bindable(), showThreads = $bindable(), showCalib = $bindable(), showPrefs = $bindable(), showSupport = $bindable() }: {
     source: Source | null; out: Output | null; projectFile: string | null; busy: boolean; noRaster: boolean;
     open: (path?: string | null, blank?: boolean, imp?: boolean) => void; saveProject: (saveAs: boolean) => void;
-    save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; key1: (id: string) => string; checkUpdate: (quiet?: boolean) => void;
+    save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; key1: (id: string) => string; checkUpdate: (quiet?: boolean) => void; fmt?: string;
+    showSetup: boolean; showFeedback: boolean;
     showDensity: boolean; showThreads: boolean; showCalib: boolean; showPrefs: boolean; showSupport: boolean;
   } = $props();
   let fileMenu = $state(false), editMenu = $state(false), helpMenu = $state(false);
@@ -23,8 +25,9 @@
   <button class="flat mbtn" class:on={helpMenu} onpointerenter={() => { if ((fileMenu || editMenu || helpMenu) && !helpMenu) { helpMenu = true; fileMenu = editMenu = false; } }} bind:this={helpBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { helpMenu = !helpMenu; fileMenu = editMenu = false; }}>{t("Pomoc")}</button>
   <Popup anchor={helpBtn} bind:open={helpMenu} minWidth={220}>
     {#each [
+      [t("Kreator startowy (maszyna, tamborek)…"), () => (showSetup = true)],
       [t("Sprawdź aktualizacje"), () => checkUpdate()],
-      [t("Zgłoś problem…"), () => invoke("open_link", { which: "issues" })],
+      [t("Wyślij opinię / zgłoś problem…"), () => (showFeedback = true)],
       [t("Strona projektu"), () => invoke("open_link", { which: "repo" })],
       null,
       ["♥ " + t("Wesprzyj Nuitori…"), () => (showSupport = true)],
@@ -43,7 +46,7 @@
         item(t("Zapisz projekt"), "Ctrl S", () => saveProject(false), !source),
         item(t("Zapisz projekt jako…"), "Ctrl Shift S", () => saveProject(true), !source),
         null,
-        item(t("Eksport PES (maszyna)"), "F5", () => save("pes"), !out?.stitches),
+        item(t("Eksport {0} (maszyna)", fmt.toUpperCase()), "F5", () => save(fmt), !out?.stitches),
         item(t("Eksport do innej maszyny (DST, JEF, EXP)…"), "", () => save("machine"), !out?.stitches),
         item(t("Podgląd haftu PNG"), "", () => save("png"), !out?.stitches),
         item(t("Eksport oryginału PNG bez tła"), "", () => save("cutout"), noRaster),
@@ -83,5 +86,5 @@
   {#if busy}<div class="spinner"></div>{/if}
   <div class="grow"></div>
   <button class="flat" onclick={() => (showThreads = true)} title={t("Moje nici")}><Icon name="spool" /></button>
-  <button class="primary" onclick={() => save("pes")} disabled={!out?.stitches} title={t("Eksport do maszyny (F5)")}><Icon name="export" /> {t("Eksport PES")}</button>
+  <button class="primary" onclick={() => save(fmt)} disabled={!out?.stitches} title={t("Eksport do maszyny (F5) — format ustawisz w Pomoc → Kreator startowy")}><Icon name="export" /> {t("Eksport {0}", fmt.toUpperCase())}</button>
 </header>

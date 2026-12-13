@@ -33,3 +33,8 @@ Portions of this software are derived from other projects:
   (https://github.com/inkstitch/inkstitch, GPL-3.0) for satin rail/rung detection and text layout.
   The fonts themselves are not included; they are read from a local Ink/Stitch installation
   and keep their own licenses.
+
+- src-tauri/engine/palettes/: thread colour catalogues (Madeira, Isacord, Sulky, Gunold,
+  Robison-Anton, Brother, Mettler and others) are the .gpl palettes of Ink/Stitch
+  (https://github.com/inkstitch/inkstitch/tree/main/palettes, GPL-3.0), merged into one file.
+  Brand and colour names belong to their owners; colours are approximate screen values.

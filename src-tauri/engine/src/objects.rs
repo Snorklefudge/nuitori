@@ -2,7 +2,7 @@
 //! Zdjęcie i SVG są najpierw zamieniane na obiekty, potem obiekty na ściegi.
 
 use crate::design::{ColorBlock, Design};
-use crate::fill::{running, Underlay, satin, satin_rails, satin_var, tatami, FillParams, Mask, PathBuilder};
+use crate::fill::{running, running_rep, Underlay, satin, satin_rails, satin_var, tatami, FillParams, Mask, PathBuilder};
 use crate::regions::{components, contour, edge_run, max_half_width, paste, satin_region, split_thick};
 use crate::threads::{dist2, to_lab, Thread};
 
@@ -343,6 +343,22 @@ pub struct StitchOpts {
     /// Zamknięta satyna: gdzie zaczyna się pętla (ułamek długości ścieżki 0–1); None = automatycznie.
     #[serde(default)]
     pub start: Option<f32>,
+    /// Ścieg prosty: ile razy każdy ścieg (1 = pojedynczy, 3 = potrójny „bean”, 5); None = 1.
+    #[serde(default)]
+    pub repeats: Option<u8>,
+    /// Ścieg prosty: długość ściegu, mm; None = RUN_LEN.
+    #[serde(default)]
+    pub run_len: Option<f32>,
+}
+
+/// Domyślna długość ściegu prostego, mm.
+pub const RUN_LEN: f32 = 2.5;
+
+impl StitchOpts {
+    /// (długość, powtórzenia) ściegu prostego.
+    pub fn run(&self) -> (f32, u8) {
+        (self.run_len.unwrap_or(RUN_LEN), self.repeats.unwrap_or(1))
+    }
 }
 
 impl StitchOpts {
@@ -369,6 +385,7 @@ pub struct StitchKey {
     hidden: u64,
     tie_in: bool,
     start: Option<u32>,
+    run: (u32, u8),
 }
 
 impl Object {
@@ -725,6 +742,7 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
     let mut unit = 0;
     let mut next = || { unit += 1; hints.get(unit).copied().flatten() };
     let cover = cover_map(objects);
+    let on_fill = satin_on_fill(objects);
     for (idx, obj) in objects.iter_mut().enumerate() {
         obj.stitches = 0;
         if !obj.shown() {
@@ -733,7 +751,17 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
         path.hidden = cover.clone().map(|c| (c, idx as i32));
         path.marks.push((path.pts.len(), idx as i32));
         // Obiekt złożony (napis czcionką haftu): każda część osobno — własna nić i własna pamięć ściegów.
-        let p = obj.opts.apply(p);
+        let mut p = obj.opts.apply(p);
+        if on_fill[idx] {
+            // Fill pod spodem trzyma materiał: mniej ściągania i wystarczy podkład środkiem
+            // (tylko tam, gdzie obiekt nie ma własnych ustawień).
+            if obj.opts.pull_comp.is_none() {
+                p.pull_comp *= ON_FILL_COMP;
+            }
+            if obj.opts.underlay == Underlay::Auto && p.underlay != Underlay::None {
+                p.underlay = Underlay::Light;
+            }
+        }
         let n = if obj.parts.is_empty() {
             let th = obj.thread.clone();
             path.next = next();
@@ -749,6 +777,29 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
     }
     flush(&mut design, &mut path, current);
     design
+}
+
+/// Mnożnik kompensacji ściągania satyny leżącej na wypełnieniu.
+pub const ON_FILL_COMP: f32 = 0.6;
+
+/// Satyny leżące (w ≥ 60 % długości) na wypełnieniu szytym wcześniej.
+fn satin_on_fill(objects: &[Object]) -> Vec<bool> {
+    let fills: Vec<(usize, &Mask, (f32, f32, f32, f32))> = objects.iter().enumerate()
+        .filter(|(_, o)| o.shown() && o.parts.is_empty() && matches!(o.kind, Kind::Tatami | Kind::Contour | Kind::Gradient | Kind::Fur))
+        .filter_map(|(i, o)| match &o.geom { Geom::Region(m) => Some((i, m, o.bbox)), _ => None })
+        .collect();
+    objects.iter().enumerate().map(|(i, o)| {
+        let Geom::Line { pts, .. } = &o.geom else { return false };
+        if o.kind != Kind::Satin || !o.shown() || pts.is_empty() {
+            return false;
+        }
+        let b = o.bbox;
+        let under: Vec<&Mask> = fills.iter()
+            .filter(|(j, _, fb)| *j < i && fb.0 < b.2 && b.0 < fb.2 && fb.1 < b.3 && b.1 < fb.3)
+            .map(|(_, m, _)| *m).collect();
+        let on = pts.iter().filter(|&&(x, y)| under.iter().any(|m| m.get_mm(x, y))).count();
+        !under.is_empty() && on * 5 >= pts.len() * 3
+    }).collect()
 }
 
 /// Mapa pokrycia wzoru przez obszary (siatka 0,5 mm, obszary zwężone o 0,25 mm — przejście nie wyjrzy spod brzegu, a cienkie kontury jeszcze się liczą).
@@ -788,6 +839,7 @@ fn stitch_unit(obj: &mut Object, thread: &Thread, p: StitchParams, path: &mut Pa
         params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits()],
         underlay: p.underlay,
         start: obj.opts.start.map(f32::to_bits),
+        run: (obj.opts.run().0.to_bits(), obj.opts.run().1),
         next: path.next.map(|(x, y)| (x.to_bits(), y.to_bits())),
         hidden: path.hidden.as_ref().map_or(0, |(c, i)| c.signature(obj.bbox, *i)),
         tie_in: path.tie_in,
@@ -858,7 +910,10 @@ fn stitch_one(obj: &Object, p: StitchParams, path: &mut PathBuilder) {
             Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, p.underlay, obj.opts.start, path),
             _ => satin(pts, *width, p.pull_comp, p.underlay, path),
         },
-        (Geom::Line { pts, .. }, _) => running(pts, 2.5, path),
+        (Geom::Line { pts, .. }, _) => {
+            let (len, reps) = obj.opts.run();
+            running_rep(pts, len, reps, path)
+        }
         (Geom::Stitches(_), _) => {
             for r in obj.stitch_runs() {
                 path.go(r[0].0, r[0].1);
@@ -977,6 +1032,109 @@ fn flush(design: &mut Design, path: &mut PathBuilder, thread: Option<Thread>) {
     *path = PathBuilder::default();
     (path.next, path.hidden) = (next, hidden);
     path.marks.extend(last.map(|o| (0, o)));
+}
+
+/// Kolejność szycia z mniejszą liczbą zmian nici: obiekty o tej samej nici zbierane razem.
+/// Obiekty, które na siebie nachodzą (ramki z zapasem), zachowują wzajemną kolejność — wygląd się nie zmienia.
+/// Przestawia tylko w obrębie warstwy (`objects` jest już ułożone warstwami); Oryginał (warstwa 0) zostaje.
+/// Zwraca permutację: indeksy obiektów w nowej kolejności.
+pub fn color_order(objects: &[Object]) -> Vec<usize> {
+    // Nachodzenie po kształtach (siatka co CELL mm), nie po ramkach: sąsiednie wypełnienia z obrazu stykają się
+    // ramkami, a często nawet zakładką na brzegu — to nie jest „leżenie na sobie”, kolejność może się zmienić.
+    const CELL: f32 = 0.3;
+    // Wypełnienia zwężone o tyle (zakładki na styku się nie liczą); linie i satyny pełną szerokością.
+    const EDGE: f32 = 0.5;
+    // Tyle wspólnych komórek = naprawdę nachodzą.
+    const MIN_SHARED: usize = 3;
+    let eroded: Vec<Option<Mask>> = objects.iter().map(|o| match &o.geom {
+        Geom::Region(m) if o.parts.is_empty() => Some(m.eroded(EDGE)),
+        _ => None,
+    }).collect();
+    let covers = |i: usize, x: f32, y: f32| match &eroded[i] {
+        Some(m) => m.get_mm(x, y),
+        None => objects[i].outline().iter().filter(|r| inside_ring(r, x, y)).count() % 2 == 1,
+    };
+    let near = |a: usize, b: usize| {
+        let (p, q) = (objects[a].bbox, objects[b].bbox);
+        let (x0, y0, x1, y1) = (p.0.max(q.0), p.1.max(q.1), p.2.min(q.2), p.3.min(q.3));
+        if x0 >= x1 || y0 >= y1 {
+            return false;
+        }
+        let mut shared = 0;
+        let mut y = y0 + CELL / 2.0;
+        while y < y1 {
+            let mut x = x0 + CELL / 2.0;
+            while x < x1 {
+                if covers(a, x, y) && covers(b, x, y) {
+                    shared += 1;
+                    if shared >= MIN_SHARED {
+                        return true;
+                    }
+                }
+                x += CELL;
+            }
+            y += CELL;
+        }
+        false
+    };
+    let mut order = Vec::with_capacity(objects.len());
+    let mut cur: Option<&Thread> = None;
+    let mut start = 0;
+    while start < objects.len() {
+        let layer = objects[start].layer;
+        let end = objects[start..].iter().position(|o| o.layer != layer).map_or(objects.len(), |n| start + n);
+        if layer == 0 {
+            order.extend(start..end);
+            start = end;
+            continue;
+        }
+        // Graf „i musi być przed j” dla nachodzących par; ukryte nie szyją — bez ograniczeń.
+        let ids: Vec<usize> = (start..end).collect();
+        let mut after: Vec<Vec<usize>> = vec![vec![]; ids.len()];
+        let mut need = vec![0usize; ids.len()];
+        for a in 0..ids.len() {
+            for b in a + 1..ids.len() {
+                let (oa, ob) = (&objects[ids[a]], &objects[ids[b]]);
+                if oa.shown() && ob.shown() && near(ids[a], ids[b]) {
+                    after[a].push(b);
+                    need[b] += 1;
+                }
+            }
+        }
+        let mut done = vec![false; ids.len()];
+        for _ in 0..ids.len() {
+            let ready = || (0..ids.len()).filter(|&k| !done[k] && need[k] == 0);
+            // Najpierw ukryte i bieżąca nić; inaczej nić z największą liczbą gotowych obiektów (remis: wcześniejsza).
+            let same = |k: usize| !objects[ids[k]].shown() || cur.is_some_and(|t| *t == objects[ids[k]].thread);
+            let k = ready().find(|&k| same(k)).unwrap_or_else(|| {
+                let count = |t: &Thread| ready().filter(|&j| objects[ids[j]].thread == *t).count();
+                let first = ready().next().expect("graf bez cykli");
+                ready().fold(first, |best, k| if count(&objects[ids[k]].thread) > count(&objects[ids[best]].thread) { k } else { best })
+            });
+            done[k] = true;
+            for &b in &after[k] {
+                need[b] -= 1;
+            }
+            if objects[ids[k]].shown() {
+                cur = Some(&objects[ids[k]].thread);
+            }
+            order.push(ids[k]);
+        }
+        start = end;
+    }
+    order
+}
+
+/// Punkt wewnątrz wielokąta (parzystość przecięć).
+fn inside_ring(r: &[[f32; 2]], x: f32, y: f32) -> bool {
+    let mut inside = false;
+    for (i, a) in r.iter().enumerate() {
+        let b = r[(i + 1) % r.len()];
+        if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            inside = !inside;
+        }
+    }
+    inside
 }
 
 /// Wycina z obszarów części zakryte przez obszary leżące wyżej, zostawiając `overlap` mm zakładki.
@@ -1154,6 +1312,73 @@ mod vector_tests {
         v.handles = vec![[0.0; 4]; 3];
         let (pts, _) = v.dense();
         assert!(pts.iter().all(|p| p.1.abs() < 1e-4 || (p.0 - 10.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn triple_running_stitch_goes_back_and_forth() {
+        use super::{stitch, Kind, Object, StitchParams};
+        let th = crate::threads::polyneon().remove(0);
+        let count = |reps: Option<u8>| {
+            let mut o = Object::line("l".into(), th.clone(), vec![(0.0, 0.0), (10.0, 0.0)], 0.5).unwrap();
+            o.kind = Kind::Running;
+            o.opts.repeats = reps;
+            let mut objs = vec![o];
+            stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: crate::fill::Underlay::Auto });
+            objs[0].stitches
+        };
+        // 10 mm co 2,5 mm = 4 ściegi; każde powtórzenie tam i z powrotem dodaje 2 na ściegu (rygle bez zmian).
+        let (one, three, five) = (count(None), count(Some(3)), count(Some(5)));
+        assert_eq!((three - one, five - one), (8, 16), "pojedynczy {one}, potrójny {three}, pięciokrotny {five}");
+    }
+
+    #[test]
+    fn satin_on_fill_gets_less_pull_comp() {
+        use super::{stitch, Kind, Object, StitchParams};
+        let th = crate::threads::polyneon();
+        let mut m = crate::fill::Mask::new(200, 200, 10.0);
+        m.data.iter_mut().for_each(|d| *d = true); // 20 × 20 mm
+        let mut fill = Object::region("f".into(), th[0].clone(), 0.0, m).unwrap();
+        fill.kind = Kind::Tatami;
+        let sat = || {
+            let mut o = Object::line("s".into(), th[1].clone(), vec![(4.0, 10.0), (16.0, 10.0)], 3.0).unwrap();
+            o.kind = Kind::Satin;
+            o
+        };
+        let p = StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.5, underlay: crate::fill::Underlay::Auto };
+        // Rozpiętość satyny w poprzek kolumny (y) w ostatnim bloku (nić satyny).
+        let span = |objs: &mut Vec<Object>| {
+            let d = stitch(objs, p);
+            let b = d.blocks.last().unwrap();
+            let ys = b.points.iter().filter(|q| q.x > 6.0 && q.x < 14.0).map(|q| q.y);
+            ys.clone().fold(f32::MIN, f32::max) - ys.fold(f32::MAX, f32::min)
+        };
+        let alone = span(&mut vec![sat()]);
+        let on_fill = span(&mut vec![fill, sat()]);
+        assert!((alone - 4.0).abs() < 0.05, "sama: {alone}");
+        assert!((on_fill - 3.6).abs() < 0.05, "na fillu: {on_fill}");
+    }
+
+    #[test]
+    fn color_order_groups_threads_but_keeps_overlaps() {
+        use super::{color_order, Object};
+        let th = crate::threads::polyneon();
+        let (red, blue) = (th[0].clone(), th[1].clone());
+        let line = |t: &crate::threads::Thread, x: f32| {
+            let mut o = Object::line("l".into(), t.clone(), vec![(x, 0.0), (x + 2.0, 0.0)], 1.0).expect("linia");
+            o.layer = 1;
+            o
+        };
+        // Oddzielne: czerwony, niebieski, czerwony, niebieski → czerwone razem.
+        let objs = vec![line(&red, 0.0), line(&blue, 10.0), line(&red, 20.0), line(&blue, 30.0)];
+        assert_eq!(color_order(&objs), [0, 2, 1, 3]);
+        // Niebieski leży na pierwszym czerwonym — musi zostać po nim, drugi czerwony może przejść przed niebieski.
+        let objs = vec![line(&red, 0.0), line(&blue, 1.0), line(&red, 20.0)];
+        assert_eq!(color_order(&objs), [0, 2, 1]);
+        // Czerwony na niebieskim: kolejność nachodzących zostaje.
+        let objs = vec![line(&blue, 0.0), line(&red, 1.0), line(&blue, 20.0)];
+        assert_eq!(color_order(&objs), [0, 2, 1]);
+        let objs = vec![line(&red, 0.0), line(&blue, 1.0), line(&red, 1.5)];
+        assert_eq!(color_order(&objs), [0, 1, 2]);
     }
 
     #[test]

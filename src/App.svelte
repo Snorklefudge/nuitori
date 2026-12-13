@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { t, tb, locale } from "./lib/i18n.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -22,19 +23,21 @@
   import Palette from "./lib/Palette.svelte";
   import ThreadsModal from "./lib/ThreadsModal.svelte";
   import PrefsModal from "./lib/PrefsModal.svelte";
+  import SetupModal from "./lib/SetupModal.svelte";
+  import FeedbackModal from "./lib/FeedbackModal.svelte";
   import SupportModal from "./lib/SupportModal.svelte";
   import UpdateModal from "./lib/UpdateModal.svelte";
   import { check, type Update } from "@tauri-apps/plugin-updater";
   import CalibModal from "./lib/CalibModal.svelte";
   import * as C from "./lib/curves.ts";
-  import type { Params, Source, Output, TextSpec, Thread, Settings, MenuItem, Pt, AddResult, SelResult, EditResult, UndoResult, ThreadsInfo, Vector, RGB, ObjPatch, EditObj, Obj } from "./lib/types.ts";
+  import type { Params, Source, Output, TextSpec, Thread, Settings, MenuItem, Pt, AddResult, SelResult, EditResult, UndoResult, ThreadsInfo, Catalog, Vector, RGB, ObjPatch, EditObj, Obj } from "./lib/types.ts";
   import type { EditorState } from "./lib/editor.ts";
   import { computeDensity } from "./lib/density.ts";
-  import { HOOPS, PRESETS, ACTIONS, ACTION_CTX, UI_DEFAULTS, combo, pretty, DEFAULT_PX_MM, CURRENCIES, DRAW } from "./lib/constants.ts";
+  import { HOOPS, MACHINES, PRESETS, ACTIONS, ACTION_CTX, UI_DEFAULTS, combo, pretty, DEFAULT_PX_MM, CURRENCIES, DRAW } from "./lib/constants.ts";
 
   let params = $state<Params>({
     width_mm: 90, colors: 5, remove_bg: false, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.0,
-    spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true, img_x: 0, img_y: 0, image_ref: false, img_rot: 0,
+    spacing: 0.45, stitch_len: 4.0, pull_comp: 0.25, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0,
   });
   let hoopIdx = $state(2);
   let preset = $state(0);
@@ -88,9 +91,11 @@
     if (!keepExtra) selExtra = [];
     keepExtra = false;
   });
+  // Tylko przy zmianie liczby obiektów (dodanie / usunięcie) — nie przy każdym nowym wyniku (edycja wielu naraz).
+  const objCount = $derived(out?.objects.length ?? 0);
   $effect(() => {
-    void out?.objects.length;
-    selExtra = [];
+    void objCount;
+    untrack(() => (selExtra = []));
   });
   let txt = $state<TextSpec>({ text: t("Tekst"), font: "Arial", size: 10, bold: false, italic: false, spacing: 0 });
   let showDensity = $state(false);
@@ -115,6 +120,8 @@
   let sidebarTab = $state(localStorage.getItem("sidebarTab") ?? "item");
   let sidebarW = $state(+(localStorage.getItem("sidebarW") ?? 250));
   let viewMenu = $state(false);
+  let selMenu = $state(false);
+  let selBtn: HTMLElement | undefined = $state();
   let hintMain = $state(""), hintOrig = $state(""); // podpowiedź narzędzia (pasek stanu)
   let viewBtn: HTMLElement | undefined = $state();
   $effect(() => {
@@ -126,11 +133,16 @@
   let tab = $state("wzor");
   let busy = $state(false);
   let status = $state(t("Gotowy."));
-  let allThreads = $state<Thread[]>([]);
+  let catalogs = $state<Catalog[]>([]);
+  let catalog = $state(""); // aktywny katalog nici (firma / seria)
   let owned = $state<string[]>([]);
   let settings = $state<Settings>({ rate_per_1000: 2, base_price: 15, css_px_per_mm: null, undo_steps: 256, ui: { ...UI_DEFAULTS, keymap: {} } });
   let showPrefs = $state(false);
   let showSupport = $state(false);
+  let showSetup = $state(false);
+  let showFeedback = $state(false);
+  // Format eksportu wybranej maszyny (kreator startowy); bez wyboru PES jak dotąd.
+  const exportFmt = $derived(MACHINES.find((m) => m.id === settings.ui?.machine)?.format ?? "pes");
   let update = $state<Update | null>(null);
   /// Sprawdza GitHub Releases; `quiet` = przy starcie, bez komunikatu gdy brak nowej wersji / brak sieci.
   async function checkUpdate(quiet = false) {
@@ -162,7 +174,11 @@
   const heightMm = $derived(params.width_mm * aspect);
   // Obraz jako podkład: półprzezroczysty pod haftem, w miejscu i rozmiarze wzoru (mm).
   const fits = $derived(params.width_mm <= hoop.w && heightMm <= hoop.h);
-  const usable = $derived(owned.length ? allThreads.filter((t) => owned.includes(t.code)) : allThreads);
+  const catThreads = $derived(catalogs.find((c) => c.name === catalog)?.threads ?? catalogs[0]?.threads ?? []);
+  const ownedThreads = $derived(catalogs.flatMap((c) => c.threads).filter((t) => owned.includes(t.code)));
+  // „Wszystkie” w palecie: aktywny katalog + posiadane nici z innych firm.
+  const allThreads = $derived([...catThreads, ...ownedThreads.filter((t) => !catThreads.includes(t))]);
+  const usable = $derived(owned.length ? ownedThreads : catThreads);
   const price = $derived(out ? settings.base_price + (out.stitches / 1000) * settings.rate_per_1000 : 0);
   const oneToOne = $derived(settings.css_px_per_mm ?? DEFAULT_PX_MM);
   const obj = $derived(selected != null ? out?.objects?.[selected] : null);
@@ -230,6 +246,16 @@
     if (!imp && !(await confirmDiscard())) return;
     // Obraz rastrowy do otwartego projektu = nowy obiekt-obraz w aktywnej warstwie.
     if (imp && source && (!path || /\.(png|jpe?g|bmp|webp|gif)$/i.test(path))) return addRef(false, path);
+    if (imp && source && path && /\.svg$/i.test(path)) {
+      // SVG na otwarty projekt: nowe warstwy z edytowalnymi kształtami i obrazami.
+      try {
+        out = await invoke<Output>("import_svg", { params: snap(), path, fit: [hoop.w - 4, hoop.h - 4] });
+        status = t("Zaimportowano {0}", path.split(/[\\/]/).pop()!);
+      } catch (err) {
+        status = String(err);
+      }
+      return;
+    }
     if (imp && source && path && /\.(pes|dst)$/i.test(path)) {
       // Plik maszyny upuszczony na otwarty projekt: nowa warstwa ze ściegami.
       try {
@@ -241,7 +267,7 @@
       return;
     }
     try {
-      const info = await invoke<Source | null>(blank ? "new_file" : "open_file", blank ? {} : { path, import: imp });
+      const info = await invoke<Source | null>(blank ? "new_file" : "open_file", blank ? {} : { path, import: imp, fit: [hoop.w - 4, hoop.h - 4] });
       if (!info) return;
       if (imp && source) {
         // SVG do otwartego projektu: nowy Oryginał, warstwy haftu zostają.
@@ -278,7 +304,7 @@
         if (pr.params.image_ref && !info.blank && !(pr as any).refs?.length) addRef(true);
       } else if (info.blank) {
         activeLayer = 1;
-        status = t("Nowy projekt — rysuj narzędziami po lewej");
+        status = /\.svg$/i.test(info.name) ? t("Wczytano {0}", info.name) : t("Nowy projekt — rysuj narzędziami po lewej");
       } else if (!info.is_svg) {
         // Obraz = obiekt-obraz w pustym projekcie (konwersja na haft z panelu Obiekt).
         status = t("Wczytano {0}", info.name);
@@ -287,7 +313,7 @@
         return;
       } else {
         params.bg_rgb = info.bg_rgb;
-        params.remove_bg = false;
+        params.remove_bg = !!info.bg_plain;
         status = t("Wczytano {0}", info.name);
         await fitHoop();
       }
@@ -334,15 +360,19 @@
   }
 
   // ---- obiekty ----
+  /// Zmiana właściwości: aktywny obiekt i wszystkie pozostałe zaznaczone (jak w Blenderze z Alt / w Illustratorze).
   function edit(patch: ObjPatch) {
     const i = selected;
     if (i == null || !out) return;
-    const o = out.objects[i];
-    if (patch.visible !== undefined) o.visible = patch.visible;
-    if (patch.angle !== undefined) o.angle = patch.angle;
-    if (patch.width !== undefined) o.width = patch.width;
-    if (patch.kind !== undefined) o.kind = patch.kind;
-    enqueue(`edit:${i}:${Object.keys(patch)}`, () => invoke<Output>("edit_object", { params: snap(), index: i, patch }));
+    const more = selExtra.filter((k) => out!.objects[k]);
+    for (const k of [i, ...more]) {
+      const o = out.objects[k];
+      if (patch.visible !== undefined) o.visible = patch.visible;
+      if (patch.angle !== undefined) o.angle = patch.angle;
+      if (patch.width !== undefined && o.width != null) o.width = patch.width;
+      if (patch.kind !== undefined && o.kinds.includes(patch.kind)) o.kind = patch.kind;
+    }
+    enqueue(`edit:${i}:${more}:${Object.keys(patch)}`, () => invoke<Output>("edit_object", { params: snap(), index: i, patch, more }));
   }
 
   function toggleVisible(i: number) {
@@ -371,12 +401,45 @@
   const layers = $derived(out?.layers ?? []);
   const activeL = $derived(layers.find((l) => l.id === activeLayer));
 
-  function layerOp(op: string, id = activeLayer, name: string | null = null) {
+  function layerOp(op: string, id = activeLayer, name: string | null = null, value: number | null = null) {
     if (!source) return;
     enqueue(`layer:${Math.random()}`, async () => {
-      const r = await invoke<Output>("layer_op", { params: snap(), op, id, name });
+      const r = await invoke<Output>("layer_op", { params: snap(), op, id, name, value });
       if (op === "add") activeLayer = Math.max(...r.layers.map((l) => l.id));
       if (op === "remove") activeLayer = r.layers.find((l) => l.raster)?.id ?? 0;
+      if (op === "merge") {
+        (selected = null), (selExtra = []);
+        if (!r.layers.some((l) => l.id === activeLayer)) activeLayer = r.layers.find((l) => !l.raster)?.id ?? 0;
+      }
+      return r;
+    });
+  }
+
+  /// Kolejność szycia pod mniej zmian nici; indeksy obiektów się zmieniają, więc zaznaczenie znika.
+  function optimizeOrder() {
+    if (!out) return;
+    const before = Math.max(0, out.colors - 1);
+    (selected = null), (selExtra = []);
+    enqueue("optimize", async () => {
+      const r = await invoke<Output>("optimize_order", { params: snap() });
+      nextStatus = t("Zmiany nici: {0} → {1}", before, Math.max(0, r.colors - 1));
+      return r;
+    });
+  }
+
+  /// Zaznaczone obiekty (aktywny + Shift) na inną warstwę haftu — trafiają na jej wierzch.
+  function setLayer(layer: number, all = [selected, ...selExtra]) {
+    const idx = all.filter((i): i is number => i != null && !!out?.objects[i] && out.objects[i].layer !== 0).sort((a, b) => a - b);
+    if (!idx.length) return;
+    const act = selected;
+    enqueue(`setlayer:${Math.random()}`, async () => {
+      const r = await invoke<Output>("set_layer", { params: snap(), indices: idx, layer });
+      // Przeniesione są teraz ostatnimi obiektami warstwy, w tej samej kolejności.
+      const last = r.objects.findLastIndex((o) => o.layer === layer);
+      const moved = idx.map((_, k) => last - idx.length + 1 + k);
+      activeLayer = layer;
+      selected = act != null && idx.includes(act) ? moved[idx.indexOf(act)] : null;
+      selExtra = moved.filter((k) => k !== selected);
       return r;
     });
   }
@@ -393,6 +456,14 @@
       selected = hit;
       tab = "obiekt";
     }
+  }
+
+  /// Zaznaczenie z listy (zakres Shiftem): aktywny + pozostałe.
+  function selectSet(active: number, extra: number[]) {
+    keepExtra = active !== selected;
+    selected = active;
+    selExtra = extra;
+    tab = "obiekt";
   }
 
   async function pick(x, y, add = false) {
@@ -443,7 +514,7 @@
     try {
       const info = await invoke<Source>("trace_ref", { id });
       source = { ...info, project: null };
-      Object.assign(params, { width_mm: +r.w.toFixed(1), img_x: r.x, img_y: r.y, bg_rgb: info.bg_rgb, remove_bg: false, image_ref: false });
+      Object.assign(params, { width_mm: +r.w.toFixed(1), img_x: r.x, img_y: r.y, bg_rgb: info.bg_rgb, remove_bg: !!info.bg_plain, image_ref: false });
       tracing = id;
       selImage = null;
       selected = null;
@@ -530,6 +601,32 @@
     selected = all.at(-1) ?? null;
     selExtra = all.slice(0, -1);
   }
+
+  function selectInvertObjects() {
+    const was = new Set([selected, ...selExtra]);
+    selectWhere((o, i) => o.layer !== 0 && !was.has(i));
+  }
+  /// Zaznacza obiekty spełniające warunek (widoczne, niezablokowane); aktywny zostaje, jeśli pasuje.
+  function selectWhere(pred: (o: Obj, i: number) => boolean) {
+    const idx = (out?.objects ?? []).map((o, i) => [o, i] as const).filter(([o, i]) => o.visible && !o.locked && pred(o, i)).map(([, i]) => i);
+    keepExtra = true;
+    refSel = [];
+    selected = selected != null && idx.includes(selected) ? selected : (idx.at(-1) ?? null);
+    selExtra = idx.filter((i) => i !== selected);
+    if (selected != null) tab = "obiekt";
+    status = t("Zaznaczono: {0}", idx.length);
+  }
+  /// Jak „Select Similar” w Blenderze: to samo co aktywny obiekt.
+  function selectSimilar(by: "thread" | "kind" | "layer") {
+    const a = obj;
+    if (!a) return;
+    selectWhere((o) => (by === "thread" ? o.thread.code === a.thread.code : by === "kind" ? o.kind === a.kind : o.layer === a.layer));
+  }
+  const SIMILAR_ITEMS = () => [
+    { label: t("Ta sama nić (kolor)"), fn: () => selectSimilar("thread"), key: "C", hot: "C", dis: !obj },
+    { label: t("Ten sam rodzaj ściegu"), fn: () => selectSimilar("kind"), key: "T", hot: "T", dis: !obj },
+    { label: t("Ta sama warstwa"), fn: () => selectSimilar("layer"), key: "L", hot: "L", dis: !obj },
+  ];
 
   async function sample(fx, fy) {
     if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return;
@@ -746,6 +843,8 @@
         { label: t("Zastosuj"), sub: APPLY_ITEMS(), dis: !plainVec() },
         null,
         ...(canXf && !obj.vector!.text?.font.startsWith("✿ ") ? [{ label: t("Edycja punktów"), fn: () => toggleEditMode(), key: key1("edit_mode") }, null] : []),
+        { label: t("Zaznacz podobne"), sub: SIMILAR_ITEMS(), key: key1("sel_similar") },
+        { label: t("Przenieś do warstwy"), dis: obj.layer === 0, sub: layers.filter((l) => !l.raster).map((l) => ({ label: tb(l.name), fn: () => setLayer(l.id), dis: l.id === obj.layer })) },
         { label: t("Ukryj"), fn: () => run("hide"), key: key1("hide") },
         { label: t("Usuń"), fn: () => run("delete"), key: key1("delete") },
       ],
@@ -765,7 +864,7 @@
         null,
         { label: ed?.closed ? t("Otwórz kształt") : t("Zamknij kształt"), fn: () => E()?.toggleCyclic(), key: key1("cyclic"), dis: ed?.rails || (ed?.subs ?? 0) > 0 },
         { label: t("Odwróć kierunek"), fn: () => E()?.reverse() },
-        ...(ed?.satin ? [null, { label: t("Zwęź końce satyny"), fn: () => E()?.taper() }, { label: t("Wyrównaj szerokość"), fn: () => E()?.evenWidth() }] : []),
+        ...(ed?.satin ? [null, ...(ed.closed ? [] : [{ label: t("Zwęź końce satyny"), fn: () => E()?.taper() }]), { label: t("Wyrównaj szerokość"), fn: () => E()?.evenWidth() }] : []),
         null,
         { label: t("Zaznacz wszystko"), fn: () => E()?.selectAll(), key: key1("pt_all") },
       ],
@@ -906,7 +1005,7 @@
       case "open": return open();
       case "save": return saveProject(false);
       case "save_as": return saveProject(true);
-      case "export_pes": return out?.stitches && save("pes");
+      case "export_pes": return out?.stitches && save(exportFmt);
       case "undo": return doUndo(-1);
       case "redo": return doUndo(1);
       case "prefs": return (showPrefs = !showPrefs);
@@ -938,7 +1037,8 @@
       case "toolbar": return (showToolbar = !showToolbar);
       case "sidebar": return (sidebar = !sidebar);
       case "sel_all": return selImage && (view === "original" || split) ? doSelect("clear") : selectAllObjects();
-      case "sel_invert": return doSelect("invert");
+      case "sel_invert": return selImage && (view === "original" || split) ? doSelect("invert") : selectInvertObjects();
+      case "sel_similar": return obj && (ctxMenu = { x: mouseXY[0], y: mouseXY[1], title: t("Zaznacz podobne"), items: SIMILAR_ITEMS() });
       case "edit_mode": return toggleEditMode();
       case "grab": return useGroup("grab") || vp?.xf("grab") || (!editMode && startGrab(false));
       case "rotate": return useGroup("rotate") || vp?.xf("rotate");
@@ -988,6 +1088,7 @@
   async function closeThreads() {
     showThreads = false;
     await invoke("set_owned", { codes: $state.snapshot(owned) });
+    await invoke("set_catalog", { name: catalog });
     if (source) requestUpdate();
   }
 
@@ -999,15 +1100,14 @@
 
   function applyPreset(i) {
     const p = PRESETS[i];
-    Object.assign(params, { spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, underlay: true });
+    Object.assign(params, { spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, underlay: true, underlay_level: p.underlay });
   }
 
   // ---- start ----
   $effect(() => {
     (async () => {
       const t = await invoke<ThreadsInfo>("get_threads");
-      allThreads = t.all;
-      owned = t.owned;
+      (catalogs = t.catalogs), (catalog = t.catalog), (owned = t.owned);
       const s = await invoke<Settings>("get_settings");
       s.ui = { ...UI_DEFAULTS, ...(s.ui ?? {}) };
       // Migracja skrótów: Tab przechodzi na tryb edycji (jak w Blenderze), widoki na Ctrl+Tab;
@@ -1021,6 +1121,8 @@
       }
       s.ui.keymap = Object.fromEntries(ACTIONS.map((a) => [a.id, km0[a.id] ?? [...a.keys]]));
       settings = s;
+      if (s.ui.hoop != null && HOOPS[s.ui.hoop]) hoopIdx = s.ui.hoop;
+      if (!s.ui.setupDone) showSetup = true;
       // Okno wsparcia jak w Fork: od 3. uruchomienia co 5 uruchomień, aż ktoś kliknie „Już wspieram”.
       const n = (s.ui.launches = (s.ui.launches ?? 0) + 1);
       checkUpdate(true);
@@ -1115,7 +1217,7 @@
 
 <div class="app">
   <!-- Górny pasek -->
-  <TopBar {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1}
+  <TopBar {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1} fmt={exportFmt} bind:showSetup bind:showFeedback
     bind:showDensity bind:showThreads bind:showCalib bind:showPrefs bind:showSupport {checkUpdate} />
 
   <main>
@@ -1142,6 +1244,23 @@
             {:else}<div class="msep"></div>{/if}
           {/each}
         </Popup>
+        <button class="flat mbtn" class:on={selMenu} bind:this={selBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => (selMenu = !selMenu)}>{t("Zaznacz")}</button>
+        <Popup anchor={selBtn} bind:open={selMenu} minWidth={230}>
+          {#each [
+            [t("Wszystko"), "A", () => { (selected = null), (refSel = []), selectAllObjects(); }, !out?.objects.length],
+            [t("Nic"), "Alt+A", () => { (selected = null), (selExtra = []), (refSel = []); }, selected == null && !refSel.length],
+            [t("Odwróć"), key1("sel_invert"), selectInvertObjects, !out?.objects.length],
+            null,
+            [t("Podobne: ta sama nić (kolor)"), key1("sel_similar"), () => selectSimilar("thread"), !obj],
+            [t("Podobne: ten sam rodzaj ściegu"), "", () => selectSimilar("kind"), !obj],
+            [t("Podobne: ta sama warstwa"), "", () => selectSimilar("layer"), !obj],
+          ] as it}
+            {#if it}
+              <button class="flat mitem" disabled={it[3]} onclick={() => { selMenu = false; it[2](); }}>
+                <span class="mcheck"></span><span class="grow">{it[0]}</span><span class="dim small">{it[1]}</span></button>
+            {:else}<div class="msep"></div>{/if}
+          {/each}
+        </Popup>
         <div class="grow"></div>
         <SnapMenu bind:cfg={snapCfg} />
         <div class="grow"></div>
@@ -1164,6 +1283,7 @@
       <!-- Ustawienia narzędzia (jak Tool Settings w Blenderze) -->
       <ToolOptions {tool} {drawT} {usable} {activeL} {source} {editObj} {editMode} {obj} {ed} {selImage}
         {doEdit} {doSelect} {cutBackground} {E} {pointMenu} {toggleEditMode} {bake}
+        editAfter={settings.ui?.editAfterDraw !== false} setEditAfter={(v) => ((settings.ui.editAfterDraw = v), saveSettings())}
         bind:selMode bind:wandTol bind:drawThread bind:drawWidth bind:fillShape bind:shapeOpts bind:txt bind:brushMode bind:brushR bind:params />
       <div class="split">
         {#if split && source?.image}
@@ -1196,8 +1316,9 @@
 
     <!-- Prawa kolumna -->
     <aside class="right" style="width:{rightW}px">
-      <Outliner {out} {layers} {activeL} {source} height={outlinerH} {layerOp} {toggleVisible} {moveObj} {selExtra} {addSel} {toggleLock}
-        {refSel} {setRefs} {refLayer} {tracing} pickRef={(id, add) => {
+      <Outliner {out} {layers} {activeL} {source} height={outlinerH} {layerOp} {toggleVisible} {moveObj} {selExtra} {addSel} {selectSet} {toggleLock}
+        {refSel} {setRefs} {refLayer} {tracing}
+        setOpacity={(v) => (selected != null ? edit({ opacity: v }) : refSel.length ? setRefs(refSel.map((id) => ({ id, opacity: v }))) : layerOp("opacity", activeLayer, null, v))} {setLayer} pickRef={(id, add) => {
           keepExtra = true;
           if (add) refSel = refSel.includes(id) ? refSel.filter((i) => i !== id) : [...refSel, id];
           else (selected = null), (refSel = [id]), (sidebarTab = "item");
@@ -1206,11 +1327,11 @@
 
       <div class="gutter row" onpointerdown={resizeOutliner} role="separator"></div>
 
-      <PropsPanel {source} {out} {obj} {hoop} {heightMm} {fits} {usable} {editMode} {price} {currency} {curSym} {money}
+      <PropsPanel extra={selExtra.length} {source} {out} {obj} {hoop} {heightMm} {fits} {usable} {editMode} {price} {currency} {curSym} {money}
         {fitHoop} {setTool} {applyPreset} {edit} {setText} {toggleEditMode} {saveSettings}
         selectObj={(i) => { selected = i; tab = "obiekt"; }}
         xfStitches={(m) => selected != null && enqueue(`xfs:${performance.now()}`, () => invoke<Output>("transform_stitches", { params: snap(), index: selected, m }))}
-        {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace}
+        {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace} {optimizeOrder} selectObjs={(idx) => idx.length && selectSet(idx.at(-1)!, idx.slice(0, -1))}
         bind:tab bind:hoopIdx bind:preset bind:params bind:settings />
     </aside>
   </main>
@@ -1228,7 +1349,15 @@
 </div>
 
 {#if showThreads}
-  <ThreadsModal {allThreads} {closeThreads} bind:owned />
+  <ThreadsModal {catalogs} {closeThreads} bind:owned bind:catalog
+    onimport={async () => {
+      try {
+        const ti = await invoke<ThreadsInfo | null>("import_palette");
+        if (ti) (catalogs = ti.catalogs), (catalog = ti.catalog), (status = t("Dodano paletę: {0}", ti.catalog));
+      } catch (e) {
+        status = String(e);
+      }
+    }} />
 {/if}
 
 {#if showPrefs}
@@ -1258,6 +1387,8 @@
 {:else if showSupport}
   <SupportModal {saveSettings} bind:settings bind:showSupport />
 {/if}
+{#if showSetup}<SetupModal {saveSettings} openThreads={() => (showThreads = true)} bind:settings bind:hoopIdx bind:showSetup />{/if}
+{#if showFeedback}<FeedbackModal machine={MACHINES.find((m) => m.id === settings.ui?.machine)?.name ?? "?"} bind:showFeedback />{/if}
 
 {#if showCalib}
   <CalibModal {oneToOne} {saveSettings} bind:settings bind:showCalib />

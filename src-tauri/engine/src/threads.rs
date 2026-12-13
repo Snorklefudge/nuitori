@@ -1,4 +1,4 @@
-//! Nici: paleta Madeira Polyneon (.gpl z Ink/Stitch), paleta Brother PEC i dobór najbliższego koloru.
+//! Nici: katalogi firm (.gpl z Ink/Stitch + własne pliki użytkownika), paleta Brother PEC i dobór najbliższego koloru.
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Thread {
@@ -11,6 +11,60 @@ const POLYNEON_GPL: &str = include_str!("../palettes/madeira_polyneon.gpl");
 
 pub fn polyneon() -> Vec<Thread> {
     parse_gpl(POLYNEON_GPL)
+}
+
+/// Katalogi innych firm (pliki .gpl z Ink/Stitch sklejone w jeden).
+const BUNDLED_GPL: &str = include_str!("../palettes/catalogs.gpl");
+/// Katalog domyślny; jego kody są bez przedrostka (zgodność ze starszymi projektami i ustawieniami).
+pub const DEFAULT_CATALOG: &str = "Madeira Polyneon";
+
+/// Katalog nici jednej firmy / serii.
+#[derive(Clone, Debug)]
+pub struct Catalog {
+    pub name: String,
+    pub threads: Vec<Thread>,
+}
+
+/// Katalog z pliku .gpl: nazwa z linii „Name:” (bez „Ink/Stitch: ”), inaczej `fallback`.
+/// Kody dostają przedrostek nazwy katalogu („Isacord Polyester 0015”) — numery różnych firm się powtarzają.
+/// Powtórzone kody w jednym katalogu: zostaje pierwszy.
+pub fn catalog_from_gpl(text: &str, fallback: &str) -> Catalog {
+    let name = text.lines().find_map(|l| l.strip_prefix("Name:")).map(|n| n.trim().trim_start_matches("Ink/Stitch:").trim().to_string())
+        .filter(|n| !n.is_empty()).unwrap_or_else(|| fallback.to_string());
+    let mut seen = std::collections::HashSet::new();
+    let threads = parse_gpl(text).into_iter()
+        .map(|t| Thread { code: if name == DEFAULT_CATALOG { t.code } else { format!("{name} {}", t.code) }, ..t })
+        .filter(|t| seen.insert(t.code.clone()))
+        .collect();
+    Catalog { name, threads }
+}
+
+/// Wszystkie katalogi: Madeira Polyneon, wbudowane, potem pliki .gpl z `user_dir` (ten sam tytuł zastępuje wbudowany).
+pub fn catalogs(user_dir: Option<&std::path::Path>) -> Vec<Catalog> {
+    let mut all = vec![Catalog { name: DEFAULT_CATALOG.into(), threads: polyneon() }];
+    let mut chunk = String::new();
+    for line in BUNDLED_GPL.lines().chain(std::iter::once("GIMP Palette")) {
+        if line.trim() == "GIMP Palette" && !chunk.is_empty() {
+            all.push(catalog_from_gpl(&chunk, "?"));
+            chunk.clear();
+        }
+        chunk.push_str(line);
+        chunk.push('\n');
+    }
+    all.retain(|c| !c.threads.is_empty());
+    let mut files: Vec<_> = user_dir.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten()
+        .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gpl"))).collect();
+    files.sort();
+    for p in files {
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        let c = catalog_from_gpl(&text, &p.file_stem().unwrap_or_default().to_string_lossy());
+        if c.threads.is_empty() {
+            continue;
+        }
+        all.retain(|o| o.name != c.name);
+        all.push(c);
+    }
+    all
 }
 
 /// Format GIMP Palette: "R G B  Nazwa ... Numer" (numer to ostatnie słowo).
@@ -77,4 +131,25 @@ pub fn to_lab(rgb: [u8; 3]) -> [f32; 3] {
     let f = |t: f32| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
     let (fx, fy, fz) = (f(x), f(y), f(z));
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_catalogs_have_unique_prefixed_codes() {
+        let all = catalogs(None);
+        assert!(all.len() > 60, "{}", all.len());
+        assert_eq!(all[0].name, DEFAULT_CATALOG);
+        assert!(all[0].threads.iter().any(|t| t.code == "1800"));
+        let isa = all.iter().find(|c| c.name == "Isacord Polyester").expect("Isacord");
+        assert!(isa.threads.iter().any(|t| t.code == "Isacord Polyester 0015"));
+        let mut seen = std::collections::HashSet::new();
+        for c in &all {
+            for t in &c.threads {
+                assert!(seen.insert(&t.code), "powtórzony kod {}", t.code);
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 // Drives the Nuitori webview through the Chrome DevTools Protocol (no OS mouse/keyboard).
 import { execFileSync, execSync } from "node:child_process";
-import { writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
+import { writeFileSync, readFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,12 @@ export async function launch(file) {
   const env = join(OUT, "env");
   mkdirSync(join(env, "roaming"), { recursive: true });
   mkdirSync(join(env, "local"), { recursive: true });
+  // Kreator startowy pominięty (testy zaczynają od pustego programu jak dotąd).
+  const cfg = join(env, "roaming", "nuitori", "config.json");
+  mkdirSync(dirname(cfg), { recursive: true });
+  const c = existsSync(cfg) ? JSON.parse(readFileSync(cfg, "utf8")) : {};
+  c.ui = { ...(c.ui ?? {}), setupDone: !process.env.NUI_SETUP, supported: true };
+  writeFileSync(cfg, JSON.stringify(c));
   const ink = join(process.env.APPDATA, "inkscape");
   if (existsSync(ink) && !existsSync(join(env, "roaming", "inkscape"))) symlinkSync(ink, join(env, "roaming", "inkscape"), "junction");
   const cmd = "$env:APPDATA='" + env + "\\roaming'; $env:LOCALAPPDATA='" + env + "\\local'; " +

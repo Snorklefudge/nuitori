@@ -272,6 +272,18 @@ mod tests {
     use crate::design::{ColorBlock, Pt};
     use crate::threads::polyneon;
 
+    /// PES v6 z pyembroidery: trzy bloki, nici z nagłówka (powtórzona czerwień), nie z palety PEC.
+    #[test]
+    fn pes_v6_real_threads() {
+        let d = read_pes(include_bytes!("../testdata/threads_v6.pes")).unwrap();
+        let got: Vec<_> = d.blocks.iter().map(|b| (b.thread.rgb, b.thread.code.as_str(), b.thread.name.as_str())).collect();
+        assert_eq!(got, vec![
+            ([0xE0, 0x3A, 0x1E], "Brother 800", "Poppy Red"),
+            ([0x1E, 0x6F, 0xE0], "Brother 405", "Royal Blue"),
+            ([0xE0, 0x3A, 0x1E], "Brother 800", "Poppy Red"),
+        ]);
+    }
+
     #[test]
     fn pes_and_dst_read_back() {
         let d = sample();
@@ -425,6 +437,52 @@ pub fn read_dst(data: &[u8]) -> Result<Design, String> {
     r.finish()
 }
 
+/// Lista nici z nagłówka PES v5 / v6 (inne wersje: None → kolory z palety PEC).
+fn pes_threads(data: &[u8]) -> Option<Vec<Thread>> {
+    let v6 = match data.get(..8)? {
+        b"#PES0060" => true,
+        b"#PES0050" | b"#PES0055" | b"#PES0056" => false,
+        _ => return None,
+    };
+    let mut i = 12 + 4;
+    let u16le = |i: &mut usize| -> Option<usize> {
+        let v = u16::from_le_bytes(data.get(*i..*i + 2)?.try_into().ok()?) as usize;
+        *i += 2;
+        Some(v)
+    };
+    let string = |i: &mut usize| -> Option<String> {
+        let n = *data.get(*i)? as usize;
+        let s = String::from_utf8_lossy(data.get(*i + 1..*i + 1 + n)?).trim().to_string();
+        *i += 1 + n;
+        Some(s)
+    };
+    for _ in 0..if v6 { 5 } else { 1 } {
+        string(&mut i)?; // opis, kategoria, autor, słowa kluczowe, komentarz
+    }
+    i += if v6 { 36 } else { 24 };
+    string(&mut i)?; // plik obrazu
+    i += 24;
+    // Wypełnienia programowalne, motywy, pióra: przy ich obecności dalszy układ jest inny — rezygnujemy.
+    for _ in 0..3 {
+        if u16le(&mut i)? != 0 {
+            return None;
+        }
+    }
+    let n = u16le(&mut i)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let code = string(&mut i)?;
+        let rgb: [u8; 3] = data.get(i..i + 3)?.try_into().ok()?;
+        i += 3 + 5;
+        let name = string(&mut i)?;
+        let brand = string(&mut i)?;
+        string(&mut i)?; // tabela kolorów
+        let name = if name.is_empty() { format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]) } else { name };
+        out.push(Thread { rgb, code: if brand.is_empty() { code } else { format!("{brand} {code}").trim().to_string() }, name });
+    }
+    Some(out)
+}
+
 /// PES (dowolna wersja): czytany tylko blok PEC — kolory z palety Brother, ściegi.
 pub fn read_pes(data: &[u8]) -> Result<Design, String> {
     if !data.starts_with(b"#PES") {
@@ -432,7 +490,21 @@ pub fn read_pes(data: &[u8]) -> Result<Design, String> {
     }
     let pec = u32::from_le_bytes(data.get(8..12).ok_or("PES file too short")?.try_into().unwrap()) as usize;
     let cc = *data.get(pec + 48).ok_or("PES file too short")? as usize;
-    let colors = data.get(pec + 49..pec + 50 + cc).ok_or("PES file too short")?.iter().map(|&i| pec_thread(i as usize)).collect();
+    let idx = data.get(pec + 49..pec + 50 + cc).ok_or("PES file too short")?;
+    // PES v5 / v6 zapisują prawdziwe nici (kolor RGB, numer, nazwa); PEC ma tylko indeksy palety Brother.
+    // Mniej nici niż zmian koloru = nici się powtarzają: ten sam indeks PEC → ta sama nić (jak w pyembroidery).
+    let real = pes_threads(data).unwrap_or_default();
+    let colors = if real.len() > idx.len() {
+        real
+    } else if !real.is_empty() {
+        let mut seen: Vec<u8> = Vec::new();
+        idx.iter().map(|&i| {
+            let k = seen.iter().position(|&s| s == i).unwrap_or_else(|| { seen.push(i); seen.len() - 1 });
+            real.get(k).cloned().unwrap_or_else(|| pec_thread(i as usize))
+        }).collect()
+    } else {
+        idx.iter().map(|&i| pec_thread(i as usize)).collect()
+    };
     let mut r = Reader::new(colors);
     let mut i = pec + 528;
     let byte = |i: usize| data.get(i).copied().ok_or("PES stitch data cut short");

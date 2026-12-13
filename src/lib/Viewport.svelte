@@ -155,7 +155,7 @@
   // Edycja krzywej (Object / Edit Mode) — logika w editor.js, tu tylko podpięcie do płótna.
   let edInfo = $state<string | null>(null);
   const ed = new CurveEditor({
-    commit: (v) => onvector?.(ed.index!, v),
+    commit: (v) => (holdNow(), onvector?.(ed.index!, v)),
     redraw: () => draw(),
     notify: (st) => {
       edInfo = st.info;
@@ -171,7 +171,9 @@
   let inside = false; // kursor nad płótnem
   let noCtx = false; // PPM użyty do anulowania / zakończenia — bez menu
   const vw = () => ({ pos, toWorld, toScreen, scale, w, h, snapping, rotInc: snap.rot,
-    snapMove: (d: Pt, src: Pt[], extra: Pt[], axis: "x" | "y" | null = null) => snapDelta(d, src, ed.mode === "edit" ? [] : [ed.index!].filter((x) => x != null), extra, axis),
+    // Edytowany obiekt nigdy nie jest celem (jego stare punkty i obrys przyciągałyby przesuwane punkty do starego miejsca);
+    // w Edit Mode celami są za to jego niezaznaczone punkty (extra).
+    snapMove: (d: Pt, src: Pt[], extra: Pt[], axis: "x" | "y" | null = null) => snapDelta(d, src, [ed.index!].filter((x) => x != null), extra, axis),
     clearSnap: () => (snapHit = null) });
 
   const fitZoom = $derived(isOrig
@@ -209,7 +211,31 @@
     draw();
   });
 
-  const opacityOf = (i: number) => out?.objects[i]?.opacity ?? 1;
+  // Krycie w widoku: obiekt / obraz × jego warstwa (grupa).
+  const layerA = (id: number) => out?.layers.find((l) => l.id === id)?.opacity ?? 1;
+  const opacityOf = (i: number) => (out?.objects[i]?.opacity ?? 1) * layerA(out?.objects[i]?.layer ?? 0);
+  type Aff = [number, number, number, number, number, number];
+  /// Obiekty w trakcie G / R / S (grupa, cały obiekt, pole panelu N) i ich przekształcenie (ctx.transform).
+  function movingNow(): { idx: number[]; m: Aff } | null {
+    if (gxf) {
+      const [m0, m1, m2, m3] = gxf.M, [px, py] = gxf.pivot;
+      return { idx: gxf.idx, m: [m0, m2, m1, m3, px - m0 * px - m1 * py + gxf.d[0], py - m2 * px - m3 * py + gxf.d[1]] };
+    }
+    const m = panelPrev?.m ?? (edOn && ed.xf && !editMode ? affineOf(ed.xf.v0.pts, ed.xf.v.pts) : null);
+    const i = panelPrev?.index ?? ed.index;
+    return m && i != null ? { idx: [i], m } : hold;
+  }
+  // Ostatnie przekształcenie po zatwierdzeniu: trzyma podgląd do przyjścia nowych ściegów (bez mignięcia starych).
+  let lastMv: { idx: number[]; m: Aff } | null = null;
+  let hold: { idx: number[]; m: Aff } | null = null;
+  function holdNow() {
+    const h = (hold = lastMv);
+    // Gdy wynik nie przyjdzie (błąd), po 5 s wracamy do zwykłego widoku.
+    if (h) setTimeout(() => hold === h && ((hold = null), draw()), 5000);
+  }
+  /// Przy pełnym podglądzie przesuwane obiekty znikają z warstwy statycznej i są rysowane ściegami w nowym miejscu.
+  let hidden: number[] = [];
+  let hiddenRefs: number[] = [];
 
   // Widok „Kolory”: kontury obiektów (mm) → Path2D, ostre przy każdym powiększeniu.
   $effect(() => {
@@ -354,9 +380,9 @@
     ctx.stroke();
 
     const refsAt = (top: boolean) => {
-      for (const r of refs) if (!!r.top === top) {
+      for (const r of refs) if (!!r.top === top && !hiddenRefs.includes(r.id)) {
         toMm();
-        ctx.globalAlpha = r.opacity;
+        ctx.globalAlpha = r.opacity * layerA(r.layer);
         ctx.imageSmoothingEnabled = true;
         drawRef(ctx, r);
         ctx.globalAlpha = 1;
@@ -366,6 +392,7 @@
     if (view === "colors") {
       toMm();
       for (const f of flatPaths) {
+        if (hidden.includes(f.obj)) continue;
         ctx.globalAlpha = opacityOf(f.obj);
         ctx.fillStyle = f.fill;
         ctx.fill(f.p, f.rule);
@@ -385,6 +412,7 @@
       };
       if (sim == null) {
         for (const p of paths) for (const s of p.parts) {
+          if (hidden.includes(s.obj)) continue;
           ctx.globalAlpha = opacityOf(s.obj);
           stroke(p, s.p);
         }
@@ -513,7 +541,12 @@
     // Tamborek: materiał, siatka 10 mm, obrys.
     const hx = center.x - (hoop.w / 2) * scale, hy = center.y - (hoop.h / 2) * scale;
     const hw = hoop.w * scale, hh = hoop.h * scale;
-    const key = [cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer, !!srcImg, refs.map((r) => `${r.id},${r.x},${r.y},${r.w},${r.rot},${r.opacity},${r.top}`).join("|")].join();
+    const mv = movingNow();
+    lastMv = mv === hold ? null : mv;
+    const live = !!mv && !nav.liveLight && sim == null;
+    hidden = live ? mv!.idx : [];
+    hiddenRefs = live && gxf ? gxf.refs : [];
+    const key = [sim, hidden.join(":"), hiddenRefs.join(":"), cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer, !!srcImg, refs.map((r) => `${r.id},${r.x},${r.y},${r.w},${r.rot},${r.opacity},${r.top}`).join("|")].join();
     if (key !== baseKey || !baseCanvas) {
       baseKey = key;
       baseCanvas ??= document.createElement("canvas");
@@ -561,22 +594,36 @@
     }
 
     // G / R / S całego obiektu albo pole panelu N: podgląd prawdziwego kształtu (litery, wypełnienie) w nowym położeniu.
-    const xfm = panelPrev?.m ?? (edOn && ed.xf && !editMode ? affineOf(ed.xf.v0.pts, ed.xf.v.pts) : null);
-    const xfIndex = panelPrev?.index ?? ed.index;
-    {
-      const m = xfm;
-      if (m) {
-        ctx.save();
-        ctx.translate(tx, ty);
-        ctx.scale(scale, scale);
-        ctx.transform(...m);
-        ctx.globalAlpha = 0.85;
-        for (const f of flatPaths) if (f.obj === xfIndex) {
+    // Pełny podgląd: ściegi (albo kolory) w nowym położeniu; lżejszy: sam kształt na starym wzorze.
+    if (mv) {
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.scale(scale, scale);
+      ctx.transform(...mv.m);
+      if (gxf) for (const r of refs) if (gxf.refs.includes(r.id)) {
+        ctx.globalAlpha = r.opacity * layerA(r.layer);
+        drawRef(ctx, r);
+      }
+      if (live && view !== "colors") {
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const p of paths) for (const s of p.parts) if (hidden.includes(s.obj)) {
+          ctx.globalAlpha = opacityOf(s.obj);
+          ctx.strokeStyle = p.base;
+          ctx.lineWidth = 0.4;
+          ctx.stroke(s.p);
+          ctx.strokeStyle = p.light;
+          ctx.lineWidth = 0.16;
+          ctx.stroke(s.p);
+        }
+      } else {
+        for (const f of flatPaths) if (mv.idx.includes(f.obj)) {
+          ctx.globalAlpha = live ? opacityOf(f.obj) : 0.85;
           ctx.fillStyle = f.fill;
           ctx.fill(f.p, f.rule);
         }
-        ctx.restore();
       }
+      ctx.restore();
     }
 
     // Edycja krzywej zaznaczonego obiektu.
@@ -593,7 +640,7 @@
         ctx.save();
         ctx.translate(tx, ty);
         ctx.scale(scale, scale);
-        ctx.globalAlpha = r.opacity;
+        ctx.globalAlpha = r.opacity * layerA(r.layer);
         drawRef(ctx, r, c, k);
         ctx.restore();
       }
@@ -612,21 +659,7 @@
 
     // Grupa w trakcie G / R / S: kształty (i podkład) w nowym położeniu.
     if (gxf) {
-      const [m0, m1, m2, m3] = gxf.M, [px, py] = gxf.pivot;
-      ctx.save();
-      ctx.translate(tx, ty);
-      ctx.scale(scale, scale);
-      ctx.transform(m0, m2, m1, m3, px - m0 * px - m1 * py + gxf.d[0], py - m2 * px - m3 * py + gxf.d[1]);
-      for (const r of refs) if (gxf.refs.includes(r.id)) {
-        ctx.globalAlpha = r.opacity;
-        drawRef(ctx, r);
-      }
-      ctx.globalAlpha = 0.85;
-      for (const f of flatPaths) if (gxf.idx.includes(f.obj)) {
-        ctx.fillStyle = f.fill;
-        ctx.fill(f.p, f.rule);
-      }
-      ctx.restore();
+      const [px, py] = gxf.pivot;
       ctx.fillStyle = "#ffa033";
       ctx.fillRect(tx + px * scale - 3, ty + py * scale - 3, 6, 6);
       if (gxf.type !== "grab") {
@@ -864,8 +897,8 @@
   let snapHit: Hit | null = null;
   let geoCache: { key: string; g: Geo } | null = null;
   function geo(skip: number[] = [], extra: Pt[] = []) {
-    const key = `${dataVer}|${skip.join()}|${extra.length}`;
-    if (geoCache?.key !== key || extra.length) geoCache = { key, g: geometry(out, skip, extra) };
+    const key = `${dataVer}|${skip.join()}|${extra.map((p) => p.join()).join(";")}`;
+    if (geoCache?.key !== key) geoCache = { key, g: geometry(out, skip, extra) };
     return geoCache.g;
   }
   const snapping = (e?: MouseEvent | null, what: "move" | "rotate" | "scale" = "move") => (snap.on !== !!e?.ctrlKey) && snap[what];
@@ -880,8 +913,9 @@
   /// Przesunięcie punktów src o d z przyciąganiem (obiekt, podkład, punkty w Edit Mode).
   /// axis: ruch zablokowany na osi (X / Y) — jak w Blenderze: cel pod kursorem, przesunięcie tylko wzdłuż osi
   /// tak, żeby punkt bazowy miał tę samą współrzędną co cel.
-  function snapDelta(d: Pt, src: Pt[], skip: number[], extra: Pt[] = [], axis: "x" | "y" | null = null): Pt {
-    const g = geo(skip, extra), tol = 10 / scale;
+  function snapDelta(d: Pt, src: Pt[], skip: number[], extra: Pt[] = [], axis: "x" | "y" | null = null, skipRefs: number[] = []): Pt {
+    // Rogi obrazów podkładu też są celami (oprócz przesuwanych).
+    const g = geo(skip, [...extra, ...refs.filter((r) => !skipRefs.includes(r.id)).flatMap((r) => refPoly(r))]), tol = 10 / scale;
     if (axis && src.length) {
       const ax = axis === "x" ? 0 : 1;
       const hit = nearest(toWorld(...mouse), snap, g, tol);
@@ -1315,8 +1349,8 @@
   $effect(() => {
     void out;
     untrack(() => {
-      if (!panelPrev) return;
-      panelPrev = null;
+      if (!panelPrev && !hold) return;
+      panelPrev = hold = null;
       draw();
     });
   });
@@ -1364,7 +1398,7 @@
       let d: Pt = [g.cur[0] - g.start[0], g.cur[1] - g.start[1]];
       if (g.axis === "x") d[1] = 0;
       if (g.axis === "y") d[0] = 0;
-      if (snapping(e, "move")) d = snapDelta(d, g.src, g.idx, [], g.axis);
+      if (snapping(e, "move")) d = snapDelta(d, g.src, g.idx, [], g.axis, g.refs);
       if (g.axis === "x") d[1] = 0;
       if (g.axis === "y") d[0] = 0;
       (g.d = d), (g.M = [1, 0, 0, 1]), (g.rot = 0);
@@ -1389,7 +1423,7 @@
     draw();
     if (!g) return;
     const moved = Math.hypot(g.d[0], g.d[1]) > 1e-4 || g.M.some((v: number, i: number) => Math.abs(v - [1, 0, 0, 1][i]) > 1e-5);
-    if (moved) ongroup?.({ idx: g.idx, refs: g.refs, pivot: g.pivot, M: g.M, d: g.d, rot: g.rot });
+    if (moved) holdNow(), ongroup?.({ idx: g.idx, refs: g.refs, pivot: g.pivot, M: g.M, d: g.d, rot: g.rot });
   }
   export const grouping = () => !!gxf;
 

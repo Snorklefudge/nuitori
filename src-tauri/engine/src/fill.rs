@@ -607,8 +607,27 @@ pub fn running(line: &[(f32, f32)], len: f32, path: &mut PathBuilder) {
     }
 }
 
+/// Ścieg prosty z powtórzeniami: każdy ścieg szyty tam i z powrotem (`reps` = 3: potrójny „bean”, 5: pięciokrotny).
+/// Grubsza linia niż pojedynczy ścieg — na detale za wąskie na satynę.
+pub fn running_rep(line: &[(f32, f32)], len: f32, reps: u8, path: &mut PathBuilder) {
+    if line.len() < 2 {
+        return;
+    }
+    let pts = resample(line, len);
+    path.go(pts[0].0, pts[0].1);
+    for w in pts.windows(2) {
+        path.stitch(w[1].0, w[1].1);
+        for _ in 0..reps.max(1).saturating_sub(1) / 2 {
+            path.stitch(w[0].0, w[0].1);
+            path.stitch(w[1].0, w[1].1);
+        }
+    }
+}
+
 /// Odstęp przejść satyny (mm, między kolejnymi przejściami w poprzek kolumny) — 0,4 mm szczyt–szczyt, jak domyślnie w Ink/Stitch.
 const SATIN_SPACING: f32 = 0.2;
+/// Skrócenie otwartych końców satyny (mm) — kompensacja pchania (push comp).
+const PUSH_COMP: f32 = 0.2;
 /// Ściegi satyny dłuższe niż to (mm) są dzielone na kilka — szeroka satyna nie wisi luźno.
 const SATIN_MAX_STITCH: f32 = 7.0;
 /// Gęsto (wewnętrzna strona łuku, zbieg szyn): co drugi ścieg skrócony, gdy nakłucia po tej stronie są bliżej niż to (mm).
@@ -734,6 +753,10 @@ pub fn satin_var(line: &[(f32, f32)], widths: &[f32], pull_comp: f32, underlay: 
         };
         pairs.rotate_left(k);
         pairs.push(pairs[0]);
+    } else if cc[n - 1] > 4.0 * PUSH_COMP {
+        // Kompensacja pchania: materiał wypycha otwarte końce kolumny na zewnątrz — skracamy ją na obu końcach.
+        let end = cc[n - 1] - PUSH_COMP;
+        pairs = pairs.into_iter().zip(&cc).filter(|&(_, &s)| s >= PUSH_COMP && s <= end).map(|(p, _)| p).collect();
     }
     satin_pairs(&pairs, pull_comp, underlay, path);
 }

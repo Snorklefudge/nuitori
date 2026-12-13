@@ -1,21 +1,54 @@
 import { t } from "./i18n.ts";
 import type { UiSettings } from "./types.ts";
 
-export const HOOPS = [
-  { name: "EF74 · 100 × 100 mm", w: 100, h: 100 },
-  { name: "EF75 · 130 × 180 mm", w: 130, h: 180 },
-  { name: "EF81 · 160 × 260 mm", w: 160, h: 260 },
+// Maszyny: format pliku i typowe tamborki (pole haftu, mm). Indeksy HOOPS zapisują się w projektach —
+// nowe tamborki tylko na końcu listy.
+export type MachineId = "brother" | "janome" | "bernina" | "viking" | "commercial" | "other";
+export const MACHINES: { id: MachineId; name: string; format: "pes" | "dst" | "jef" | "exp"; note?: string }[] = [
+  { id: "brother", name: "Brother / Baby Lock", format: "pes" },
+  { id: "janome", name: "Janome / Elna", format: "jef" },
+  { id: "bernina", name: "Bernina / Melco", format: "exp" },
+  { id: "viking", name: "Husqvarna Viking / Pfaff", format: "dst", note: t("Te maszyny używają formatu VP3, którego Nuitori jeszcze nie zapisuje. Część modeli czyta DST — sprawdź w instrukcji maszyny.") },
+  { id: "commercial", name: t("Wieloigłowa / przemysłowa (Tajima, Ricoma, SWF…)"), format: "dst" },
+  { id: "other", name: t("Inna"), format: "dst", note: t("DST czyta prawie każda maszyna. Inny format wybierzesz w Plik → Eksport do innej maszyny.") },
+];
+export const HOOPS: { name: string; w: number; h: number; m: MachineId }[] = [
+  { name: "EF74 · 100 × 100 mm", w: 100, h: 100, m: "brother" },
+  { name: "EF75 · 130 × 180 mm", w: 130, h: 180, m: "brother" },
+  { name: "EF81 · 160 × 260 mm", w: 160, h: 260, m: "brother" },
+  { name: "200 × 200 mm", w: 200, h: 200, m: "brother" },
+  { name: "200 × 300 mm", w: 200, h: 300, m: "brother" },
+  { name: "SQ14 · 140 × 140 mm", w: 140, h: 140, m: "janome" },
+  { name: "RE20 · 170 × 200 mm", w: 170, h: 200, m: "janome" },
+  { name: "SQ20 · 200 × 200 mm", w: 200, h: 200, m: "janome" },
+  { name: "RE28 · 200 × 280 mm", w: 200, h: 280, m: "janome" },
+  { name: "100 × 130 mm", w: 100, h: 130, m: "bernina" },
+  { name: "145 × 255 mm", w: 145, h: 255, m: "bernina" },
+  { name: "260 × 400 mm", w: 260, h: 400, m: "bernina" },
+  { name: "120 × 120 mm", w: 120, h: 120, m: "viking" },
+  { name: "240 × 150 mm", w: 240, h: 150, m: "viking" },
+  { name: "360 × 200 mm", w: 360, h: 200, m: "viking" },
+  { name: "120 × 120 mm", w: 120, h: 120, m: "commercial" },
+  { name: "150 × 150 mm", w: 150, h: 150, m: "commercial" },
+  { name: "210 × 210 mm", w: 210, h: 210, m: "commercial" },
+  { name: "300 × 300 mm", w: 300, h: 300, m: "commercial" },
+  { name: "100 × 100 mm", w: 100, h: 100, m: "other" },
+  { name: "130 × 180 mm", w: 130, h: 180, m: "other" },
+  { name: "200 × 200 mm", w: 200, h: 200, m: "other" },
+  { name: "200 × 300 mm", w: 200, h: 300, m: "other" },
 ];
 // Materiał → parametry ściegów + flizelina (podpowiedź jak w Hatch „Auto Fabric”).
 export const PRESETS = [
-  { name: t("Koszulka (dzianina)"), spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3,
+  { name: t("Koszulka (dzianina)"), spacing: 0.45, stitch_len: 4.0, pull_comp: 0.3, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania (cutaway / no-show mesh), najlepiej termo. Nie używaj odrywanej — dzianina się rozciąga.") },
-  { name: t("Bluza / polo"), spacing: 0.42, stitch_len: 3.5, pull_comp: 0.25,
+  { name: t("Bluza / polo"), spacing: 0.42, stitch_len: 4.0, pull_comp: 0.25, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania, średnia (ok. 75 g/m²). Na polar i grubą pętelkę dodaj na wierzch folię rozpuszczalną w wodzie.") },
-  { name: t("Tkanina (płótno, jeans)"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.2,
+  { name: t("Tkanina (płótno, jeans)"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.15, underlay: "auto" as const,
     stabilizer: t("Flizelina odrywana (tearaway), średnia. Przy gęstym wzorze dwie warstwy.") },
-  { name: t("Ręcznik (frotte)"), spacing: 0.4, stitch_len: 3.0, pull_comp: 0.4,
+  { name: t("Ręcznik (frotte)"), spacing: 0.38, stitch_len: 4.0, pull_comp: 0.35, underlay: "heavy" as const,
     stabilizer: t("Pod spód flizelina odrywana, na wierzch folia rozpuszczalna w wodzie — pętelki nie przebijają ściegu. Ustaw mocny podkład.") },
+  { name: t("Skóra / winyl"), spacing: 0.6, stitch_len: 4.0, pull_comp: 0.1, underlay: "light" as const,
+    stabilizer: t("Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.") },
 ];
 export const KIND_LABELS = {
   auto: t("Auto — satyna dla napisów i linii"),
@@ -28,6 +61,11 @@ export const KIND_LABELS = {
   running: t("Ścieg prosty"),
   stitches: t("Gotowe ściegi (z pliku maszyny)"),
   applique: t("Aplikacja (naszywany materiał)"),
+};
+/// Krótkie nazwy na przycisku listy (pełne w rozwinięciu i w podpowiedzi).
+export const KIND_SHORT = {
+  auto: t("Auto"), tatami: t("Tatami"), contour: t("Konturowe"), gradient: t("Gradient"), fur: t("Sierść"), cross: t("Kratka"),
+  satin: t("Satyna"), running: t("Ścieg prosty"), stitches: t("Z pliku"), applique: t("Aplikacja"),
 };
 export const CARD_MM = [85.6, 53.98];
 
@@ -71,6 +109,7 @@ export const ACTIONS = [
   { id: "sidebar", label: t("Panel boczny"), keys: ["N"] },
   { id: "sel_all", label: t("Wyczyść zaznaczenie (cały obraz)"), keys: ["A", "Alt+A"] },
   { id: "sel_invert", label: t("Odwróć zaznaczenie"), keys: ["Ctrl+I"] },
+  { id: "sel_similar", label: t("Zaznacz podobne (nić, rodzaj ściegu, warstwa)"), keys: ["Shift+L"] },
   { id: "grab", label: t("Przesuń (obiekt / zaznaczone punkty)"), keys: ["G"] },
   { id: "rotate", label: t("Obróć (obiekt / punkty; jeden punkt — uchwyty)"), keys: ["R"] },
   { id: "scale", label: t("Skaluj (satyna w Edit Mode: szerokość punktów)"), keys: ["S"] },
