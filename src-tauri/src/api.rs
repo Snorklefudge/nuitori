@@ -2000,6 +2000,7 @@ pub async fn open_link(which: String, title: Option<String>, body: Option<String
     let feedback;
     let url = match which.as_str() {
         "sponsors" => "https://ko-fi.com/snorklefudge",
+        "form" => "https://tally.so/r/Ger70e",
         "repo" => "https://github.com/Snorklefudge/nuitori",
         "issues" => "https://github.com/Snorklefudge/nuitori/issues",
         "feedback" => {

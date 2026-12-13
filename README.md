@@ -10,7 +10,7 @@ Free desktop embroidery editor: turn photos, logos and SVG files into machine em
 > Windows may show “Windows protected your PC” the first time — the installer isn't code-signed yet.
 > Click **More info → Run anyway**.
 
-Sample projects to open right away: [`samples/`](samples) (fox, mushroom, mountain badge).
+Sample projects to open right away: [`samples/`](samples) (lucky cat, mountain badge).
 
 ![Nuitori editor](docs/screenshots/editor.png)
 
@@ -92,7 +92,7 @@ All shortcuts can be changed in **Edit → Settings**.
 
 ## Feedback
 
-**Help → Send feedback** opens a GitHub issue with the app version and system filled in.
+**Help → Send feedback**: a short [form, no account needed](https://tally.so/r/Ger70e), or a GitHub issue with the app version and system filled in.
 Bugs, ideas and “I don't understand how to…” are all useful.
 If you like Nuitori, you can support it on [Ko-fi](https://ko-fi.com/snorklefudge).
 

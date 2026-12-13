@@ -36,16 +36,29 @@ pub fn segment(src: &RgbaImage, p: &PhotoParams, threads: &[Thread]) -> Vec<Obje
         smooth = bilateral(&smooth, w, h, r, 12.0);
     }
 
-    // Tło: przezroczystość albo kolor bliski wybranemu.
+    // Tło: przezroczystość albo kolor bliski wybranemu, ale tylko połączony z brzegiem obrazu —
+    // biały kot na białym tle zostaje (wnętrze konturu nie styka się z brzegiem).
     let bg_lab = to_lab(p.bg_rgb);
     let tol2 = p.bg_tol * p.bg_tol;
+    let near: Vec<bool> = img.pixels().zip(&smooth).map(|(px, &lab)| p.remove_bg && px[3] >= 128 && dist2(lab, bg_lab) < tol2).collect();
+    let mut bg = vec![false; w * h];
+    let mut stack: Vec<usize> = (0..w).flat_map(|x| [x, (h - 1) * w + x]).chain((0..h).flat_map(|y| [y * w, y * w + w - 1])).collect();
+    while let Some(i) = stack.pop() {
+        if bg[i] || !near[i] {
+            continue;
+        }
+        bg[i] = true;
+        let (x, y) = (i % w, i / w);
+        if x > 0 { stack.push(i - 1) }
+        if x + 1 < w { stack.push(i + 1) }
+        if y > 0 { stack.push(i - w) }
+        if y + 1 < h { stack.push(i + w) }
+    }
     let labs: Vec<Option<[f32; 3]>> = img
         .pixels()
         .zip(&smooth)
-        .map(|(px, &lab)| {
-            let is_bg = px[3] < 128 || (p.remove_bg && dist2(lab, bg_lab) < tol2);
-            (!is_bg).then_some(lab)
-        })
+        .zip(&bg)
+        .map(|((px, &lab), &b)| (px[3] >= 128 && !b).then_some(lab))
         .collect();
 
     let centers = kmeans(&labs, p.colors.max(1));
@@ -367,4 +380,26 @@ pub fn guess_background(img: &RgbaImage) -> [u8; 3] {
         .max_by_key(|&i| corners.iter().filter(|c| dist2(to_lab(**c), to_lab(corners[i])) < 100.0).count())
         .unwrap();
     corners[i]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn white_inside_outline_is_kept_but_white_background_removed() {
+        use image::{Rgba, RgbaImage};
+        // Biały kwadrat w czarnej ramce na białym tle.
+        let mut img = RgbaImage::from_pixel(200, 200, Rgba([255, 255, 255, 255]));
+        for y in 40..160 {
+            for x in 40..160 {
+                if !(55..145).contains(&x) || !(55..145).contains(&y) {
+                    img.put_pixel(x, y, Rgba([20, 20, 20, 255]));
+                }
+            }
+        }
+        let p = super::PhotoParams { width_mm: 60.0, colors: 2, remove_bg: true, bg_rgb: [255, 255, 255], bg_tol: 12.0, detail_mm: 1.0 };
+        let objs = super::segment(&img, &p, &crate::threads::polyneon());
+        let white = objs.iter().filter(|o| o.thread.rgb.iter().all(|&c| c > 200)).count();
+        assert_eq!(objs.len(), 2, "ramka + białe wnętrze");
+        assert_eq!(white, 1);
+    }
 }

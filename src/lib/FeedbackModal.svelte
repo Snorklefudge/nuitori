@@ -25,13 +25,17 @@
 </script>
 
 <Modal title={t("Wyślij opinię")} onclose={close} width={480}>
-  <div class="dim">{t("Każda uwaga pomaga — też „nie rozumiem, jak to zrobić”. Otworzy się GitHub z gotowym zgłoszeniem, wystarczy kliknąć Submit (potrzebne darmowe konto).")}</div>
+  <div class="dim">{t("Każda uwaga pomaga — też „nie rozumiem, jak to zrobić”.")}</div>
+  <div class="row-inline">
+    <button class="primary" onclick={() => (invoke("open_link", { which: "form" }), close())}>{t("Formularz (bez konta)")}</button>
+    <span class="dim small">{t("albo zgłoszenie na GitHubie poniżej (darmowe konto, można dołączyć pliki)")}</span>
+  </div>
   <div class="field"><span class="dim">{t("Rodzaj")}</span><Dropdown bind:value={kind} options={KINDS} /></div>
   <input placeholder={t("Tytuł (krótko)")} bind:value={title} />
-  <textarea rows="7" placeholder={kind === "bug" ? t("Co robiłeś, co się stało, czego się spodziewałeś? Jeśli możesz, dołącz plik .nui albo zrzut ekranu na GitHubie.") : t("Napisz, co myślisz…")} bind:value={text}></textarea>
+  <textarea rows="7" placeholder={kind === "bug" ? t("Co się działo, co poszło nie tak, czego się spodziewać? Jeśli możesz, dołącz plik .nui albo zrzut ekranu na GitHubie.") : t("Napisz, co myślisz…")} bind:value={text}></textarea>
   <div class="dim small">{t("Do zgłoszenia dopiszemy wersję programu, system i maszynę — nic więcej.")}</div>
   <div class="row-inline" style="justify-content:flex-end">
-    <button class="primary" disabled={!text.trim()} onclick={send}>{t("Otwórz zgłoszenie")}</button>
+    <button disabled={!text.trim()} onclick={send}>{t("Otwórz zgłoszenie na GitHubie")}</button>
     <button class="flat" onclick={close}>{t("Anuluj")}</button>
   </div>
 </Modal>
