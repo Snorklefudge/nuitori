@@ -20,6 +20,8 @@ pub struct PhotoParams {
     pub bg_tol: f32,
     /// Plamy mniejsze niż detail_mm × detail_mm są wchłaniane przez sąsiadów.
     pub detail_mm: f32,
+    /// Bez przycinania do motywu (konwersja obrazu-podkładu: wynik w miejscu obrazu).
+    pub full_frame: bool,
 }
 
 pub fn segment(src: &RgbaImage, p: &PhotoParams, threads: &[Thread]) -> Vec<Object> {
@@ -328,6 +330,9 @@ fn majority_filter(labels: &mut Vec<u8>, w: usize, h: usize, r: usize) {
 
 /// Prostokąt motywu (bez tła) w pikselach oryginału: (x0, y0, x1, y1).
 pub fn foreground_bbox(src: &RgbaImage, p: &PhotoParams) -> (u32, u32, u32, u32) {
+    if p.full_frame {
+        return (0, 0, src.width(), src.height());
+    }
     let scale = (src.width().max(src.height()) as f32 / 400.0).max(1.0);
     let (tw, th) = ((src.width() as f32 / scale) as u32, (src.height() as f32 / scale) as u32);
     let thumb = imageops::thumbnail(src, tw.max(1), th.max(1));
@@ -396,7 +401,7 @@ mod tests {
                 }
             }
         }
-        let p = super::PhotoParams { width_mm: 60.0, colors: 2, remove_bg: true, bg_rgb: [255, 255, 255], bg_tol: 12.0, detail_mm: 1.0 };
+        let p = super::PhotoParams { width_mm: 60.0, colors: 2, remove_bg: true, bg_rgb: [255, 255, 255], bg_tol: 12.0, detail_mm: 1.0, full_frame: false };
         let objs = super::segment(&img, &p, &crate::threads::polyneon());
         let white = objs.iter().filter(|o| o.thread.rgb.iter().all(|&c| c > 200)).count();
         assert_eq!(objs.len(), 2, "ramka + białe wnętrze");

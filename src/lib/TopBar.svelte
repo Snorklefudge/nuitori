@@ -15,10 +15,20 @@
   let fileMenu = $state(false), editMenu = $state(false), helpMenu = $state(false);
   let fileBtn: HTMLElement | undefined = $state(), editBtn: HTMLElement | undefined = $state(), helpBtn: HTMLElement | undefined = $state();
   import { invoke } from "@tauri-apps/api/core";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  // Okno bez systemowej belki: ten pasek jest belką tytułu (przeciąganie, dwuklik = maksymalizuj).
+  const win = getCurrentWindow();
+  let maximized = $state(false);
+  $effect(() => {
+    const sync = () => win.isMaximized().then((m) => (maximized = m));
+    sync();
+    const un = win.onResized(sync);
+    return () => void un.then((f) => f());
+  });
 </script>
 
-<header class="topbar">
-  <div class="brand"><span class="hanko">縫</span> Nuitori</div>
+<header class="topbar" data-tauri-drag-region>
+  <div class="brand" data-tauri-drag-region><span class="hanko" data-tauri-drag-region>縫</span> Nuitori</div>
   <!-- Menu jak w Blenderze -->
   <button class="flat mbtn" class:on={fileMenu} onpointerenter={() => { if ((fileMenu || editMenu || helpMenu) && !fileMenu) { fileMenu = true; editMenu = helpMenu = false; } }} bind:this={fileBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { fileMenu = !fileMenu; editMenu = helpMenu = false; }}>{t("Plik")}</button>
   <button class="flat mbtn" class:on={editMenu} onpointerenter={() => { if ((fileMenu || editMenu || helpMenu) && !editMenu) { editMenu = true; fileMenu = helpMenu = false; } }} bind:this={editBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { editMenu = !editMenu; fileMenu = helpMenu = false; }}>{t("Edycja")}</button>
@@ -82,10 +92,41 @@
   <div class="vsep"></div>
   <button class="flat" onclick={() => doUndo(-1)} disabled={!source} title={t("Cofnij (Ctrl+Z)")}><Icon name="undo" /></button>
   <button class="flat" onclick={() => doUndo(1)} disabled={!source} title={t("Ponów (Ctrl+Shift+Z)")}><Icon name="redo" /></button>
-  <div class="grow"></div>
-  <span class="dim">{projectFile ?? source?.name ?? ""}</span>
+  <div class="grow" data-tauri-drag-region></div>
+  <span class="dim" data-tauri-drag-region>{projectFile ?? source?.name ?? ""}</span>
   {#if busy}<div class="spinner"></div>{/if}
-  <div class="grow"></div>
+  <div class="grow" data-tauri-drag-region></div>
   <button class="flat" onclick={() => (showThreads = true)} title={t("Moje nici")}><Icon name="spool" /></button>
   <button class="primary" onclick={() => save(fmt)} disabled={!out?.stitches} title={t("Eksport do maszyny (F5) — format ustawisz w Pomoc → Kreator startowy")}><Icon name="export" /> {t("Eksport {0}", fmt.toUpperCase())}</button>
+  <div class="winctl">
+    <button class="flat" onclick={() => win.minimize()} title={t("Minimalizuj")}><svg viewBox="0 0 10 10"><path d="M1 5h8" /></svg></button>
+    <button class="flat" onclick={() => win.toggleMaximize()} title={maximized ? t("Przywróć") : t("Maksymalizuj")}>
+      {#if maximized}<svg viewBox="0 0 10 10"><path d="M1 3h6v6H1zM3 3V1h6v6H7" /></svg>{:else}<svg viewBox="0 0 10 10"><path d="M1 1h8v8H1z" /></svg>{/if}
+    </button>
+    <button class="flat close" onclick={() => win.close()} title={t("Zamknij")}><svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" /></svg></button>
+  </div>
 </header>
+
+<style>
+  .winctl {
+    display: flex;
+    align-self: stretch;
+    margin: 0 -8px 0 6px;
+  }
+  .winctl button {
+    width: 46px;
+    height: 100%;
+    border-radius: 0;
+  }
+  .winctl svg {
+    width: 10px;
+    height: 10px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1;
+  }
+  .winctl .close:hover {
+    background: #c42b1c;
+    color: #fff;
+  }
+</style>

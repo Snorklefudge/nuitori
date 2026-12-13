@@ -428,7 +428,7 @@ mod bake_tests {
                 }
             }
         }
-        let p = crate::photo::PhotoParams { width_mm: 80.0, colors: 3, remove_bg: true, bg_rgb: [255, 255, 255], bg_tol: 12.0, detail_mm: 1.0 };
+        let p = crate::photo::PhotoParams { width_mm: 80.0, colors: 3, remove_bg: true, bg_rgb: [255, 255, 255], bg_tol: 12.0, detail_mm: 1.0, full_frame: false };
         let objs = crate::photo::segment(&img, &p, &crate::threads::polyneon());
         assert!(!objs.is_empty());
         for o in &objs {

@@ -37,7 +37,7 @@
 
   let params = $state<Params>({
     width_mm: 90, colors: 5, remove_bg: false, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.0,
-    spacing: 0.45, stitch_len: 4.0, pull_comp: 0.25, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0,
+    spacing: 0.45, stitch_len: 4.0, pull_comp: 0.25, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0, full_frame: false,
   });
   let hoopIdx = $state(2);
   let preset = $state(0);
@@ -314,6 +314,7 @@
       } else {
         params.bg_rgb = info.bg_rgb;
         params.remove_bg = !!info.bg_plain;
+        params.full_frame = false;
         status = t("Wczytano {0}", info.name);
         await fitHoop();
       }
@@ -514,7 +515,7 @@
     try {
       const info = await invoke<Source>("trace_ref", { id });
       source = { ...info, project: null };
-      Object.assign(params, { width_mm: +r.w.toFixed(1), img_x: r.x, img_y: r.y, bg_rgb: info.bg_rgb, remove_bg: !!info.bg_plain, image_ref: false });
+      Object.assign(params, { width_mm: +r.w.toFixed(1), img_x: r.x, img_y: r.y, bg_rgb: info.bg_rgb, remove_bg: !!info.bg_plain, image_ref: false, full_frame: true });
       tracing = id;
       selImage = null;
       selected = null;

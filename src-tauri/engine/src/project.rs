@@ -262,6 +262,9 @@ pub struct Params {
     /// Obrót obrazu-podkładu (°) — tylko w trybie podkładu.
     #[serde(default)]
     pub img_rot: f32,
+    /// Konwersja obrazu-podkładu: cały kadr obrazu, bez przycinania do motywu — wynik leży tam, gdzie obraz.
+    #[serde(default)]
+    pub full_frame: bool,
 }
 
 impl Params {
@@ -273,6 +276,7 @@ impl Params {
             bg_rgb: self.bg_rgb,
             bg_tol: self.bg_tol,
             detail_mm: self.detail_mm,
+            full_frame: self.full_frame,
         }
     }
 

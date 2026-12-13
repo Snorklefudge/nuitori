@@ -96,6 +96,7 @@ const EN = {
   Automatyczny: "Automatic", "Wektor (prosto)": "Vector (straight)", Wektor: "Vector", Wyrównany: "Aligned", Wolny: "Free",
   "Przełącz wolny / wyrównany": "Toggle free / aligned", Punkty: "Points", "Typ uchwytów": "Handle type", "Podziel odcinki": "Subdivide",
   "Wyciągnij (koniec / szczebel)": "Extrude (end / rung)", "Wyciągnij od końca": "Extrude from end", "Usuń punkty": "Delete points",
+  "Minimalizuj": "Minimise", "Maksymalizuj": "Maximise", "Zamknij": "Close",
   "Rozpuść punkty": "Dissolve points", "Otwórz kształt": "Open shape", "Zamknij kształt": "Close shape", "Odwróć kierunek": "Reverse direction",
   "Zwęź końce satyny": "Taper satin ends", "Wyrównaj szerokość": "Even out width", "Zaznacz wszystko": "Select all",
   // zakładki

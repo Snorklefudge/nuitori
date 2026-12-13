@@ -66,6 +66,7 @@ fn main() {
                 bg_rgb: photo::guess_background(&img),
                 bg_tol: 12.0,
                 detail_mm: std::env::var("HAFT_DETAIL").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0),
+                full_frame: false,
             };
             export(&mut photo::segment(&img, &params, &threads::polyneon()), out);
             return;
