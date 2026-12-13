@@ -75,7 +75,7 @@ export const ACTIONS = [
   { id: "open", label: t("Otwórz plik"), keys: ["Ctrl+O"] },
   { id: "save", label: t("Zapisz projekt"), keys: ["Ctrl+S"] },
   { id: "save_as", label: t("Zapisz projekt jako…"), keys: ["Ctrl+Shift+S"] },
-  { id: "export_pes", label: t("Eksport PES"), keys: ["F5"] },
+  { id: "export_pes", label: t("Eksport do maszyny"), keys: ["F5"] },
   { id: "undo", label: t("Cofnij"), keys: ["Ctrl+Z"] },
   { id: "redo", label: t("Ponów"), keys: ["Ctrl+Shift+Z"] },
   { id: "prefs", label: t("Ustawienia"), keys: ["Ctrl+Comma"] },

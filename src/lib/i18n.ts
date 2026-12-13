@@ -60,7 +60,7 @@ const EN = {
   "Konturowe (wzdłuż brzegu)": "Contour (along the edge)", "Gradient (cieniowanie)": "Gradient (shading)",
   "Sierść (postrzępione)": "Fur (ragged)", "Kratka (lekkie tło)": "Cross-hatch (light background)", Satyna: "Satin", "Ścieg prosty": "Running stitch",
   // akcje
-  "Otwórz plik": "Open file", "Zapisz projekt": "Save project", "Zapisz projekt jako…": "Save project as…", "Eksport PES": "Export PES",
+  "Otwórz plik": "Open file", "Zapisz projekt": "Save project", "Zapisz projekt jako…": "Save project as…", "Eksport PES": "Export PES", "Eksport do maszyny": "Export to machine",
   Cofnij: "Undo", Ponów: "Redo", Ustawienia: "Settings", "Dopasuj widok": "Frame all", "Pokaż zaznaczony obiekt": "Frame selected",
   Przybliż: "Zoom in", Oddal: "Zoom out", "Skala 1:1": "Zoom 1:1", "Skala 2:1": "Zoom 2:1", "Skala 4:1": "Zoom 4:1", "Skala 8:1": "Zoom 8:1",
   "Tryb edycji punktów (Object / Edit Mode)": "Toggle point editing (Object / Edit Mode)",

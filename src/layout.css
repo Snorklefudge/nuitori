@@ -459,8 +459,7 @@
   margin-top: 6px;
 }
 :root .keys {
-  max-height: 340px;
-  overflow: auto;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
