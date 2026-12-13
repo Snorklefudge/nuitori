@@ -1338,7 +1338,7 @@ fn blank_core(core: &mut Core) -> Res<SourceInfo> {
 #[tauri::command]
 pub async fn bake(state: tauri::State<'_, AppState>, params: Params) -> Res<AddResult> {
     let mut core = lock(&state);
-    let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).filter_map(stitch_engine::shapes::bake).collect();
+    let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).flat_map(stitch_engine::shapes::bake_all).collect();
     if baked.is_empty() {
         return Err("nothing to bake — no visible objects from the image".into());
     }
@@ -1632,7 +1632,7 @@ pub async fn end_trace(state: tauri::State<'_, AppState>, params: Params, id: u3
     let mut core = lock(&state);
     let (mut index, mut layer) = (None, 0);
     if apply {
-        let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).filter_map(stitch_engine::shapes::bake).collect();
+        let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).flat_map(stitch_engine::shapes::bake_all).collect();
         if baked.is_empty() {
             return Err("nothing to convert — no visible objects from the image".into());
         }

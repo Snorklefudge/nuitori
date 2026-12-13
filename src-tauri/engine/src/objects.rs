@@ -942,7 +942,14 @@ pub fn frame_metrics(v: &Vector) -> Option<(f32, f32, f32)> {
 }
 
 /// Satyna dla kształtów węższych niż to (mm).
-const AUTO_SATIN_MAX_W: f32 = 7.0;
+pub const AUTO_SATIN_MAX_W: f32 = 7.0;
+
+/// Wąski i wydłużony kształt (litera, linia, obrys) — w trybie Auto szyty satyną, nie wypełnieniem.
+pub fn elongated(m: &Mask) -> bool {
+    let w = max_half_width(m) * 2.0;
+    let area = m.data.iter().filter(|&&b| b).count() as f32 / (m.ppm * m.ppm);
+    w <= AUTO_SATIN_MAX_W && area >= 3.0 * w * w
+}
 
 fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathBuilder) {
     let base = FillParams { angle_deg: angle, spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, ..Default::default() };
@@ -959,11 +966,6 @@ fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathB
         Kind::Auto => {
             for comp in components(mask) {
                 // Satyna tylko dla wąskich i wydłużonych kształtów (litery, linie), nie dla plam.
-                let elongated = |m: &Mask| {
-                    let w = max_half_width(m) * 2.0;
-                    let area = m.data.iter().filter(|&&b| b).count() as f32 / (m.ppm * m.ppm);
-                    w <= AUTO_SATIN_MAX_W && area >= 3.0 * w * w
-                };
                 if elongated(&comp) {
                     satin_region(&comp, p.pull_comp, p.underlay, path);
                     continue;

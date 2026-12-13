@@ -255,6 +255,114 @@ pub fn trace_mask(m: &Mask) -> Option<Vector> {
     Some(Vector { pts: main.pts, widths: vec![], closed: true, smooth: true, handles: main.handles, types: main.types, rail: None, subs: cs[1..].to_vec(), text: None, ..Default::default() })
 }
 
+/// Obiekt z obrazu → obiekty edytowalne. Region w trybie Auto dzieli się jak przy szyciu: wąskie, wydłużone
+/// paski (obrysy, linie) stają się zwykłymi satynami (oś + szerokość), reszta zostaje kształtem.
+pub fn bake_all(o: &Object) -> Vec<Object> {
+    use crate::objects::{elongated, Kind, AUTO_SATIN_MAX_W};
+    use crate::regions::{components, max_half_width, paste, satin_columns, split_thick};
+    let Geom::Region(m) = &o.geom else { return bake(o).into_iter().collect() };
+    if o.kind != Kind::Auto {
+        return bake(o).into_iter().collect();
+    }
+    let mut rest = Mask::new(m.w, m.h, m.ppm);
+    (rest.ox, rest.oy) = (m.ox, m.oy);
+    let mut strips = Vec::new();
+    for comp in components(m) {
+        if elongated(&comp) {
+            strips.push(comp);
+            continue;
+        }
+        let (fill, thin) = split_thick(&comp, AUTO_SATIN_MAX_W);
+        paste(&mut rest, &fill);
+        for t in components(&thin) {
+            if elongated(&t) && max_half_width(&t) * 2.0 >= 0.8 {
+                strips.push(t)
+            } else {
+                paste(&mut rest, &t)
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if rest.data.iter().any(|&b| b) {
+        let mut r = o.clone();
+        r.geom = Geom::Region(rest);
+        out.extend(bake(&r));
+    }
+    for col in strips.iter().flat_map(|m| join_columns(satin_columns(m))) {
+        let n = col.len();
+        // Paski węższe niż ~0,8 mm to szczeliny między kolorami, nie linie rysunku.
+        if n < 2 || col.iter().map(|c| c.2 * 2.0).sum::<f32>() / (n as f32) < 0.8 {
+            continue;
+        }
+        let closed = n > 10 && (col[0].0 - col[n - 1].0).hypot(col[0].1 - col[n - 1].1) < 1.5;
+        let line: Vec<(f32, f32)> = col[..n - closed as usize].iter().map(|p| (p.0, p.1)).collect();
+        let s = simplify(&line, 0.15);
+        if s.len() < 2 {
+            continue;
+        }
+        let r = smooth_contour(&s, closed);
+        // Szerokość w punkcie = 2 × odległość od brzegu najbliższego punktu osi.
+        let near = |q: [f32; 2]| col.iter().map(|c| ((c.0 - q[0]).hypot(c.1 - q[1]), c.2)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
+        let widths = r.pts.iter().map(|&q| (near(q) * 2.0).max(0.6)).collect();
+        let v = Vector { widths, pts: r.pts, closed, smooth: true, handles: r.handles, types: r.types, rail: None, subs: vec![], text: None, ..Default::default() };
+        if let Some(mut n) = Object::from_vector(o.name.clone(), o.thread.clone(), v) {
+            n.kind = Kind::Satin;
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// Skleja kolumny szkieletu, które na rozwidleniu przechodzą jedna w drugą prawie na wprost
+/// (obrys przecięty odchodzącą kreską) — mniej osobnych satyn, mniej wejść i zakończeń nici.
+fn join_columns(mut cols: Vec<Vec<(f32, f32, f32)>>) -> Vec<Vec<(f32, f32, f32)>> {
+    const NEAR: f32 = 2.5;
+    const MIN_COS: f32 = 0.75;
+    // Kierunek wyjścia z końca kolumny (od wnętrza ku końcowi), z kilku punktów — szkielet jest schodkowy.
+    let dir = |c: &[(f32, f32, f32)], at_end: bool| {
+        let k = c.len().min(6) - 1;
+        let (a, b) = if at_end { (c[c.len() - 1 - k], c[c.len() - 1]) } else { (c[k], c[0]) };
+        let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
+        ((b.0 - a.0) / l, (b.1 - a.1) / l)
+    };
+    loop {
+        let mut best: Option<(f32, usize, bool, usize, bool)> = None;
+        for i in 0..cols.len() {
+            for j in i + 1..cols.len() {
+                if cols[i].len() < 3 || cols[j].len() < 3 {
+                    continue;
+                }
+                for ei in [false, true] {
+                    for ej in [false, true] {
+                        let (p, q) = (if ei { cols[i][cols[i].len() - 1] } else { cols[i][0] }, if ej { cols[j][cols[j].len() - 1] } else { cols[j][0] });
+                        let d = (p.0 - q.0).hypot(p.1 - q.1);
+                        let (u, v) = (dir(&cols[i], ei), dir(&cols[j], ej));
+                        let cos = -(u.0 * v.0 + u.1 * v.1); // końce naprzeciw siebie
+                        if d <= NEAR && cos >= MIN_COS && best.map_or(true, |b| cos > b.0) {
+                            best = Some((cos, i, ei, j, ej));
+                        }
+                    }
+                }
+            }
+        }
+        let Some((_, i, ei, j, ej)) = best else { break };
+        let mut b = cols.swap_remove(j);
+        let mut a = std::mem::take(&mut cols[i]);
+        if !ei {
+            a.reverse();
+        }
+        if ej {
+            b.reverse();
+        }
+        // Końce wydłużone na zakładkę w rozwidleniu odpadają — kolumna idzie przez węzeł ciągiem.
+        a.pop();
+        b.remove(0);
+        a.extend(b);
+        cols[i] = a;
+    }
+    cols
+}
+
 /// Obiekt z obrazu → kopia edytowalna jak narysowana (ten sam ścieg, nić, kąt).
 pub fn bake(o: &Object) -> Option<Object> {
     let v = match &o.geom {
@@ -330,5 +438,31 @@ mod bake_tests {
             assert!(b2.rebuild(), "rebuild");
             eprintln!("{} pts {} subs {} kind {:?}", o.name, v.pts.len(), v.subs.len(), b.kind);
         }
+    }
+}
+
+#[cfg(test)]
+mod bake_all_tests {
+    #[test]
+    fn thin_ring_becomes_one_closed_satin() {
+        use crate::fill::Mask;
+        use crate::objects::{Geom, Kind};
+        // Pierścień 3 mm szerokości, średnica ok. 40 mm (obrys z konwersji zdjęcia).
+        let mut m = Mask::new(500, 500, 10.0);
+        for y in 0..500 {
+            for x in 0..500 {
+                let r = ((x as f32 - 250.0).hypot(y as f32 - 250.0)) / 10.0;
+                m.data[y * 500 + x] = (18.5..21.5).contains(&r);
+            }
+        }
+        let mut o = crate::objects::Object::region("ring".into(), crate::threads::polyneon()[0].clone(), 45.0, m).unwrap();
+        o.kind = Kind::Auto;
+        let out = super::bake_all(&o);
+        assert_eq!(out.len(), 1, "{:?}", out.iter().map(|o| o.kind).collect::<Vec<_>>());
+        let v = out[0].vector.as_ref().unwrap();
+        assert_eq!(out[0].kind, Kind::Satin);
+        assert!(v.closed && v.rail.is_none() && !matches!(out[0].geom, Geom::Region(_)));
+        let w = v.widths.iter().sum::<f32>() / v.widths.len() as f32;
+        assert!((2.5..3.5).contains(&w), "width {w}");
     }
 }

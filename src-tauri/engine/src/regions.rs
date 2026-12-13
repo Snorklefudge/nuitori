@@ -325,6 +325,11 @@ pub fn max_half_width(mask: &Mask) -> f32 {
 
 /// Satyna wzdłuż szkieletu kształtu; szerokość z lokalnej odległości od brzegu.
 pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: crate::fill::Underlay, path: &mut PathBuilder) {
+    order_columns(satin_columns(mask), pull_comp, underlay, path);
+}
+
+/// Kolumny satyny kształtu: osie szkieletu jako (x, y, pół szerokości) w mm.
+pub fn satin_columns(mask: &Mask) -> Vec<Vec<(f32, f32, f32)>> {
     let dist = distance(mask);
     let skel = thin(mask);
     let (w, h) = (mask.w as isize, mask.h as isize);
@@ -438,7 +443,7 @@ pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: crate::fill::Underlay
     }
     let mut branches = unique;
     if branches.is_empty() {
-        return;
+        return Vec::new();
     }
 
     // Krótkie „ostrogi” z cieniowania szkieletu — wyrzucamy, jeśli są inne gałęzie.
@@ -482,8 +487,7 @@ pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: crate::fill::Underlay
             pts
         })
         .collect();
-
-    order_columns(cols, pull_comp, underlay, path);
+    cols
 }
 
 /// Kolejność kolumn w sieci (węzły = skupiska końców kolumn). Z węzła boczne gałęzie idą „tam i z powrotem”:
