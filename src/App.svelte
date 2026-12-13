@@ -970,6 +970,8 @@
   function doUndo(dir) {
     // Rysowanie w toku: Ctrl+Z cofa ostatni punkt, nie krok projektu.
     if (dir < 0 && vp?.drawing()) return vp.popPoint();
+    // W trakcie konwersji obrazu Ctrl+Z ją anuluje (stany pośrednie nie są w historii).
+    if (tracing != null) return endTrace(false);
     if (!source) return;
     enqueue(`undo:${Math.random()}`, async () => {
       const r = await invoke<UndoResult | null>("undo", { dir });
@@ -1219,7 +1221,8 @@
 
 <div class="app">
   <!-- Górny pasek -->
-  <TopBar {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1} fmt={exportFmt} bind:showSetup bind:showFeedback
+  <TopBar {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1} {traceRef}
+    convertId={tracing == null ? (refSel.length === 1 ? refSel[0] : (out?.refs?.length === 1 ? out.refs[0].id : null)) : null} fmt={exportFmt} bind:showSetup bind:showFeedback
     bind:showDensity bind:showThreads bind:showCalib bind:showPrefs bind:showSupport {checkUpdate} />
 
   <main>

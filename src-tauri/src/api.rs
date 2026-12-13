@@ -131,6 +131,8 @@ impl Source {
 }
 
 pub struct Core {
+    /// Trwa konwersja obrazu-podkładu: stany pośrednie nie trafiają do historii cofania.
+    tracing: bool,
     catalogs: Vec<threads::Catalog>,
     /// Nici wszystkich katalogów (wyszukiwanie po kodzie).
     all_threads: Vec<Thread>,
@@ -203,6 +205,7 @@ impl AppState {
     pub fn new() -> Self {
         let catalogs = threads::catalogs(Some(&palettes_dir()));
         AppState(Mutex::new(Core {
+            tracing: false,
             all_threads: catalogs.iter().flat_map(|c| c.threads.iter().cloned()).collect(),
             catalogs,
             config: Config::load(),
@@ -248,6 +251,9 @@ impl Core {
     /// (przeciąganie suwaka) scalają się w jeden krok.
     fn commit(&mut self, label: &'static str, p: &Params) {
         let Some(src) = &self.source else { return };
+        if self.tracing {
+            return;
+        }
         if label == PARAMS_STEP && self.history.get(self.hpos).is_some_and(|t| t.params == *p) {
             return;
         }
@@ -1618,6 +1624,7 @@ pub async fn trace_ref(state: tauri::State<'_, AppState>, id: u32) -> Res<Source
     let info = SourceInfo { name: r.name.clone(), is_svg: false, blank: false, image: preview_url(&img), bg_rgb: photo::guess_background(&img), bg_plain: photo::plain_background(&img, photo::guess_background(&img)), project: None };
     core.source = Some(Source { path: PathBuf::from(&r.name), bytes, img, svg, sel: None, keep: None, masked: None });
     core.seg_key = None;
+    core.tracing = true;
     core.objects.retain(|o| o.layer != 0);
     match core.layers.iter_mut().find(|l| l.raster) {
         Some(l) => l.visible = true,
@@ -1630,6 +1637,7 @@ pub async fn trace_ref(state: tauri::State<'_, AppState>, id: u32) -> Res<Source
 #[tauri::command]
 pub async fn end_trace(state: tauri::State<'_, AppState>, params: Params, id: u32, apply: bool) -> Res<AddResult> {
     let mut core = lock(&state);
+    core.tracing = false;
     let (mut index, mut layer) = (None, 0);
     if apply {
         let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).flat_map(stitch_engine::shapes::bake_all).collect();

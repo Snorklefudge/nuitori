@@ -220,7 +220,11 @@ fn smooth_contour(p: &[(f32, f32)], closed: bool) -> Rail {
         let (u, v) = ((b.0 - a.0, b.1 - a.1), (c.0 - b.0, c.1 - b.1));
         let cos = (u.0 * v.0 + u.1 * v.1) / (u.0.hypot(u.1) * v.0.hypot(v.1)).max(1e-6);
         if cos > 0.64 {
+            // Uchwyt nie dłuższy niż 1/3 krótszego sąsiedniego odcinka — inaczej przy narożniku
+            // rozbitym na krótkie kroki krzywa robi pętlę.
             let t = ((c.0 - a.0) / 6.0, (c.1 - a.1) / 6.0);
+            let k = (u.0.hypot(u.1).min(v.0.hypot(v.1)) / 3.0 / t.0.hypot(t.1).max(1e-6)).min(1.0);
+            let t = (t.0 * k, t.1 * k);
             r.handles[i] = [-t.0, -t.1, t.0, t.1];
             r.types[i] = [0, 0];
         }

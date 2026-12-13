@@ -188,6 +188,7 @@ const EN = {
   "Ustaw kolory, detal i tło poniżej — wynik widać na żywo. Zastosuj tworzy nową warstwę z obiektami, obraz zostaje ukryty.": "Set colours, detail and background below; the result updates live. Apply creates a new layer with objects and hides the image.",
   "Nad haftem": "Above embroidery",
   "Konwertuj na haft…": "Convert to embroidery…",
+  "Konwertuj obraz na haft…": "Convert image to embroidery…",
   "Obraz nie jest szyty. Przesuń (G / przeciągnij), obróć (R), skaluj (S albo za róg). Shift+klik dodaje do zaznaczenia.": "The image is not stitched. Move (G / drag), rotate (R), scale (S or by a corner). Shift+click adds to the selection.",
   "Obrót obrazu jest pomijany przy konwersji — obróć wynik (R) po zastosowaniu": "Image rotation is ignored when converting; rotate the result (R) after applying",
   "Obraz zamieniony na haft — nowa warstwa, obraz ukryty": "Image converted to embroidery: new layer, image hidden",
