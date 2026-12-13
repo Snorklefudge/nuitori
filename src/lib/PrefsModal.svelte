@@ -5,11 +5,24 @@
   import NumField from "./NumField.svelte";
   import Dropdown from "./Dropdown.svelte";
   import Check from "./Check.svelte";
-  import { ACTIONS, pretty } from "./constants.ts";
+  import Icon from "./Icon.svelte";
+  import { ACTIONS, pretty, MACHINES, HOOPS } from "./constants.ts";
   import type { Settings } from "./types.ts";
-  let { saveSettings, settings = $bindable(), capture = $bindable(), showPrefs = $bindable(), status = $bindable() }: {
-    saveSettings: () => void; settings: Settings; capture: string | null; showPrefs: boolean; status: string;
+  let { saveSettings, openThreads, settings = $bindable(), hoopIdx = $bindable(), capture = $bindable(), showPrefs = $bindable(), status = $bindable() }: {
+    saveSettings: () => void; openThreads: () => void; settings: Settings; hoopIdx: number; capture: string | null; showPrefs: boolean; status: string;
   } = $props();
+  const machine = $derived(MACHINES.find((x) => x.id === (settings.ui.machine ?? "brother")) ?? MACHINES[0]);
+  const hoops = $derived(HOOPS.map((h, i) => ({ value: i, label: h.name, m: h.m })).filter((h) => h.m === machine.id));
+  function setMachine(id: string) {
+    settings.ui.machine = id;
+    const own = HOOPS.map((h, i) => ({ ...h, i })).filter((h) => h.m === id);
+    if (!own.some((h) => h.i === settings.ui.hoop)) setHoop(own[Math.min(1, own.length - 1)].i);
+    saveSettings();
+  }
+  function setHoop(i: number) {
+    settings.ui.hoop = hoopIdx = i;
+    saveSettings();
+  }
   function unbindKey(id: string, j: number) {
     settings.ui.keymap[id] = settings.ui.keymap[id].filter((_, i) => i !== j);
     saveSettings();
@@ -25,6 +38,14 @@
   <div class="ptitle">{t("Język")}</div>
   <Dropdown value={lang} options={LANGS.map(([value, label]) => ({ value, label }))} onchange={(l) => { setLang(l); status = t("Zmiana języka działa po ponownym uruchomieniu programu."); }} />
   <div class="dim">{t("Zmiana języka działa po ponownym uruchomieniu programu.")}</div>
+  <div class="ptitle">{t("Maszyna")}</div>
+  <div class="field"><span class="dim">{t("Maszyna")}</span>
+    <Dropdown value={machine.id} options={MACHINES.map((x) => ({ value: x.id, label: x.name }))} onchange={setMachine} /></div>
+  <div class="dim">{t("Przycisk eksportu zapisze plik {0}.", machine.format.toUpperCase())}{machine.note ? " " + machine.note : ""}</div>
+  <div class="field"><span class="dim">{t("Domyślny tamborek")}</span>
+    <Dropdown value={settings.ui.hoop ?? hoopIdx} options={hoops} onchange={setHoop} /></div>
+  <div class="field"><span class="dim">{t("Nici")}</span>
+    <button onclick={() => { showPrefs = false; openThreads(); }}><Icon name="spool" size={13} /> {t("Moje nici…")}</button></div>
   <div class="ptitle">{t("Nawigacja")}</div>
   <Check bind:checked={settings.ui.zoomToMouse} label={t("Zoom do kursora (zamiast do środka widoku)")} onchange={saveSettings} />
   <Check bind:checked={settings.ui.invertWheel} label={t("Odwróć kierunek kółka")} onchange={saveSettings} />

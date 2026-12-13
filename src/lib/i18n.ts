@@ -96,6 +96,8 @@ const EN = {
   Automatyczny: "Automatic", "Wektor (prosto)": "Vector (straight)", Wektor: "Vector", Wyrównany: "Aligned", Wolny: "Free",
   "Przełącz wolny / wyrównany": "Toggle free / aligned", Punkty: "Points", "Typ uchwytów": "Handle type", "Podziel odcinki": "Subdivide",
   "Wyciągnij (koniec / szczebel)": "Extrude (end / rung)", "Wyciągnij od końca": "Extrude from end", "Usuń punkty": "Delete points",
+  Nici: "Threads",
+  "Domyślny tamborek": "Default hoop",
   "Minimalizuj": "Minimise", "Maksymalizuj": "Maximise", "Zamknij": "Close",
   "Rozpuść punkty": "Dissolve points", "Otwórz kształt": "Open shape", "Zamknij kształt": "Close shape", "Odwróć kierunek": "Reverse direction",
   "Zwęź końce satyny": "Taper satin ends", "Wyrównaj szerokość": "Even out width", "Zaznacz wszystko": "Select all",
@@ -326,7 +328,7 @@ const EN = {
   "Przeciąganie lewym przyciskiem przesuwa widok": "Left-button drag pans the view",
   "Środkowy przycisk: przesuwanie · Ctrl + środkowy: zoom przeciąganiem.": "Middle button: pan · Ctrl + middle: drag zoom.",
   Historia: "History", "Kroki cofania": "Undo steps", "Skróty klawiszowe": "Keyboard shortcuts", "Przywróć domyślne (Blender)": "Reset to defaults (Blender)",
-  "Kliknij skrót, żeby go usunąć. „+” i naciśnij klawisze, żeby dodać (Esc anuluje).": "Click a shortcut to remove it. Click „+” and press keys to add one (Esc cancels).",
+  "Kliknij skrót, żeby go usunąć. „+” i naciśnij klawisze, żeby dodać (Esc anuluje).": "Click a shortcut to remove it. Click “+” and press keys to add one (Esc cancels).",
   "Usuń skrót": "Remove shortcut", "Naciśnij klawisze…": "Press keys…", "Kalibracja ekranu": "Screen calibration", Skala: "Scale",
   "Przyłóż kartę płatniczą do ekranu i przeciągnij suwak, aż niebieski prostokąt będzie dokładnie jej wielkości. Potem „1:1” pokaże haft w rzeczywistym rozmiarze.":
     "Hold a payment card against the screen and drag the slider until the blue rectangle is exactly its size. Then „1:1” shows the embroidery at real size.",

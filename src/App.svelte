@@ -1367,7 +1367,7 @@
 {/if}
 
 {#if showPrefs}
-  <PrefsModal {saveSettings} bind:settings bind:capture bind:showPrefs bind:status />
+  <PrefsModal {saveSettings} openThreads={() => (showThreads = true)} bind:settings bind:hoopIdx bind:capture bind:showPrefs bind:status />
 {/if}
 
 

@@ -11,10 +11,15 @@
 <style>
   .check {
     justify-content: flex-start;
-    padding: 0 2px;
+    padding: 3px 2px;
     gap: 8px;
+    height: auto;
+    min-height: 22px;
+    white-space: normal;
+    text-align: left;
   }
   .box {
+    flex: none;
     width: 15px;
     height: 15px;
     border-radius: 3px;
