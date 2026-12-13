@@ -11,7 +11,7 @@ export interface Thread { code: string; name: string; rgb: RGB }
 
 export interface Params {
   width_mm: number; colors: number; remove_bg: boolean; bg_rgb: RGB; bg_tol: number; detail_mm: number;
-  spacing: number; stitch_len: number; pull_comp: number; underlay: boolean; img_x: number; img_y: number;
+  spacing: number; stitch_len: number; pull_comp: number; underlay: boolean; img_x: number; img_y: number; image_ref: boolean; img_rot?: number;
 }
 
 export interface Rail { pts: Pt[]; handles: Handles[]; types: HandleTypes[] }
@@ -23,32 +23,42 @@ export interface Vector extends Rail {
   rail: Rail | null; subs: Rail[]; text: TextSpec | null;
   /** Obrót (°, przeciwnie do wskazówek) i skala [x, y] obiektu — do panelu N; kształt już je zawiera. */
   rot?: number; scale?: [number, number] | null;
+  /** Bryła z parametrami (lib/shape.ts) — dopóki kształt do nich pasuje. */
+  shape?: { kind: "polygon" | "star"; sides: number; points: number; inner: number } | null;
 }
 
 export interface Obj {
-  name: string; layer: number; vector: Vector | null; thread: Thread; visible: boolean;
+  name: string; layer: number; vector: Vector | null; thread: Thread; visible: boolean; locked?: boolean; opacity?: number;
   kind: string; kinds: string[]; angle: number; width: number | null; stitches: number;
   bbox: [number, number, number, number]; multicolor?: boolean;
+  opts: StitchOpts;
 }
+
+export type Underlay = "auto" | "none" | "light" | "medium" | "heavy";
+export interface StitchOpts { underlay: Underlay; spacing: number | null; pull_comp: number | null; start?: number | null }
 
 export interface Layer { id: number; name: string; visible: boolean; raster: boolean }
 
-export interface Block { rgb: RGB; runs: number[][] }
+export interface Block { rgb: RGB; runs: number[][]; objs?: number[] }
 
 export interface FlatShape { obj: number; rgb: RGB; rings: Pt[][]; nonzero: boolean }
+
+/** Obraz-podkład (bez danych obrazu): środek, szerokość, wysokość (mm), obrót (° przeciwnie do wskazówek). */
+export interface RefInfo { id: number; name: string; x: number; y: number; w: number; h: number; rot: number; opacity: number; visible: boolean; locked: boolean; layer: number; top: boolean }
 
 export interface Output {
   objects: Obj[]; layers: Layer[]; blocks: Block[]; threads: Thread[]; flat: FlatShape[];
   aspect: number; stitches: number; trims: number; colors: number; width_mm: number; height_mm: number; minutes: number;
+  issues: Issue[]; refs: RefInfo[];
 }
 
 export interface ProjectInfo { file: string; params: Params; ui: ProjectUi | null; overlay: string | null }
-export interface ProjectUi { hoopIdx?: number; preset?: number; fabric?: string; wandTol?: number }
+export interface ProjectUi { hoopIdx?: number; preset?: number; fabric?: string; wandTol?: number; refOpacity?: number }
 
 export interface Source { name: string; is_svg: boolean; image: string; bg_rgb: RGB; blank: boolean; project: ProjectInfo | null }
 
 export interface UiSettings {
-  zoomToMouse: boolean; invertWheel: boolean; lmbPan: boolean; editAfterDraw: boolean;
+  zoomToMouse: boolean; invertWheel: boolean; lmbPan: boolean; editAfterDraw: boolean; liveLight?: boolean;
   palette: "owned" | "all"; currency?: string; keymap: Record<string, string[]>; keymapVer?: number;
   launches?: number; supported?: boolean; // okno wsparcia
 }
@@ -67,6 +77,10 @@ export interface ThreadsInfo { all: Thread[]; owned: string[] }
 export type MenuItem = { label: string; fn?: () => unknown; key?: string; hot?: string; dis?: boolean; sub?: (MenuItem | null)[] } | null;
 
 export interface Hoop { name: string; w: number; h: number }
-export interface ObjPatch { visible?: boolean; thread_code?: string; kind?: string; angle?: number; width?: number }
+export interface ObjPatch { visible?: boolean; locked?: boolean; opacity?: number; thread_code?: string; kind?: string; angle?: number; width?: number;
+  underlay?: Underlay; spacing?: number; pull_comp?: number; start?: number }
 /** Obiekt w trybie edycji kształtu. */
 export interface EditObj { index: number; vector: Vector }
+
+/** Kontrola wzoru: code → tekst w PropsPanel; obj = indeks obiektu (null = cały wzór); value w mm albo liczba. */
+export type Issue = { code: "wide_satin" | "narrow_fill" | "small_text" | "short_stitches"; obj: number | null; value: number };

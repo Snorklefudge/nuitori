@@ -18,9 +18,9 @@
 <header class="topbar">
   <div class="brand"><span class="hanko">縫</span> Nuitori</div>
   <!-- Menu jak w Blenderze -->
-  <button class="flat mbtn" class:on={fileMenu} bind:this={fileBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { fileMenu = !fileMenu; editMenu = helpMenu = false; }}>{t("Plik")}</button>
-  <button class="flat mbtn" class:on={editMenu} bind:this={editBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { editMenu = !editMenu; fileMenu = helpMenu = false; }}>{t("Edycja")}</button>
-  <button class="flat mbtn" class:on={helpMenu} bind:this={helpBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { helpMenu = !helpMenu; fileMenu = editMenu = false; }}>{t("Pomoc")}</button>
+  <button class="flat mbtn" class:on={fileMenu} onpointerenter={() => { if ((fileMenu || editMenu || helpMenu) && !fileMenu) { fileMenu = true; editMenu = helpMenu = false; } }} bind:this={fileBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { fileMenu = !fileMenu; editMenu = helpMenu = false; }}>{t("Plik")}</button>
+  <button class="flat mbtn" class:on={editMenu} onpointerenter={() => { if ((fileMenu || editMenu || helpMenu) && !editMenu) { editMenu = true; fileMenu = helpMenu = false; } }} bind:this={editBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { editMenu = !editMenu; fileMenu = helpMenu = false; }}>{t("Edycja")}</button>
+  <button class="flat mbtn" class:on={helpMenu} onpointerenter={() => { if ((fileMenu || editMenu || helpMenu) && !helpMenu) { helpMenu = true; fileMenu = editMenu = false; } }} bind:this={helpBtn} onpointerdown={(e) => e.stopPropagation()} onclick={() => { helpMenu = !helpMenu; fileMenu = editMenu = false; }}>{t("Pomoc")}</button>
   <Popup anchor={helpBtn} bind:open={helpMenu} minWidth={220}>
     {#each [
       [t("Sprawdź aktualizacje"), () => checkUpdate()],
@@ -39,14 +39,14 @@
       {#each [
         item(t("Nowy projekt"), "Ctrl N", () => open(null, true)),
         item(t("Otwórz…"), "Ctrl O", () => open()),
-        item(t("Importuj obraz do projektu…"), "", () => open(null, false, true), !source),
+        item(t("Importuj obraz do projektu…"), "", () => open(null, false, true)),
         item(t("Zapisz projekt"), "Ctrl S", () => saveProject(false), !source),
         item(t("Zapisz projekt jako…"), "Ctrl Shift S", () => saveProject(true), !source),
         null,
         item(t("Eksport PES (maszyna)"), "F5", () => save("pes"), !out?.stitches),
         item(t("Eksport do innej maszyny (DST, JEF, EXP)…"), "", () => save("machine"), !out?.stitches),
         item(t("Podgląd haftu PNG"), "", () => save("png"), !out?.stitches),
-        item(t("Oryginał PNG bez tła"), "", () => save("cutout"), noRaster),
+        item(t("Eksport oryginału PNG bez tła"), "", () => save("cutout"), noRaster),
         item(t("Karta haftu (TXT)"), "", () => save("card"), !out?.stitches),
       ] as it}
         {#if it}

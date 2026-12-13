@@ -1,7 +1,8 @@
 //! Zapis DST (Tajima), EXP (Melco / Bernina) i JEF (Janome). Kodowanie wg pyembroidery (MIT).
 //! Jednostki plików: 0,1 mm; oś Y w plikach w górę (stąd `-dy`).
 
-use crate::design::{Design, Move};
+use crate::design::{ColorBlock, Design, Move, Pt};
+use crate::threads::{polyneon, Thread, PEC_PALETTE};
 use crate::threads::nearest;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -87,6 +88,17 @@ fn dst_record(x: i32, y: i32, cmd: Cmd) -> [u8; 3] {
         debug_assert_eq!(v, 0);
     }
     b
+}
+
+/// Dekoder rekordu DST jak w pyembroidery DstReader: (dx, dy) w 0,1 mm, oś Y w dół.
+fn dst_decode(b: [u8; 3]) -> (i32, i32) {
+    let (mut x, mut y) = (0, 0);
+    for (k, w) in [81, 27, 9, 3, 1].into_iter().enumerate() {
+        let on = |(byte, bit): (usize, u8)| (b[byte] >> bit) & 1 == 1;
+        x += w * (on(DST_X[2 * k]) as i32 - on(DST_X[2 * k + 1]) as i32);
+        y += w * (on(DST_Y[2 * k]) as i32 - on(DST_Y[2 * k + 1]) as i32);
+    }
+    (x, -y)
 }
 
 pub fn write_dst(design: &Design, name: &str) -> Vec<u8> {
@@ -260,22 +272,24 @@ mod tests {
     use crate::design::{ColorBlock, Pt};
     use crate::threads::polyneon;
 
-    /// Dekoder rekordu DST jak w pyembroidery DstReader.
-    fn decode(b: [u8; 3]) -> (i32, i32) {
-        let (mut x, mut y) = (0, 0);
-        for (k, w) in [81, 27, 9, 3, 1].into_iter().enumerate() {
-            let on = |(byte, bit): (usize, u8)| (b[byte] >> bit) & 1 == 1;
-            x += w * (on(DST_X[2 * k]) as i32 - on(DST_X[2 * k + 1]) as i32);
-            y += w * (on(DST_Y[2 * k]) as i32 - on(DST_Y[2 * k + 1]) as i32);
+    #[test]
+    fn pes_and_dst_read_back() {
+        let d = sample();
+        for (ext, bytes) in [("pes", crate::pes::write_pes(&d, "T")), ("dst", write_dst(&d, "T"))] {
+            let back = read_machine(&bytes, ext).unwrap();
+            assert_eq!(back.blocks.len(), 2, "{ext}");
+            let st = |d: &Design| d.blocks.iter().map(|b| b.points.iter().filter(|p| p.kind == Move::Stitch).count()).collect::<Vec<_>>();
+            assert!(st(&back).iter().zip(st(&d)).all(|(a, b)| *a >= b), "{ext}: {:?} vs {:?}", st(&back), st(&d));
+            let (l, t, r, b) = back.bounds().unwrap();
+            assert!(((r - l) - 20.0).abs() < 0.3 && ((b - t) - 10.0).abs() < 0.3, "{ext}: {l} {t} {r} {b}");
         }
-        (x, -y)
     }
 
     #[test]
     fn dst_record_roundtrip() {
         for x in -121..=121 {
             for y in [-121, -50, -1, 0, 1, 40, 121] {
-                assert_eq!(decode(dst_record(x, y, Cmd::Stitch)), (x, y), "{x},{y}");
+                assert_eq!(dst_decode(dst_record(x, y, Cmd::Stitch)), (x, y), "{x},{y}");
             }
         }
     }
@@ -288,6 +302,7 @@ mod tests {
                 ColorBlock { thread: t[0].clone(), points: pts(&[(0.0, 0.0, Move::Jump), (20.0, 0.0, Move::Stitch), (20.0, 10.0, Move::Stitch)]) },
                 ColorBlock { thread: t[5].clone(), points: pts(&[(0.0, 10.0, Move::TrimJump), (0.0, 0.0, Move::Stitch)]) },
             ],
+            ..Default::default()
         }
     }
 
@@ -331,6 +346,137 @@ pub const MACHINE: [(&str, &str); 4] = [
     ("jef", "Janome (JEF)"),
     ("exp", "Melco / Bernina (EXP)"),
 ];
+
+// ---- Odczyt ----
+
+/// Składanie wzoru z ruchów względnych (0,1 mm): skoki w ciągu łączone w jeden, ≥ 3 skoki = obcięcie (konwencja DST).
+struct Reader {
+    d: Design,
+    pos: (i32, i32),
+    jumps: usize,
+    colors: Vec<Thread>,
+}
+
+impl Reader {
+    fn new(colors: Vec<Thread>) -> Self {
+        Reader { d: Design::default(), pos: (0, 0), jumps: 0, colors }
+    }
+    fn block(&mut self) -> &mut ColorBlock {
+        if self.d.blocks.is_empty() {
+            self.color();
+        }
+        self.d.blocks.last_mut().unwrap()
+    }
+    fn color(&mut self) {
+        let n = self.d.blocks.len();
+        let thread = self.colors.get(n).cloned().unwrap_or_else(|| default_thread(n));
+        self.d.blocks.push(ColorBlock { thread, points: Vec::new() });
+    }
+    fn jump(&mut self, dx: i32, dy: i32, trim: bool) {
+        self.pos = (self.pos.0 + dx, self.pos.1 + dy);
+        self.jumps += if trim { 3 } else { 1 };
+    }
+    fn stitch(&mut self, dx: i32, dy: i32) {
+        self.pos = (self.pos.0 + dx, self.pos.1 + dy);
+        let (x, y) = (self.pos.0 as f32 / 10.0, self.pos.1 as f32 / 10.0);
+        let jumps = std::mem::take(&mut self.jumps);
+        let b = self.block();
+        if jumps > 0 || b.points.is_empty() {
+            b.points.push(Pt { x, y, kind: if jumps >= 3 { Move::TrimJump } else { Move::Jump } });
+        }
+        b.points.push(Pt { x, y, kind: Move::Stitch });
+    }
+    fn finish(mut self) -> Result<Design, String> {
+        self.d.blocks.retain(|b| b.points.iter().any(|p| p.kind == Move::Stitch));
+        if self.d.blocks.is_empty() {
+            return Err("no stitches in file".into());
+        }
+        self.d.center();
+        Ok(self.d)
+    }
+}
+
+/// Kolor bloku bez zapisanej nici (DST): kolejne kolory palety Brother, jako najbliższe nici Polyneon.
+fn default_thread(n: usize) -> Thread {
+    pec_thread(1 + (n * 7) % 64)
+}
+
+fn pec_thread(idx: usize) -> Thread {
+    let rgb = PEC_PALETTE[idx.clamp(1, 64) - 1];
+    let all = polyneon();
+    all[nearest(rgb, all.iter().map(|t| t.rgb))].clone()
+}
+
+pub fn read_dst(data: &[u8]) -> Result<Design, String> {
+    let body = data.get(512..).ok_or("DST file too short")?;
+    let mut r = Reader::new(vec![]);
+    for c in body.chunks_exact(3) {
+        let b = [c[0], c[1], c[2]];
+        if b[2] & 0xF3 == 0xF3 {
+            break;
+        }
+        if b[2] & 0xC3 == 0xC3 {
+            r.color();
+            continue;
+        }
+        let (dx, dy) = dst_decode(b);
+        if b[2] & 0x80 != 0 { r.jump(dx, dy, false) } else { r.stitch(dx, dy) }
+    }
+    r.finish()
+}
+
+/// PES (dowolna wersja): czytany tylko blok PEC — kolory z palety Brother, ściegi.
+pub fn read_pes(data: &[u8]) -> Result<Design, String> {
+    if !data.starts_with(b"#PES") {
+        return Err("not a PES file".into());
+    }
+    let pec = u32::from_le_bytes(data.get(8..12).ok_or("PES file too short")?.try_into().unwrap()) as usize;
+    let cc = *data.get(pec + 48).ok_or("PES file too short")? as usize;
+    let colors = data.get(pec + 49..pec + 50 + cc).ok_or("PES file too short")?.iter().map(|&i| pec_thread(i as usize)).collect();
+    let mut r = Reader::new(colors);
+    let mut i = pec + 528;
+    let byte = |i: usize| data.get(i).copied().ok_or("PES stitch data cut short");
+    loop {
+        let v1 = byte(i)?;
+        if v1 == 0xFF {
+            break;
+        }
+        let v2 = byte(i + 1)?;
+        if v1 == 0xFE && v2 == 0xB0 {
+            r.color();
+            i += 3;
+            continue;
+        }
+        // Wartość: 7 bitów ze znakiem albo (bit 0x80) 12 bitów ze znakiem + flagi 0x20 obcięcie / 0x10 skok.
+        let mut flags = 0u8;
+        let mut read = |i: &mut usize| -> Result<i32, String> {
+            let v = byte(*i)?;
+            if v & 0x80 != 0 {
+                flags |= v & 0x30;
+                let w = (((v as i32) << 8) | byte(*i + 1)? as i32) & 0x0FFF;
+                *i += 2;
+                Ok(if w > 0x7FF { w - 0x1000 } else { w })
+            } else {
+                *i += 1;
+                Ok(if v > 0x3F { v as i32 - 0x80 } else { v as i32 })
+            }
+        };
+        let dx = read(&mut i)?;
+        let dy = read(&mut i)?;
+        if flags != 0 { r.jump(dx, dy, flags & 0x20 != 0) } else { r.stitch(dx, dy) }
+    }
+    // Kolory po zmianach w bloku PEC (pierwszy blok tworzony przy pierwszym ściegu).
+    r.finish()
+}
+
+/// Odczyt pliku maszyny wg rozszerzenia (pes, dst).
+pub fn read_machine(data: &[u8], ext: &str) -> Result<Design, String> {
+    match ext.to_ascii_lowercase().as_str() {
+        "pes" => read_pes(data),
+        "dst" => read_dst(data),
+        e => Err(format!("cannot read .{e} files")),
+    }
+}
 
 /// Plik maszyny wg rozszerzenia; None = nieznany format.
 pub fn write_machine(design: &Design, ext: &str, name: &str) -> Option<Vec<u8>> {

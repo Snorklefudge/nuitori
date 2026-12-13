@@ -8,7 +8,7 @@ fn main() {
         use stitch_engine::objects::TextSpec;
         let th = stitch_engine::threads::polyneon().remove(3);
         let spec = TextSpec { text: a[1].clone(), font: format!("✿ {}", a[0]), size: a[2].parse().unwrap(), bold: false, italic: false, spacing: 0.0, angle: 0.0, mono: false };
-        let p = StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true };
+        let p = StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: stitch_engine::fill::Underlay::Auto };
         let _ = Object::new_lettering("w".into(), th.clone(), spec.clone(), 0.0, 0.0); // rozgrzanie (wczytanie czcionki)
         for size in [20.0f32, 20.5, 21.0] {
             let t0 = std::time::Instant::now();
@@ -43,7 +43,7 @@ fn main() {
             let v = vec![closed(ring(20.0, 15.0), vec![ring(20.0, 8.0)]), closed(cshape, vec![])];
             let mut objs: Vec<Object> = v.into_iter().enumerate().flat_map(|(i, v)| Object::from_vector(format!("f{i}"), th.clone(), v)).collect();
             objs.iter_mut().for_each(|o| o.kind = stitch_engine::objects::Kind::Tatami);
-            let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true });
+            let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: stitch_engine::fill::Underlay::Auto });
             eprintln!("fills stitches {} trims {}", d.stats().stitches, d.stats().trims);
             for o in &objs { if let Some(c) = &o.stitch_cache { let t: Vec<String> = c.1.iter().enumerate().filter(|(_, p)| p.kind == stitch_engine::design::Move::TrimJump).map(|(i, p)| { let q = if i > 0 { &c.1[i - 1] } else { p }; format!("#{i}({:.0},{:.0})<-({:.0},{:.0})", p.x, p.y, q.x, q.y) }).collect(); eprintln!("{} n={} {}", o.name, c.1.len(), t.join(" ")); } }
             render(&d, Some([245, 245, 240]), 12.0).0.save(a.last().unwrap()).unwrap();
@@ -67,7 +67,7 @@ fn main() {
         }
     }
     for (i, o) in objs.iter().enumerate() { eprintln!("{i}: {} {:?}", o.name, o.bbox); }
-    let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true });
+    let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: stitch_engine::fill::Underlay::Auto });
     if std::env::var("TRIMS").is_ok() {
         let mut prev: Option<(String, (f32, f32))> = None;
         let mut hist = std::collections::BTreeMap::new();

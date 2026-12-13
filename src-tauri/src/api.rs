@@ -144,6 +144,8 @@ pub struct Core {
     clipboard: Vec<Object>,
     /// O ile przesunięte są obiekty Oryginału (środek obrazu w środku tamborka + przesunięcie obrazu).
     img_shift: (f32, f32),
+    /// Obrazy-podkłady (nie szyte).
+    refs: Vec<project::RefImage>,
 }
 
 /// Stan po jednej zmianie — krok cofania.
@@ -160,6 +162,7 @@ struct Snap {
     masked: Option<Arc<RgbaImage>>,
     sel_ver: u32,
     img_shift: (f32, f32),
+    refs: Vec<project::RefImage>,
 }
 
 const PARAMS_STEP: &str = "Settings";
@@ -204,6 +207,7 @@ impl AppState {
             dirty: false,
             clipboard: vec![],
             img_shift: (0.0, 0.0),
+            refs: Vec::new(),
         }))
     }
 }
@@ -238,11 +242,12 @@ impl Core {
             masked: src.masked.clone(),
             sel_ver: self.sel_ver,
             img_shift: self.img_shift,
+            refs: self.refs.clone(),
         };
         // Pierwszy krok po otwarciu to stan wyjściowy, nie zmiana.
         self.dirty |= !self.history.is_empty();
         self.history.truncate(self.hpos + 1);
-        let merge = [PARAMS_STEP, "Object change", "Edit points"].contains(&label)
+        let merge = [PARAMS_STEP, "Object change", "Edit points", "Edit reference"].contains(&label)
             && self.history.len() > 1
             && self.history.last().is_some_and(|t| t.label == label && t.at.elapsed().as_millis() < 800);
         if merge {
@@ -301,6 +306,8 @@ pub struct ObjInfo {
     vector: Option<Vector>,
     thread: ThreadInfo,
     visible: bool,
+    locked: bool,
+    opacity: f32,
     kind: &'static str,
     kinds: Vec<&'static str>,
     angle: f32,
@@ -309,6 +316,8 @@ pub struct ObjInfo {
     bbox: [f32; 4],
     /// Napis czcionką haftu z kolorami (przełącznik „Kolory czcionki”).
     multicolor: bool,
+    /// Ustawienia ściegu obiektu (nadpisania presetu).
+    opts: objects::StitchOpts,
 }
 
 #[derive(Serialize)]
@@ -316,6 +325,8 @@ pub struct BlockInfo {
     rgb: [u8; 3],
     /// Ciągi ściegów: [x0, y0, x1, y1, ...] w mm.
     runs: Vec<Vec<f32>>,
+    /// Obiekt każdego ciągu (-1 = nieznany, np. wczytany plik).
+    objs: Vec<i32>,
 }
 
 #[derive(Serialize)]
@@ -333,15 +344,43 @@ pub struct Output {
     width_mm: f32,
     height_mm: f32,
     minutes: f32,
+    /// Kontrola wzoru: miejsca, które wyjdą źle na maszynie.
+    issues: Vec<stitch_engine::checks::Issue>,
+    /// Obrazy-podkłady bez danych obrazu (te przez `ref_data`).
+    refs: Vec<RefInfo>,
+}
+
+#[derive(Serialize)]
+pub struct RefInfo {
+    id: u32,
+    name: String,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rot: f32,
+    opacity: f32,
+    visible: bool,
+    locked: bool,
+    layer: u32,
+    top: bool,
 }
 
 #[derive(Deserialize, Default)]
 pub struct ObjPatch {
     visible: Option<bool>,
+    locked: Option<bool>,
+    opacity: Option<f32>,
     thread_code: Option<String>,
     kind: Option<String>,
     angle: Option<f32>,
     width: Option<f32>,
+    underlay: Option<stitch_engine::fill::Underlay>,
+    /// ≤ 0 = wartość z presetu.
+    start: Option<f32>,
+    spacing: Option<f32>,
+    /// < 0 = wartość z presetu.
+    pull_comp: Option<f32>,
 }
 
 fn png_url(img: &RgbaImage) -> String {
@@ -361,6 +400,8 @@ fn aspect(core: &Core, p: &Params) -> f32 {
             let (_, _, w, h) = vector::bbox(tree);
             h / w
         }
+        // Podkład: cały obraz, bez przycinania tła.
+        Some(s) if p.image_ref => s.work_img().height() as f32 / s.work_img().width().max(1) as f32,
         Some(s) => {
             let (x0, y0, x1, y1) = photo::foreground_bbox(s.work_img(), &p.photo());
             (y1 - y0).max(1) as f32 / (x1 - x0).max(1) as f32
@@ -371,7 +412,13 @@ fn aspect(core: &Core, p: &Params) -> f32 {
 
 /// Klucz ustawień segmentacji — obiekty liczone są od nowa tylko, gdy się zmieni.
 fn seg_key(src: &Source, p: &Params, sel_ver: u32) -> String {
-    if src.svg.is_some() { format!("svg|{}", p.width_mm) } else { format!("{:?}|{}", p.photo(), sel_ver) }
+    if p.image_ref {
+        "ref".into()
+    } else if src.svg.is_some() {
+        format!("svg|{}", p.width_mm)
+    } else {
+        format!("{:?}|{}", p.photo(), sel_ver)
+    }
 }
 
 fn decode_source(bytes: &[u8], is_svg: bool) -> Res<(RgbaImage, Option<usvg::Tree>)> {
@@ -404,6 +451,7 @@ fn recompute(core: &mut Core, p: &Params) -> Output {
             let threads = core.usable_threads();
             let mut fresh = match &src.svg {
                 Some(tree) => vector::segment(tree, p.width_mm, &threads),
+                _ if p.image_ref => vec![],
                 None if src.is_blank() => vec![],
                 None => photo::segment(src.work_img(), &p.photo(), &threads),
             };
@@ -446,21 +494,39 @@ fn output(core: &Core, p: &Params) -> Output {
         .design
         .blocks
         .iter()
-        .map(|b| {
-            let mut runs: Vec<Vec<f32>> = Vec::new();
+        .enumerate()
+        .map(|(bi, b)| {
+            let marks = core.design.marks.get(bi).map(Vec::as_slice).unwrap_or(&[]);
+            let (mut runs, mut objs): (Vec<Vec<f32>>, Vec<i32>) = (Vec::new(), Vec::new());
             let mut cur: Vec<f32> = Vec::new();
-            for pt in &b.points {
-                if pt.kind != Move::Stitch && cur.len() >= 4 {
-                    runs.push(std::mem::take(&mut cur));
-                } else if pt.kind != Move::Stitch {
-                    cur.clear();
+            let (mut obj, mut cur_obj, mut mi) = (-1, -1, 0);
+            for (i, pt) in b.points.iter().enumerate() {
+                let mut changed = false;
+                while mi < marks.len() && marks[mi].0 <= i {
+                    changed |= marks[mi].1 != obj;
+                    obj = marks[mi].1;
+                    mi += 1;
+                }
+                if pt.kind != Move::Stitch || (changed && cur.len() >= 4) {
+                    // Skok / obcięcie kończy ciąg; nowy obiekt w środku ciągu też (koniec poprzedniego = początek nowego).
+                    let tail = if pt.kind == Move::Stitch { cur[cur.len() - 2..].to_vec() } else { Vec::new() };
+                    if cur.len() >= 4 {
+                        runs.push(std::mem::replace(&mut cur, tail));
+                        objs.push(cur_obj);
+                    } else {
+                        cur = tail;
+                    }
+                    cur_obj = obj;
+                } else if cur.is_empty() {
+                    cur_obj = obj;
                 }
                 cur.extend([(pt.x * 100.0).round() / 100.0, (pt.y * 100.0).round() / 100.0]); // 0,01 mm: krótszy JSON
             }
             if cur.len() >= 4 {
                 runs.push(cur);
+                objs.push(cur_obj);
             }
-            BlockInfo { rgb: b.thread.rgb, runs }
+            BlockInfo { rgb: b.thread.rgb, runs, objs }
         })
         .collect();
     let flat = objects::flat_shapes(&core.objects);
@@ -474,16 +540,19 @@ fn output(core: &Core, p: &Params) -> Output {
                 vector: o.vector.clone(),
                 thread: (&o.thread).into(),
                 visible: o.visible,
+                locked: o.locked,
+                opacity: o.opacity,
                 kind: o.kind.name(),
                 kinds: o.kinds().iter().map(|k| k.name()).collect(),
                 angle: o.angle,
                 width: match o.geom {
                     Geom::Line { width, .. } => Some(width),
-                    Geom::Region(_) => None,
+                    Geom::Region(_) | Geom::Stitches(_) => None,
                 },
                 stitches: o.stitches,
                 multicolor: o.lettering() && o.vector.as_ref().and_then(|v| v.text.as_ref()).is_some_and(|t| stitch_engine::inkstitch::multicolor(&t.font)),
                 bbox: [o.bbox.0, o.bbox.1, o.bbox.2, o.bbox.3],
+                opts: o.opts,
             })
             .collect(),
         layers: core.layers.clone(),
@@ -497,6 +566,8 @@ fn output(core: &Core, p: &Params) -> Output {
         width_mm: s.width_mm,
         height_mm: s.height_mm,
         minutes: s.minutes,
+        issues: stitch_engine::checks::check(&core.objects, &core.design),
+        refs: core.refs.iter().map(|r| RefInfo { id: r.id, name: r.name.clone(), x: r.x, y: r.y, w: r.w, h: r.w * r.aspect, rot: r.rot, opacity: r.opacity, visible: r.visible, locked: r.locked, layer: r.layer, top: r.top }).collect(),
     }
 }
 
@@ -514,7 +585,7 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, 
     let path = match path {
         Some(p) => PathBuf::from(p),
         None => match rfd::FileDialog::new()
-            .add_filter("Projekty, obrazy i SVG", &[project::EXT, "sfg", "haft", "png", "jpg", "jpeg", "bmp", "webp", "svg"])
+            .add_filter("Projekty, obrazy i SVG", &[project::EXT, "sfg", "haft", "png", "jpg", "jpeg", "bmp", "webp", "svg", "pes", "dst"])
             .pick_file()
         {
             Some(p) => p,
@@ -523,6 +594,15 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, 
     };
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(project::EXT) || project::EXT_OLD.iter().any(|o| e.eq_ignore_ascii_case(o))) {
         return load_project(&mut lock(&state), path).map(Some);
+    }
+    if is_machine(&path) {
+        // Plik maszyny otwierany = nowy pusty projekt z warstwą wczytanych ściegów.
+        let info = blank_core(&mut lock(&state))?;
+        let mut core = lock(&state);
+        core.layers.retain(|l| l.raster);
+        add_stitch_layer(&mut core, &path)?;
+        core.dirty = false;
+        return Ok(Some(SourceInfo { name: file_name(&path), ..info }));
     }
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
@@ -546,11 +626,44 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, 
         core.dirty = true;
     } else {
         core.objects.clear();
+        core.refs.clear();
         core.layers = vec![Layer::original()];
         core.project_path = None;
         core.dirty = false;
     }
     Ok(Some(info))
+}
+
+fn is_machine(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["pes", "dst"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Nowa warstwa z plikiem maszyny: jeden obiekt „Ściegi” na blok koloru.
+fn add_stitch_layer(core: &mut Core, path: &std::path::Path) -> Res<u32> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let design = formats::read_machine(&bytes, ext)?;
+    let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+    core.layers.push(Layer { id, name: file_name(path), visible: true, raster: false });
+    for (n, b) in design.blocks.into_iter().enumerate() {
+        let name = format!("Color {} – {}", n + 1, b.thread.name);
+        if let Some(mut o) = Object::stitches(name, b.thread, b.points) {
+            o.layer = id;
+            core.objects.push(o);
+        }
+    }
+    core.dirty = true;
+    Ok(id)
+}
+
+/// Plik maszyny (PES, DST) dodany do otwartego projektu jako nowa warstwa.
+#[tauri::command]
+pub async fn import_stitches(state: tauri::State<'_, AppState>, params: Params, path: String) -> Res<Output> {
+    let mut core = lock(&state);
+    add_stitch_layer(&mut core, std::path::Path::new(&path))?;
+    let out = recompute(&mut core, &params);
+    core.commit("Import stitches", &params);
+    Ok(out)
 }
 
 fn load_project(core: &mut Core, path: PathBuf) -> Res<SourceInfo> {
@@ -594,6 +707,7 @@ fn load_project(core: &mut Core, path: PathBuf) -> Res<SourceInfo> {
     core.source = Some(src);
     core.objects = objects;
     core.layers = if pr.layers.iter().any(|l| l.raster) { pr.layers } else { vec![Layer::original()] };
+    core.refs = pr.refs;
     core.design = Design::default();
     core.project_path = Some(path);
     core.history.clear();
@@ -633,6 +747,7 @@ pub async fn save_project(state: tauri::State<'_, AppState>, params: Params, ui:
         keep: src.keep.as_deref().map(project::gray_to_b64),
         objects: core.objects.iter().map(ObjData::from).collect(),
         layers: core.layers.clone(),
+        refs: core.refs.clone(),
     };
     let json = serde_json::to_vec(&pr).map_err(|e| e.to_string())?;
     // Najpierw plik tymczasowy, potem podmiana — przerwany zapis nie niszczy poprzedniej wersji.
@@ -700,6 +815,7 @@ pub async fn undo(state: tauri::State<'_, AppState>, dir: i32) -> Res<Option<Und
     core.seg_key = s.seg_key;
     core.sel_ver = s.sel_ver;
     core.img_shift = s.img_shift;
+    core.refs = s.refs;
     let src = core.source.as_mut().unwrap();
     let image_changed = !same_arc(&src.keep, &s.keep);
     src.sel = s.sel;
@@ -719,6 +835,12 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
     if let Some(v) = patch.visible {
         o.visible = v;
     }
+    if let Some(v) = patch.locked {
+        o.locked = v;
+    }
+    if let Some(v) = patch.opacity {
+        o.opacity = v.clamp(0.05, 1.0);
+    }
     if let Some(t) = thread {
         o.thread = t;
         // Napis w kolorach czcionki: wybór jednej nici = szyj całość tą nicią.
@@ -734,9 +856,12 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
     if let Some(k) = patch.kind.as_deref().and_then(Kind::from_name) {
         if o.kinds().contains(&k) {
             o.kind = k;
-            // Ścieg prosty → satyna: linia dostaje szerokość.
+            // Ścieg prosty / wypełnienie → satyna: linia dostaje szerokość.
             if let Some(v) = o.vector.as_mut().filter(|v| k == Kind::Satin && v.rail.is_none() && v.widths.iter().all(|&w| w <= 0.0)) {
                 v.widths = vec![3.0; v.pts.len()];
+            }
+            // Zamknięty kształt: wypełnienie ↔ szycie po ścieżce zmienia geometrię.
+            if o.vector.is_some() {
                 o.rebuild();
             }
         }
@@ -744,11 +869,24 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
     if let Some(a) = patch.angle {
         o.angle = a;
     }
+    if let Some(u) = patch.underlay {
+        o.opts.underlay = u;
+    }
+    // Początek zamkniętej satyny: ułamek 0–1, ujemny = automatycznie.
+    if let Some(v) = patch.start.filter(|v| v.is_finite()) {
+        o.opts.start = (v >= 0.0).then_some(v.min(1.0));
+    }
+    if let Some(v) = patch.spacing.filter(|v| v.is_finite()) {
+        o.opts.spacing = (v > 0.0).then_some(v.clamp(0.2, 5.0));
+    }
+    if let Some(v) = patch.pull_comp.filter(|v| v.is_finite()) {
+        o.opts.pull_comp = (v >= 0.0).then_some(v.min(2.0));
+    }
     if let Some(w) = patch.width {
-        if let Some(v) = o.vector.as_mut().filter(|v| !v.closed) {
-            // Skala całego profilu — zwężenia zostają.
+        if let Some(v) = o.vector.as_mut().filter(|v| v.rail.is_none()) {
+            // Skala całego profilu (też zamknięty kształt szyty satyną po ścieżce) — zwężenia zostają.
             let max = v.widths.iter().cloned().fold(0.0f32, f32::max);
-            v.widths = if max > 0.0 { v.widths.iter().map(|x| x * w / max).collect() } else { vec![w; v.pts.len()] };
+            v.widths = if max > 0.0 && v.widths.len() == v.pts.len() { v.widths.iter().map(|x| x * w / max).collect() } else { vec![w; v.pts.len()] };
             o.rebuild();
         } else if let Geom::Line { width, .. } = &mut o.geom {
             *width = w;
@@ -756,6 +894,22 @@ pub async fn edit_object(state: tauri::State<'_, AppState>, params: Params, inde
     }
     let out = recompute(&mut core, &params);
     core.commit("Object change", &params);
+    Ok(out)
+}
+
+/// Wczytane ściegi (PES/DST): obrót / skala / lustro macierzą 2×2 wokół środka obiektu.
+#[tauri::command]
+pub async fn transform_stitches(state: tauri::State<'_, AppState>, params: Params, index: usize, m: [f32; 4]) -> Res<Output> {
+    let mut core = lock(&state);
+    let det = m[0] * m[3] - m[1] * m[2];
+    if !m.iter().all(|v| v.is_finite()) || !(0.05..=400.0).contains(&det.abs()) {
+        return Err("invalid transform".into());
+    }
+    if !core.objects.get_mut(index).is_some_and(|o| o.linear_stitches(m)) {
+        return Err("not an imported stitch object".into());
+    }
+    let out = recompute(&mut core, &params);
+    core.commit("Transform stitches", &params);
     Ok(out)
 }
 
@@ -799,7 +953,8 @@ pub async fn layer_op(state: tauri::State<'_, AppState>, params: Params, op: Str
             "New layer"
         }
         ("remove", Some(i)) if !core.layers[i].raster => {
-            core.layers.remove(i);
+            let gone = core.layers.remove(i).id;
+            core.refs.retain(|r| r.layer != gone);
             core.objects.retain(|o| o.layer != id);
             "Delete layer"
         }
@@ -849,6 +1004,7 @@ pub async fn add_object(
     handles: Vec<[f32; 4]>,
     types: Vec<[u8; 2]>,
     rail: Option<Rail>,
+    shape: Option<serde_json::Value>,
 ) -> Res<AddResult> {
     let mut core = lock(&state);
     let th = core.thread(&thread).or_else(|| core.usable_threads().into_iter().next()).ok_or("no thread")?;
@@ -863,7 +1019,7 @@ pub async fn add_object(
         _ => return Err(format!("unknown kind {kind}")),
     };
     let rail = if kind == "rails" { rail } else { None };
-    let obj = Object::from_vector(name, th, Vector { pts, widths, closed, smooth: true, handles, types, rail, subs: vec![], text: None, ..Default::default() });
+    let obj = Object::from_vector(name, th, Vector { pts, widths, closed, smooth: true, handles, types, rail, subs: vec![], text: None, shape, ..Default::default() });
     push_object(&mut core, &params, layer, obj.ok_or("too few points")?)
 }
 
@@ -1018,12 +1174,16 @@ pub async fn paste_objects(state: tauri::State<'_, AppState>, params: Params, la
 /// Nowy, pusty projekt — bez obrazu, tylko rysowanie.
 #[tauri::command]
 pub async fn new_file(state: tauri::State<'_, AppState>) -> Res<SourceInfo> {
+    blank_core(&mut lock(&state))
+}
+
+fn blank_core(core: &mut Core) -> Res<SourceInfo> {
     let img = RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 0]));
     let mut buf = std::io::Cursor::new(Vec::new());
     img.write_to(&mut buf, image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    let mut core = lock(&state);
     core.source = Some(Source { path: PathBuf::from("untitled.png"), bytes: buf.into_inner(), img, svg: None, sel: None, keep: None, masked: None });
     core.objects.clear();
+    core.refs.clear();
     core.layers = vec![Layer::original(), Layer { id: 1, name: "Layer 1".into(), visible: true, raster: false }];
     core.seg_key = None;
     core.design = Design::default();
@@ -1125,10 +1285,260 @@ pub async fn set_vector(state: tauri::State<'_, AppState>, params: Params, index
     Ok(out)
 }
 
+/// Operacja logiczna na kształtach (liczy interfejs): obiekt `index` dostaje wynik, `remove` (drugi obiekt) znika. Jeden krok cofania.
+#[derive(Serialize)]
+pub struct BoolOut {
+    index: usize,
+    output: Output,
+}
+#[tauri::command]
+pub async fn boolean_apply(state: tauri::State<'_, AppState>, params: Params, index: usize, vector: Vector, remove: Vec<usize>) -> Res<BoolOut> {
+    let mut core = lock(&state);
+    let o = core.objects.get_mut(index).ok_or("brak obiektu")?;
+    if o.vector.is_none() {
+        return Err("ten obiekt nie ma kształtu wektorowego".into());
+    }
+    let old = o.vector.replace(vector);
+    if !o.rebuild() {
+        o.vector = old;
+        o.rebuild();
+        return Err("wynik jest pusty".into());
+    }
+    let mut index = index;
+    let mut remove = remove;
+    remove.sort_unstable();
+    remove.dedup();
+    let (keep, n) = (index, core.objects.len());
+    remove.retain(|&r| r != keep && r < n);
+    for &r in remove.iter().rev() {
+        core.objects.remove(r);
+        if r < index {
+            index -= 1;
+        }
+    }
+    let output = recompute(&mut core, &params);
+    core.commit("Boolean", &params);
+    Ok(BoolOut { index, output })
+}
+
+/// Przekształcenie kilku obiektów naraz (G / R / S zaznaczenia) — jeden krok cofania.
+/// vectors: nowe kształty wektorowe (liczy interfejs) z kątem wypełnienia; moves: reszta obiektów —
+/// przekształcenie liniowe ściegów wokół ich środka (m) i przesunięcie środka (d).
+#[derive(Deserialize)]
+pub struct VecItem {
+    index: usize,
+    vector: Vector,
+    angle: Option<f32>,
+}
+#[derive(Deserialize)]
+pub struct MoveItem {
+    index: usize,
+    m: [f32; 4],
+    d: [f32; 2],
+}
+#[tauri::command]
+pub async fn group_apply(state: tauri::State<'_, AppState>, params: Params, vectors: Vec<VecItem>, moves: Vec<MoveItem>, refs: Vec<RefPatch>) -> Res<Output> {
+    let mut core = lock(&state);
+    patch_refs(&mut core, refs);
+    for it in vectors {
+        let Some(o) = core.objects.get_mut(it.index).filter(|o| o.vector.is_some() && o.layer != 0) else { continue };
+        let old = (o.vector.replace(it.vector), o.angle);
+        if let Some(a) = it.angle.filter(|a| a.is_finite()) {
+            o.angle = a.rem_euclid(180.0);
+        }
+        if !o.rebuild() {
+            (o.vector, o.angle) = old;
+            o.rebuild();
+        }
+    }
+    for it in moves {
+        let Some(o) = core.objects.get_mut(it.index).filter(|o| o.layer != 0) else { continue };
+        let identity = it.m == [1.0, 0.0, 0.0, 1.0];
+        if !identity {
+            o.linear_stitches(it.m);
+        }
+        o.translate(it.d[0], it.d[1]);
+    }
+    let out = recompute(&mut core, &params);
+    core.commit("Transform", &params);
+    Ok(out)
+}
+
+/// Zmiana podkładu (pola opcjonalne).
+#[derive(Deserialize, Default)]
+pub struct RefPatch {
+    id: u32,
+    x: Option<f32>,
+    y: Option<f32>,
+    w: Option<f32>,
+    rot: Option<f32>,
+    opacity: Option<f32>,
+    visible: Option<bool>,
+    locked: Option<bool>,
+    name: Option<String>,
+    layer: Option<u32>,
+    top: Option<bool>,
+}
+
+fn patch_refs(core: &mut Core, patches: Vec<RefPatch>) {
+    for p in patches {
+        let Some(r) = core.refs.iter_mut().find(|r| r.id == p.id) else { continue };
+        if let Some(v) = p.x { r.x = v; }
+        if let Some(v) = p.y { r.y = v; }
+        if let Some(v) = p.w { r.w = v.max(1.0); }
+        if let Some(v) = p.rot { r.rot = v; }
+        if let Some(v) = p.opacity { r.opacity = v.clamp(0.05, 1.0); }
+        if let Some(v) = p.visible { r.visible = v; }
+        if let Some(v) = p.locked { r.locked = v; }
+        if let Some(v) = p.name { r.name = v; }
+        if let Some(v) = p.layer { r.layer = v; }
+        if let Some(v) = p.top { r.top = v; }
+    }
+}
+
+fn mime_of(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("svg") => "image/svg+xml",
+        _ => "image/png",
+    }
+}
+
+/// Nowy obraz-podkład: z pliku (okno wyboru, gdy brak ścieżki) albo z oryginału projektu (`from_source`:
+/// projekt staje się pusty — obraz przestaje być źródłem haftu). Ląduje w środku tamborka, w szerokości `w` mm.
+#[tauri::command]
+pub async fn add_ref(state: tauri::State<'_, AppState>, params: Params, path: Option<String>, from_source: bool, fit: [f32; 2], layer: Option<u32>) -> Res<Output> {
+    let (name, bytes, mime) = if from_source {
+        let core = lock(&state);
+        let src = core.source.as_ref().ok_or("brak obrazu")?;
+        if src.svg.is_some() {
+            (file_name(&src.path), png_bytes(&src.img)?, "image/png")
+        } else {
+            (file_name(&src.path), src.bytes.clone(), mime_of(&src.path))
+        }
+    } else {
+        let path = match path {
+            Some(p) => PathBuf::from(p),
+            None => match rfd::FileDialog::new().add_filter("Obrazy", &["png", "jpg", "jpeg", "bmp", "webp"]).pick_file() {
+                Some(p) => p,
+                None => return Err("cancelled".into()),
+            },
+        };
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        (file_name(&path), bytes, mime_of(&path))
+    };
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    let aspect = img.height() as f32 / img.width().max(1) as f32;
+    let mut core = lock(&state);
+    if from_source {
+        // Obraz przestaje być źródłem haftu: obiekty z obrazu znikają, narysowane warstwy zostają.
+        let refs = std::mem::take(&mut core.refs);
+        let objects: Vec<Object> = std::mem::take(&mut core.objects).into_iter().filter(|o| o.layer != 0).collect();
+        let layers: Vec<Layer> = core.layers.iter().filter(|l| !l.raster).cloned().collect();
+        let path = core.project_path.clone();
+        blank_core(&mut core)?;
+        if !layers.is_empty() {
+            core.layers = std::iter::once(Layer::original()).chain(layers).collect();
+        }
+        (core.objects, core.refs, core.project_path) = (objects, refs, path);
+    }
+    let w = fit[0].min(fit[1] / aspect.max(0.01)).max(5.0);
+    let id = core.refs.iter().map(|r| r.id).max().map_or(1, |m| m + 1);
+    let first = core.layers.iter().find(|l| !l.raster).map_or(1, |l| l.id);
+    let layer = layer.filter(|&l| core.layers.iter().any(|q| q.id == l && !q.raster)).unwrap_or(first);
+    let data = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+    core.refs.push(project::RefImage { id, name, data: Arc::new(data), aspect, x: 0.0, y: 0.0, w, rot: 0.0, opacity: 1.0, visible: true, locked: false, layer, top: false });
+    let out = recompute(&mut core, &params);
+    core.commit("Add reference", &params);
+    Ok(out)
+}
+
+fn png_bytes(img: &RgbaImage) -> Res<Vec<u8>> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut buf, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(buf.into_inner())
+}
+
+fn blank_source() -> Res<Source> {
+    let img = RgbaImage::from_pixel(1, 1, image::Rgba([255, 255, 255, 0]));
+    Ok(Source { path: PathBuf::from("untitled.png"), bytes: png_bytes(&img)?, img, svg: None, sel: None, keep: None, masked: None })
+}
+
+/// Konwersja obrazu-podkładu na haft (jak Image Trace): obraz staje się na chwilę źródłem,
+/// wynik widać na żywo w ukrytej warstwie śledzenia; `end_trace` zamienia go na obiekty albo porzuca.
+#[tauri::command]
+pub async fn trace_ref(state: tauri::State<'_, AppState>, id: u32) -> Res<SourceInfo> {
+    let mut core = lock(&state);
+    let r = core.refs.iter().find(|r| r.id == id).ok_or("no reference")?.clone();
+    let b64 = r.data.split_once(',').map(|x| x.1).ok_or("bad image data")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
+    let (img, svg) = decode_source(&bytes, false)?;
+    let info = SourceInfo { name: r.name.clone(), is_svg: false, blank: false, image: preview_url(&img), bg_rgb: photo::guess_background(&img), project: None };
+    core.source = Some(Source { path: PathBuf::from(&r.name), bytes, img, svg, sel: None, keep: None, masked: None });
+    core.seg_key = None;
+    core.objects.retain(|o| o.layer != 0);
+    match core.layers.iter_mut().find(|l| l.raster) {
+        Some(l) => l.visible = true,
+        None => core.layers.insert(0, Layer::original()),
+    }
+    Ok(info)
+}
+
+/// Koniec śledzenia: `apply` = wynik do nowej warstwy haftu (obraz-podkład zostaje ukryty), inaczej porzucony.
+#[tauri::command]
+pub async fn end_trace(state: tauri::State<'_, AppState>, params: Params, id: u32, apply: bool) -> Res<AddResult> {
+    let mut core = lock(&state);
+    let (mut index, mut layer) = (None, 0);
+    if apply {
+        let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).filter_map(stitch_engine::shapes::bake).collect();
+        if baked.is_empty() {
+            return Err("nothing to convert — no visible objects from the image".into());
+        }
+        layer = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let name = core.refs.iter().find(|r| r.id == id).map_or("Image".into(), |r| r.name.rsplit_once('.').map_or(r.name.clone(), |(s, _)| s.to_string()));
+        core.layers.push(Layer { id: layer, name, visible: true, raster: false });
+        for mut o in baked {
+            o.layer = layer;
+            core.objects.push(o);
+        }
+        if let Some(r) = core.refs.iter_mut().find(|r| r.id == id) {
+            r.visible = false;
+        }
+    }
+    core.objects.retain(|o| o.layer != 0);
+    core.source = Some(blank_source()?);
+    core.seg_key = None;
+    let output = recompute(&mut core, &params);
+    index = index.or(core.objects.iter().position(|o| o.layer == layer && apply));
+    if apply {
+        core.commit("Convert image", &params);
+    }
+    Ok(AddResult { index, layer, output })
+}
+
+/// Obraz podkładu (data URL) — pobierany raz, osobno od wyniku.
+#[tauri::command]
+pub async fn ref_data(state: tauri::State<'_, AppState>, id: u32) -> Res<String> {
+    lock(&state).refs.iter().find(|r| r.id == id).map(|r| r.data.to_string()).ok_or_else(|| "no reference".into())
+}
+
+/// Zmiana podkładów (położenie, krycie, blokada…) albo `remove` — jeden krok cofania.
+#[tauri::command]
+pub async fn set_refs(state: tauri::State<'_, AppState>, params: Params, patches: Vec<RefPatch>, remove: Vec<u32>) -> Res<Output> {
+    let mut core = lock(&state);
+    patch_refs(&mut core, patches);
+    core.refs.retain(|r| !remove.contains(&r.id));
+    let out = recompute(&mut core, &params);
+    core.commit(if remove.is_empty() { "Edit reference" } else { "Delete reference" }, &params);
+    Ok(out)
+}
+
 /// Najwyższy widoczny obiekt pod punktem (mm).
 #[tauri::command]
 pub async fn pick(state: tauri::State<'_, AppState>, x: f32, y: f32) -> Res<Option<usize>> {
-    Ok(lock(&state).objects.iter().rposition(|o| o.shown() && o.hit(x, y)))
+    Ok(lock(&state).objects.iter().rposition(|o| o.shown() && !o.locked && o.hit(x, y)))
 }
 
 /// Kolor oryginału w punkcie (ułamki szerokości/wysokości).

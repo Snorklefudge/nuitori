@@ -182,7 +182,7 @@ export class CurveEditor {
     const m = vw.toWorld(...this.mouse);
     this.lastWorld = m;
     if (this.xf) {
-      this.xf.snap = e.ctrlKey;
+      this.xf.snap = vw.snapping ? vw.snapping(e, this.xf.type === "grab" ? "move" : this.xf.type === "rotate" ? "rotate" : "scale") : e.ctrlKey;
       this.xf.v = C.applyXf(this.xf.v0, this.xf, m);
       this.emit();
       this.redraw();
@@ -194,7 +194,7 @@ export class CurveEditor {
     if (!d.moved) return true;
     if (d.mode === "box") d.b = this.mouse;
     else if (d.mode === "points") {
-      d.v = C.applyXf(d.v0, { type: "grab", keys: this.sel, start: d.start, snap: e.ctrlKey, ...this.snapInfo(vw) }, m);
+      d.v = C.applyXf(d.v0, { type: "grab", keys: this.sel, start: d.start, snap: vw.snapping ? vw.snapping(e, "move") : e.ctrlKey, ...this.snapInfo(vw) }, m);
     } else if (d.mode === "handle") {
       d.v = C.clone(this.v);
       C.dragHandle(d.v, d.k, d.side, m, e.altKey);
@@ -231,7 +231,8 @@ export class CurveEditor {
   /// Punkty do przyciągania (Ctrl): wszystkie niezaznaczone; tolerancja 8 px w mm.
   snapInfo(vw) {
     const s = new Set(this.sel);
-    return { snapPts: C.allKeys(this.v).filter((k) => !s.has(k)).map((k) => C.pointOf(this.v, k)), snapTol: 8 / vw.scale };
+    const own = this.mode === "edit" ? C.allKeys(this.v).filter((k) => !s.has(k)).map((k) => C.pointOf(this.v, k)) : [];
+    return { snapPts: own, snapTol: 8 / vw.scale, rotInc: vw.rotInc, snapMove: vw.snapMove ? (d, src, axis) => vw.snapMove(d, src, own, axis) : null };
   }
 
   // ------------------------------------------------------------ transformacje (G / R / S / Alt+S)

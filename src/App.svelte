@@ -8,9 +8,13 @@
   import ContextMenu from "./lib/ContextMenu.svelte";
   import * as X from "./lib/transform.ts";
   import Modal from "./lib/Modal.svelte";
+  import { booleanOp, closedShape, type BoolOp } from "./lib/boolean.ts";
+  import SnapMenu from "./lib/SnapMenu.svelte";
+  import { SNAP_DEFAULT, type SnapCfg } from "./lib/snap.ts";
   import TopBar from "./lib/TopBar.svelte";
   import Tools from "./lib/Tools.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
+  import SimBar from "./lib/SimBar.svelte";
   import Popup from "./lib/Popup.svelte";
   import ToolOptions from "./lib/ToolOptions.svelte";
   import Outliner from "./lib/Outliner.svelte";
@@ -29,8 +33,8 @@
   import { HOOPS, PRESETS, ACTIONS, ACTION_CTX, UI_DEFAULTS, combo, pretty, DEFAULT_PX_MM, CURRENCIES, DRAW } from "./lib/constants.ts";
 
   let params = $state<Params>({
-    width_mm: 90, colors: 5, remove_bg: false, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.5,
-    spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true, img_x: 0, img_y: 0,
+    width_mm: 90, colors: 5, remove_bg: false, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.0,
+    spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true, img_x: 0, img_y: 0, image_ref: false, img_rot: 0,
   });
   let hoopIdx = $state(2);
   let preset = $state(0);
@@ -40,13 +44,58 @@
   let out = $state<Output | null>(null);
   let aspect = $state(1);
   let selected = $state<number | null>(null);
+  let refSel = $state<number[]>([]); // zaznaczone obrazy-podkłady (id)
+  // Obrazy podkładów: pobierane raz (data URL), w pamięci po id.
+  let refImgs = $state<Record<number, HTMLImageElement>>({});
+  $effect(() => {
+    for (const r of out?.refs ?? []) {
+      if (refImgs[r.id]) continue;
+      invoke<string>("ref_data", { id: r.id }).then((url) => {
+        const img = new Image();
+        img.onload = () => (refImgs = { ...refImgs, [r.id]: img });
+        img.src = url;
+      });
+    }
+  });
+  let tracing = $state<number | null>(null); // podkład w trakcie konwersji na haft (Image Trace)
+  /// Warstwa podkładu (stare projekty / usunięta warstwa → pierwsza warstwa haftu).
+  const refLayer = (r: { layer: number }) => (layers.some((l) => l.id === r.layer && !l.raster) ? r.layer : (layers.find((l) => !l.raster)?.id ?? 1));
+  const refViews = $derived((out?.refs ?? [])
+    .filter((r) => r.visible && refImgs[r.id] && r.id !== tracing && layers.find((l) => l.id === refLayer(r))?.visible !== false)
+    .map((r) => ({ ...r, img: refImgs[r.id] })));
+  const refsSelected = $derived((out?.refs ?? []).filter((r) => refSel.includes(r.id)));
+  // Podkład: oryginał obok haftu nie ma sensu, widok zdjęcia → haft.
+  $effect(() => {
+    if (params.image_ref) {
+      split = false;
+      if (view === "original") view = "stitches";
+    }
+  });
+  $effect(() => { if (selected != null && !keepExtra) refSel = []; });
   let view = $state("stitches");
   let tool = $state("pick"); // "pick" | "pipette" | "wand" | "lasso" | "eraser" | "running" | "satin" | "fill"
   let drawThread = $state<string | null>(null); // kod nici do rysowania (null = pierwsza dostępna)
   let drawWidth = $state(3); // szerokość satyny, mm
-  let fillShape = $state("pen"); // wypełnienie: "pen" | "rect" | "ellipse"
+  let fillShape = $state("rect"); // bryły: "rect" | "ellipse" | "polygon" | "star"
+  let shapeOpts = $state({ sides: 6, points: 5, inner: 45 });
+  // Przyciąganie (lib/snap.ts) — ustawienia pamiętane między uruchomieniami.
+  let snapCfg = $state<SnapCfg>({ ...SNAP_DEFAULT, ...JSON.parse(localStorage.getItem("snap") ?? "{}") });
+  $effect(() => localStorage.setItem("snap", JSON.stringify(snapCfg)));
+  let selExtra = $state<number[]>([]); // pozostałe zaznaczone (Shift+klik); selected = aktywny
+  let keepExtra = false;
+  $effect(() => {
+    void selected;
+    if (!keepExtra) selExtra = [];
+    keepExtra = false;
+  });
+  $effect(() => {
+    void out?.objects.length;
+    selExtra = [];
+  });
   let txt = $state<TextSpec>({ text: t("Tekst"), font: "Arial", size: 10, bold: false, italic: false, spacing: 0 });
   let showDensity = $state(false);
+  let simPos = $state<number | null>(null); // symulator szycia: liczba uszytych wkłuć
+  let simBar = $state<SimBar | undefined>();
   let editMode = $state(false); // Edit Mode (punkty krzywej) — Tab
   let ed = $state<EditorState | null>(null); // stan edytora krzywej (liczba zaznaczonych, szerokość, typ uchwytów…)
   let ctxMenu = $state<{ x: number; y: number; title?: string; items: MenuItem[] } | null>(null); // menu PPM
@@ -57,6 +106,9 @@
   let brushMode = $state("erase"); // "erase" | "restore"
   let selMode = $state("replace"); // tryb z paska narzędzia; Shift/Alt go nadpisują
   let split = $state(false); // oryginał obok haftu
+  // Obrysy i punkty wszystkich obiektów nad haftem (jak wireframe w Blenderze) — pomaga przy przyciąganiu.
+  let wire = $state(localStorage.getItem("wire") === "1");
+  $effect(() => localStorage.setItem("wire", wire ? "1" : "0"));
   // Układ widoku jak w Blenderze: pasek narzędzi (T) i panel boczny (N), zapamiętane między uruchomieniami.
   let showToolbar = $state(localStorage.getItem("toolbar") !== "0");
   let sidebar = $state(localStorage.getItem("sidebar") === "1");
@@ -106,8 +158,9 @@
   const curSym = $derived(CURRENCIES.find((c) => c[0] === currency)?.[1] ?? currency);
   const money = (p: number) => new Intl.NumberFormat(locale, { style: "currency", currency }).format(p);
   const hoop = $derived(HOOPS[hoopIdx]);
-  const noRaster = $derived(!source || source.is_svg || source.blank); // brak zdjęcia do edycji
+  const noRaster = $derived(!source || source.is_svg || source.blank || params.image_ref); // brak zdjęcia do edycji (podkład: nie konwertujemy)
   const heightMm = $derived(params.width_mm * aspect);
+  // Obraz jako podkład: półprzezroczysty pod haftem, w miejscu i rozmiarze wzoru (mm).
   const fits = $derived(params.width_mm <= hoop.w && heightMm <= hoop.h);
   const usable = $derived(owned.length ? allThreads.filter((t) => owned.includes(t.code)) : allThreads);
   const price = $derived(out ? settings.base_price + (out.stitches / 1000) * settings.rate_per_1000 : 0);
@@ -175,11 +228,23 @@
   // ---- plik ----
   async function open(path: string | null = null, blank = false, imp = false) {
     if (!imp && !(await confirmDiscard())) return;
+    // Obraz rastrowy do otwartego projektu = nowy obiekt-obraz w aktywnej warstwie.
+    if (imp && source && (!path || /\.(png|jpe?g|bmp|webp|gif)$/i.test(path))) return addRef(false, path);
+    if (imp && source && path && /\.(pes|dst)$/i.test(path)) {
+      // Plik maszyny upuszczony na otwarty projekt: nowa warstwa ze ściegami.
+      try {
+        out = await invoke<Output>("import_stitches", { params: snap(), path });
+        status = t("Zaimportowano ściegi {0}", path.split(/[\\/]/).pop()!);
+      } catch (err) {
+        status = String(err);
+      }
+      return;
+    }
     try {
       const info = await invoke<Source | null>(blank ? "new_file" : "open_file", blank ? {} : { path, import: imp });
       if (!info) return;
       if (imp && source) {
-        // Obraz do otwartego projektu: nowy Oryginał, warstwy haftu zostają.
+        // SVG do otwartego projektu: nowy Oryginał, warstwy haftu zostają.
         source = { ...info, project: null };
         params.bg_rgb = info.bg_rgb;
         selImage = null;
@@ -189,6 +254,9 @@
       }
       source = info;
       selImage = null;
+      refImgs = {};
+      refSel = [];
+      tracing = null;
       tool = "pick";
       activeLayer = 0;
       out = null;
@@ -205,9 +273,18 @@
         if (u.wandTol != null) wandTol = u.wandTol;
         selImage = pr.overlay;
         status = t("Otwarto projekt {0}", pr.file);
+        refImgs = {};
+        // Starszy tryb „obraz jako podkład”: zamiana na obiekt-podkład.
+        if (pr.params.image_ref && !info.blank && !(pr as any).refs?.length) addRef(true);
       } else if (info.blank) {
         activeLayer = 1;
         status = t("Nowy projekt — rysuj narzędziami po lewej");
+      } else if (!info.is_svg) {
+        // Obraz = obiekt-obraz w pustym projekcie (konwersja na haft z panelu Obiekt).
+        status = t("Wczytano {0}", info.name);
+        addRef(true);
+        activeLayer = 1;
+        return;
       } else {
         params.bg_rgb = info.bg_rgb;
         params.remove_bg = false;
@@ -275,6 +352,14 @@
     enqueue(`vis:${i}`, () => invoke<Output>("edit_object", { params: snap(), index: i, patch: { visible: v } }));
   }
 
+  /// Blokada: obiektu nie da się kliknąć ani przesunąć w widoku (na liście dalej się zaznacza).
+  function toggleLock(i: number) {
+    if (!out) return;
+    const v = !out.objects[i].locked;
+    out.objects[i].locked = v;
+    enqueue(`lock:${i}`, () => invoke<Output>("edit_object", { params: snap(), index: i, patch: { locked: v } }));
+  }
+
   function moveObj(dir, i = selected) {
     if (i == null || !out?.objects) return;
     enqueue(`move:${Math.random()}`, () => invoke<Output>("move_object", { params: snap(), index: i, dir }));
@@ -296,9 +381,154 @@
     });
   }
 
-  async function pick(x, y) {
-    selected = await invoke<number | null>("pick", { x, y });
+  /// Shift+klik (widok, lista): dodaj do zaznaczenia i zrób aktywnym; klik w aktywny — odznacz go.
+  function addSel(hit: number | null) {
+    if (hit == null) return;
+    keepExtra = true;
+    if (hit === selected) {
+      selected = selExtra.at(-1) ?? null;
+      selExtra = selExtra.slice(0, -1);
+    } else {
+      selExtra = [...selExtra.filter((i) => i !== hit), ...(selected != null ? [selected] : [])];
+      selected = hit;
+      tab = "obiekt";
+    }
+  }
+
+  async function pick(x, y, add = false) {
+    const hit = await invoke<number | null>("pick", { x, y });
+    const r = hit == null ? (vp?.hitRef([x, y]) ?? null) : null;
+    if (add) {
+      if (r != null) return (refSel = refSel.includes(r) ? refSel.filter((i) => i !== r) : [...refSel, r]);
+      return addSel(hit);
+    }
+    selected = hit;
+    refSel = r != null ? [r] : [];
     if (selected != null) tab = "obiekt";
+    if (r != null) sidebarTab = "item";
+  }
+  // ---- obrazy-podkłady ----
+  /// Nowy podkład z pliku (okno wyboru) albo z oryginału projektu (obraz przestaje być źródłem haftu).
+  function addRef(fromSource = false, path: string | null = null) {
+    enqueue(`ref:${performance.now()}`, async () => {
+      try {
+        const o = await invoke<Output>("add_ref", { params: snap(), path, fromSource, fit: [hoop.w - 4, hoop.h - 4], layer: activeLayer || null });
+        if (fromSource) {
+          params.image_ref = false;
+          source = source ? { ...source, blank: true, image: "", is_svg: false } : source;
+          view = "stitches";
+          split = false;
+        }
+        keepExtra = true;
+        selected = null;
+        refSel = [o.refs.at(-1)!.id];
+        tab = "obiekt";
+        return o;
+      } catch (e) {
+        if (String(e) !== "cancelled") status = String(e);
+        return out!;
+      }
+    });
+  }
+  function setRefs(patches: Record<string, unknown>[], remove: number[] = []) {
+    enqueue(`refs:${performance.now()}`, () => invoke<Output>("set_refs", { params: snap(), patches, remove }));
+    if (remove.length) refSel = refSel.filter((i) => !remove.includes(i));
+  }
+  const refScale = (id: number, x: number, y: number, w: number) => setRefs([{ id, x, y, w }]);
+  /// Konwersja obrazu na haft: obraz na chwilę staje się źródłem, ustawienia w zakładce Obraz, potem Zastosuj / Anuluj.
+  async function traceRef(id: number) {
+    const r = out?.refs.find((q) => q.id === id);
+    if (!r) return;
+    if (tracing != null) await endTrace(false);
+    try {
+      const info = await invoke<Source>("trace_ref", { id });
+      source = { ...info, project: null };
+      Object.assign(params, { width_mm: +r.w.toFixed(1), img_x: r.x, img_y: r.y, bg_rgb: info.bg_rgb, remove_bg: false, image_ref: false });
+      tracing = id;
+      selImage = null;
+      selected = null;
+      refSel = [];
+      view = "stitches";
+      split = false;
+      tab = "obraz";
+      if (r.rot) status = t("Obrót obrazu jest pomijany przy konwersji — obróć wynik (R) po zastosowaniu");
+      requestUpdate();
+    } catch (e) {
+      status = String(e);
+    }
+  }
+  function endTrace(apply: boolean) {
+    const id = tracing;
+    if (id == null) return;
+    return enqueue(`trace:${performance.now()}`, async () => {
+      try {
+        const r = await invoke<AddResult>("end_trace", { params: snap(), id, apply });
+        tracing = null;
+        source = source ? { ...source, blank: true, image: "", is_svg: false } : source;
+        selImage = null;
+        if (apply) (activeLayer = r.layer), (selected = r.index), (tab = "obiekt"), (nextStatus = t("Obraz zamieniony na haft — nowa warstwa, obraz ukryty"));
+        return r.output;
+      } catch (e) {
+        status = String(e);
+        return out!;
+      }
+    });
+  }
+
+  /// G / R / S zaznaczenia: kształty wektorowe liczone tu (z obrotem kąta wypełnienia), reszta w backendzie; podkład w ustawieniach.
+  function groupApply({ idx, refs, pivot, M, d, rot }) {
+    const A = (p: number[]): Pt => [pivot[0] + M[0] * (p[0] - pivot[0]) + M[1] * (p[1] - pivot[1]) + d[0], pivot[1] + M[2] * (p[0] - pivot[0]) + M[3] * (p[1] - pivot[1]) + d[1]];
+    const vectors: { index: number; vector: Vector; angle: number | null }[] = [], moves: { index: number; m: number[]; d: number[] }[] = [];
+    const diag = Math.abs(M[1]) < 1e-9 && Math.abs(M[2]) < 1e-9;
+    for (const i of idx) {
+      const o = out!.objects[i];
+      if (o.vector && !X.isLettering(o.vector)) {
+        const v = C.affineVector(o.vector, A, M) as Vector;
+        if (rot) v.rot = C.normDeg((v.rot ?? 0) + rot);
+        if (diag && (M[0] !== 1 || M[3] !== 1)) v.scale = [(v.scale?.[0] ?? 1) * M[0], (v.scale?.[1] ?? 1) * M[3]];
+        vectors.push({ index: i, vector: v, angle: rot ? X.angleRotated(o.angle, rot) : null });
+      } else {
+        const c = [(o.bbox[0] + o.bbox[2]) / 2, (o.bbox[1] + o.bbox[3]) / 2], c2 = A(c);
+        moves.push({ index: i, m: o.kind === "stitches" ? M : [1, 0, 0, 1], d: [c2[0] - c[0], c2[1] - c[1]] });
+      }
+    }
+    const k = Math.sqrt(Math.abs(M[0] * M[3] - M[1] * M[2]));
+    const refPatches = (out?.refs ?? []).filter((r) => refs.includes(r.id)).map((r) => {
+      const c2 = A([r.x, r.y]);
+      return { id: r.id, x: c2[0], y: c2[1], w: r.w * k, rot: C.normDeg(r.rot + rot) };
+    });
+    if (vectors.length || moves.length || refPatches.length)
+      enqueue(`group:${performance.now()}`, () => invoke<Output>("group_apply", { params: snap(), vectors, moves, refs: refPatches }));
+    if (!idx.length && refs.length && !refSel.length) refSel = refs;
+  }
+  /// Kilka zaznaczonych (albo podkład, albo obiekt bez kształtu wektorowego przy R / S) → przekształcenie grupy.
+  function useGroup(type: string) {
+    if (editMode) return false;
+    const single = selected != null && !selExtra.length && !refSel.length;
+    if (single && (type === "grab" || obj?.vector)) return false;
+    return !!vp?.startGroup(type);
+  }
+  /// Ramka: bez Shifta zastępuje zaznaczenie, z Shiftem dodaje.
+  function boxSelect(idx: number[], refs: number[], add: boolean) {
+    keepExtra = true;
+    const prev = add ? [...selExtra, ...(selected != null ? [selected] : [])] : [];
+    const all = [...new Set([...prev, ...idx])];
+    selected = idx.at(-1) ?? (add ? selected : null);
+    selExtra = all.filter((i) => i !== selected);
+    refSel = [...new Set([...(add ? refSel : []), ...refs])];
+    if (selected != null || refSel.length) tab = "obiekt";
+  }
+  /// A: zaznacz wszystkie widoczne, niezablokowane obiekty warstw haftu; gdy coś jest zaznaczone — odznacz.
+  function selectAllObjects() {
+    if (selected != null || refSel.length) {
+      selected = null;
+      refSel = [];
+      return;
+    }
+    const all = (out?.objects ?? []).map((o, i) => [o, i] as const).filter(([o]) => o.visible && !o.locked && o.layer !== 0).map(([, i]) => i);
+    keepExtra = true;
+    selected = all.at(-1) ?? null;
+    selExtra = all.slice(0, -1);
   }
 
   async function sample(fx, fy) {
@@ -327,6 +557,7 @@
   function startGrab(copy) {
     const o = obj;
     if (!o) return;
+    if (o.locked) return (status = t("Obiekt jest zablokowany — odblokuj kłódką na liście"));
     if (o.layer === 0) {
       if (copy) return copyObj().then(pasteObj);
       vp?.grab(vp.imageBox(), moveImage);
@@ -382,6 +613,21 @@
   }
 
   /// Obiekt przeciągnięty lewym przyciskiem (Object Mode).
+  /// Operacja logiczna: zaznaczony obiekt dostaje wynik, drugi znika (chyba że keep).
+  function boolApply(op: BoolOp, keep: boolean) {
+    const a = selected, A = obj?.vector;
+    const others = selExtra.filter((i) => closedShape(out?.objects[i]?.vector));
+    if (a == null || !A || !others.length) return;
+    let v: Vector | null = A;
+    for (const i of others) v = v && booleanOp(op, v, out!.objects[i].vector!);
+    if (!v) return (status = t("Wynik operacji jest pusty"));
+    enqueue(`bool:${performance.now()}`, async () => {
+      const r = await invoke<{ index: number; output: Output }>("boolean_apply", { params: snap(), index: a, vector: v, remove: keep ? [] : others });
+      selected = r.index;
+      return r.output;
+    });
+  }
+
   function moveObject(index, dx, dy) {
     selected = index;
     enqueue(`grab:${Math.random()}`, async () => {
@@ -579,7 +825,7 @@
     enqueue(`add:${Math.random()}`, async () => {
       const r = await invoke<AddResult>("add_object", {
         params: snap(), layer: activeLayer, kind, pts: v.pts, width: drawWidth, thread: drawT?.code ?? "",
-        handles: v.handles, types: v.types, rail: v.rail ?? null,
+        handles: v.handles, types: v.types, rail: v.rail ?? null, shape: v.shape ?? null,
       });
       activeLayer = r.layer;
       selected = r.index;
@@ -623,6 +869,8 @@
 
   // ---- cofanie ----
   function doUndo(dir) {
+    // Rysowanie w toku: Ctrl+Z cofa ostatni punkt, nie krok projektu.
+    if (dir < 0 && vp?.drawing()) return vp.popPoint();
     if (!source) return;
     enqueue(`undo:${Math.random()}`, async () => {
       const r = await invoke<UndoResult | null>("undo", { dir });
@@ -648,7 +896,7 @@
 
   // ---- skróty ----
   const target = () => (split && hoverOrig && vpOrig ? vpOrig : vp);
-  const VIEWS = ["stitches", "colors", "original"];
+  const VIEWS = $derived(source?.image && !source.blank ? ["stitches", "colors", "original"] : ["stitches", "colors"]);
   const TOOLS = ["pick", "wand", "lasso", "eraser"];
 
   function run(id) {
@@ -669,6 +917,7 @@
       case "ratio1": case "ratio2": case "ratio4": case "ratio8": return target()?.ratio(+id.slice(5));
       case "view_cycle": return (view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
       case "split": return source?.image && (split = !split);
+      case "simulate": return out?.stitches && simBar?.toggle();
       case "tool_cycle": {
         const i = TOOLS.indexOf(tool);
         return setTool(noRaster ? "pick" : TOOLS[(i + 1) % TOOLS.length]);
@@ -683,16 +932,18 @@
       case "tool_rails": return setTool("rails");
       case "tool_fill": return setTool("fill");
       case "tool_text": return setTool("text");
+      case "tool_pen": return setTool("pen");
+      case "snap": return (snapCfg.on = !snapCfg.on);
       case "density": return (showDensity = !showDensity);
       case "toolbar": return (showToolbar = !showToolbar);
       case "sidebar": return (sidebar = !sidebar);
-      case "sel_all": return selImage && doSelect("clear");
+      case "sel_all": return selImage && (view === "original" || split) ? doSelect("clear") : selectAllObjects();
       case "sel_invert": return doSelect("invert");
       case "edit_mode": return toggleEditMode();
-      case "grab": return vp?.xf("grab") || (!editMode && startGrab(false));
-      case "rotate": return vp?.xf("rotate");
+      case "grab": return useGroup("grab") || vp?.xf("grab") || (!editMode && startGrab(false));
+      case "rotate": return useGroup("rotate") || vp?.xf("rotate");
       // Satyna w Edit Mode: S = szerokość punktów, Alt+S = skala (odwrotnie niż w innych kształtach).
-      case "scale": return vp?.xf(editMode && ed?.satin ? "width" : "scale");
+      case "scale": return useGroup("scale") || vp?.xf(editMode && ed?.satin ? "width" : "scale");
       case "width": return vp?.xf(editMode && ed?.satin ? "scale" : "width");
       case "handles": return (ctxMenu = { x: mouseXY[0], y: mouseXY[1], title: t("Typ uchwytów"), items: HANDLE_ITEMS() });
       case "pt_all": return E()?.selectAll();
@@ -716,6 +967,7 @@
       case "unhide": return setVisibility(() => true);
       case "delete":
         if (selImage && (view === "original" || split)) return doEdit("erase_sel");
+        if (refSel.length && sel == null) return setRefs([], refSel);
         return sel != null && moveObj(0);
     }
   }
@@ -882,6 +1134,7 @@
             null,
             [t("Oryginał obok haftu"), key1("split"), () => (split = !split), !source?.image, split],
             [t("Pokaż za gęste miejsca"), key1("density"), () => (showDensity = !showDensity), !out?.stitches, showDensity],
+            [t("Symulator szycia"), key1("simulate"), () => (simPos == null ? simBar?.toggle() : simBar?.close()), !out?.stitches, simPos != null],
           ] as it}
             {#if it}
               <button class="flat mitem" disabled={it[3]} onclick={() => { viewMenu = false; it[2](); }}>
@@ -890,23 +1143,28 @@
           {/each}
         </Popup>
         <div class="grow"></div>
+        <SnapMenu bind:cfg={snapCfg} />
+        <div class="grow"></div>
         <div class="seg">
           <button class:on={showDensity} onclick={() => (showDensity = !showDensity)} disabled={!out?.stitches}
             title={t("Za gęste miejsca: pomarańczowe — dużo nici, czerwone — za dużo (zrywanie nici, sztywny haft) · Shift+G")}><Icon name="density" size={14} />
             {#if density && showDensity}{density.bad + density.warn ? `${density.bad} / ${density.warn}` : "OK"}{/if}</button>
-          <button class:on={split} onclick={() => (split = !split)} disabled={!source?.image} title={t("Oryginał obok haftu")}><Icon name="split" size={14} /></button>
+          <button class:on={split} onclick={() => (split = !split)} disabled={!source?.image || params.image_ref} title={t("Oryginał obok haftu")}><Icon name="split" size={14} /></button>
         </div>
         <input type="color" class="color" bind:value={fabric} title={t("Materiał")} />
         <div class="seg vmodes">
-          {#each [["stitches", "v_stitch", t("Haft")], ["colors", "v_solid", t("Kolory")], ["original", "v_image", t("Oryginał")]] as [v, ic, l]}
+          {#each [["stitches", "v_stitch", t("Haft")], ["colors", "v_solid", t("Kolory")], ...(source?.image && !source.blank ? [["original", "v_image", t("Oryginał")]] : [])] as [v, ic, l]}
             <button class:on={view === v} onclick={() => (view = v)} title="{l} · Ctrl+Tab"><Icon name={ic} size={16} /></button>
           {/each}
+        </div>
+        <div class="seg">
+          <button class:on={wire} onclick={() => (wire = !wire)} title={t("Obrysy i punkty wszystkich obiektów (pomaga przy przyciąganiu)")}><Icon name="wire" size={16} /></button>
         </div>
       </div>
       <!-- Ustawienia narzędzia (jak Tool Settings w Blenderze) -->
       <ToolOptions {tool} {drawT} {usable} {activeL} {source} {editObj} {editMode} {obj} {ed} {selImage}
         {doEdit} {doSelect} {cutBackground} {E} {pointMenu} {toggleEditMode} {bake}
-        bind:selMode bind:wandTol bind:drawThread bind:drawWidth bind:fillShape bind:txt bind:brushMode bind:brushR bind:params />
+        bind:selMode bind:wandTol bind:drawThread bind:drawWidth bind:fillShape bind:shapeOpts bind:txt bind:brushMode bind:brushR bind:params />
       <div class="split">
         {#if split && source?.image}
           <Viewport bind:this={vpOrig} out={null} view="original" {hoop} {fabric} sourceImage={source.image} {oneToOne} onsample={sample}
@@ -916,20 +1174,21 @@
           <div class="splitbar"></div>
         {/if}
         <Viewport bind:this={vp} {out} view={split && view === "original" ? "stitches" : view} {hoop} {fabric}
-          sourceImage={source?.image} {selected} {oneToOne} onpick={pick} onsample={sample} {drawWidth} ondraw={addObject}
-          shape={fillShape} ontext={addText} {density} blank={!!source?.blank} onmove={moveObject} onmoveimage={moveImage}
+          sourceImage={source?.image} refs={refViews} {selected} {oneToOne} onpick={pick} onsample={sample} {drawWidth} ondraw={addObject}
+          shape={fillShape} {shapeOpts} snap={snapCfg} {selExtra} ontext={addText} {density} blank={!!source?.blank} onmove={moveObject} onmoveimage={moveImage} {refSel} onrefscale={refScale} ongroup={groupApply} onboxselect={boxSelect}
           {editObj} {editMode} onvector={setVector} onedit={(st) => (ed = st)} oncontext={rmbMenu}
           nav={settings.ui ?? {}} onhover={() => (hoverOrig = false)} onhint={(h) => (hintMain = h)} toolbarW={showToolbar && !(split && source?.image) ? 52 : 0}
           {tool} {selImage} onwand={(fx, fy, m) => doSelect("wand", [[fx, fy]], m)} onlasso={(pts, m) => doSelect("lasso", pts, m)}
-            brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} />
+            brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} sim={view === "original" && !split ? null : simPos} {wire} />
+        <SimBar bind:this={simBar} {out} bind:pos={simPos} />
         {#if showToolbar}<Tools {tool} {source} {noRaster} {setTool} />{/if}
         <div class="navgz" style:right="{sidebar ? sidebarW + 34 : 30}px" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
           <button class="gz" onclick={() => vp?.zoomBy(1.25)} title={t("Przybliż")}><Icon name="zoom" size={16} /></button>
           <button class="gz" onclick={() => vp?.fit()} title={t("Dopasuj widok")}><Icon name="fit" size={16} /></button>
           <button class="gz txt" onclick={() => vp?.actual()} title={t("Skala 1:1")}>1:1</button>
         </div>
-        <Sidebar bind:open={sidebar} bind:tab={sidebarTab} bind:width={sidebarW} {obj} {selected} {hoop} {out} bind:split bind:showDensity bind:fabric
-          canSplit={!!source?.image} {moveObject} {setVector} preview={(v) => vp?.preview(v)} fit={() => vp?.fit()} actual={() => vp?.actual()} />
+        <Sidebar bind:open={sidebar} bind:tab={sidebarTab} bind:width={sidebarW} {obj} {selected} {selExtra} {boolApply} {hoop} {out} bind:split bind:showDensity bind:fabric
+          canSplit={!!source?.image} {moveObject} {setVector} {refsSelected} {setRefs} {traceRef} full={!settings.ui?.liveLight} preview={(v) => vp?.preview(v)} fit={() => vp?.fit()} actual={() => vp?.actual()} />
       </div>
     </section>
 
@@ -937,13 +1196,21 @@
 
     <!-- Prawa kolumna -->
     <aside class="right" style="width:{rightW}px">
-      <Outliner {out} {layers} {activeL} {source} height={outlinerH} {layerOp} {toggleVisible} {moveObj}
+      <Outliner {out} {layers} {activeL} {source} height={outlinerH} {layerOp} {toggleVisible} {moveObj} {selExtra} {addSel} {toggleLock}
+        {refSel} {setRefs} {refLayer} {tracing} pickRef={(id, add) => {
+          keepExtra = true;
+          if (add) refSel = refSel.includes(id) ? refSel.filter((i) => i !== id) : [...refSel, id];
+          else (selected = null), (refSel = [id]), (sidebarTab = "item");
+        }}
         bind:selected bind:activeLayer bind:tab />
 
       <div class="gutter row" onpointerdown={resizeOutliner} role="separator"></div>
 
       <PropsPanel {source} {out} {obj} {hoop} {heightMm} {fits} {usable} {editMode} {price} {currency} {curSym} {money}
         {fitHoop} {setTool} {applyPreset} {edit} {setText} {toggleEditMode} {saveSettings}
+        selectObj={(i) => { selected = i; tab = "obiekt"; }}
+        xfStitches={(m) => selected != null && enqueue(`xfs:${performance.now()}`, () => invoke<Output>("transform_stitches", { params: snap(), index: selected, m }))}
+        {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace}
         bind:tab bind:hoopIdx bind:preset bind:params bind:settings />
     </aside>
   </main>
@@ -967,6 +1234,8 @@
 {#if showPrefs}
   <PrefsModal {saveSettings} bind:settings bind:capture bind:showPrefs bind:status />
 {/if}
+
+
 
 
 {#if askSave}

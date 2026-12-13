@@ -7,7 +7,7 @@ use stitch_engine::design::{ColorBlock, Design};
 use stitch_engine::fill::{tatami, FillParams, Mask, PathBuilder};
 
 const CLI_STITCH: objects::StitchParams =
-    objects::StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true };
+    objects::StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: stitch_engine::fill::Underlay::Auto };
 
 /// Zapis pliku maszyny (format wg rozszerzenia: pes, dst, jef, exp) + podglądu PNG (tryby bez okna, do testów).
 fn export(objs: &mut [objects::Object], out: &str) {
@@ -27,6 +27,22 @@ fn export(objs: &mut [objects::Object], out: &str) {
         }
     }
     let d = objects::stitch(objs, CLI_STITCH);
+    let s = d.stats();
+    let jumps = d.blocks.iter().flat_map(|b| &b.points).filter(|p| p.kind == stitch_engine::design::Move::Jump).count();
+    if std::env::var("HAFT_DBG").is_ok() {
+        for (i, b) in d.blocks.iter().enumerate() {
+            let mut prev: Option<(f32, f32)> = None;
+            let mut lens = vec![];
+            for p in &b.points {
+                if p.kind == stitch_engine::design::Move::TrimJump {
+                    if let Some(q) = prev { lens.push(((p.x - q.0).hypot(p.y - q.1) * 10.0).round() / 10.0); }
+                }
+                prev = Some((p.x, p.y));
+            }
+            eprintln!("block {i} {} st={} trims={} lens={:?}", b.thread.name, b.points.iter().filter(|p| p.kind == stitch_engine::design::Move::Stitch).count(), lens.len(), lens);
+        }
+    }
+    eprintln!("stitches={} trims={} jumps={} colors={} size={:.0}x{:.0} min={:.1}", s.stitches, s.trims, jumps, s.colors, s.width_mm, s.height_mm, s.minutes);
     let ext = std::path::Path::new(out).extension().and_then(|e| e.to_str()).unwrap_or("pes");
     std::fs::write(out, formats::write_machine(&d, ext, "NUITORI").expect("format: pes, dst, jef, exp")).expect("zapis pliku");
     render::render(&d, Some([255, 255, 255]), 10.0).0.save(format!("{out}.png")).unwrap();
@@ -49,9 +65,16 @@ fn main() {
                 remove_bg: true,
                 bg_rgb: photo::guess_background(&img),
                 bg_tol: 12.0,
-                detail_mm: 1.5,
+                detail_mm: std::env::var("HAFT_DETAIL").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0),
             };
             export(&mut photo::segment(&img, &params, &threads::polyneon()), out);
+            return;
+        }
+        // nuitori --read plik.pes podgląd.png  (odczyt pliku maszyny)
+        [_, "--read", input, out] => {
+            let ext = std::path::Path::new(input).extension().and_then(|e| e.to_str()).unwrap_or("");
+            let d = formats::read_machine(&std::fs::read(input).expect("plik"), ext).expect("odczyt");
+            render::render(&d, Some([255, 255, 255]), 10.0).0.save(out).unwrap();
             return;
         }
         // haft --svg wejście.svg wyjście.pes szerokość_mm
@@ -87,10 +110,19 @@ fn main() {
             api::add_object,
             api::transform_object,
             api::set_vector,
+            api::boolean_apply,
+            api::group_apply,
+            api::add_ref,
+            api::ref_data,
+            api::set_refs,
+            api::trace_ref,
+            api::end_trace,
             api::list_fonts,
             api::add_text,
             api::set_text,
             api::new_file,
+            api::import_stitches,
+            api::transform_stitches,
             api::is_dirty,
             api::copy_objects,
             api::paste_objects,
@@ -135,5 +167,5 @@ fn test_design() -> Design {
     }
     path.finish();
     let blue = ColorBlock { thread: by_code("1842"), points: path.pts };
-    Design { blocks: vec![red, blue] }
+    Design { blocks: vec![red, blue], ..Default::default() }
 }

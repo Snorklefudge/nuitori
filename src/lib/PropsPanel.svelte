@@ -9,17 +9,29 @@
   import Check from "./Check.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
   import FontPicker from "./FontPicker.svelte";
-  import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings } from "./types.ts";
+  import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings, Underlay, Issue, RefInfo } from "./types.ts";
   import { HOOPS, PRESETS, KIND_LABELS, CURRENCIES } from "./constants.ts";
   let { source, out, obj, hoop, heightMm, fits, usable, editMode, price, currency, curSym, money,
-    fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings,
+    fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings, selectObj, xfStitches, refsSelected = [], setRefs, addRef, tracing = null, traceRef, endTrace,
     tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), params = $bindable(), settings = $bindable() }: {
     source: Source | null; out: Output | null; obj: Obj | null | undefined; hoop: Hoop; heightMm: number; fits: boolean;
     usable: Thread[]; editMode: boolean; price: number; currency: string; curSym: string; money: (p: number) => string;
     fitHoop: () => void; setTool: (t: string) => void; applyPreset: (i: number) => void; edit: (patch: ObjPatch) => void;
-    setText: (patch: Partial<TextSpec>) => void; toggleEditMode: () => void; saveSettings: () => void;
+    setText: (patch: Partial<TextSpec>) => void; toggleEditMode: () => void; saveSettings: () => void; selectObj: (i: number) => void; xfStitches: (m: number[]) => void;
+    refsSelected?: RefInfo[]; setRefs: (p: Record<string, unknown>[], remove?: number[]) => void; addRef: (fromSource?: boolean) => void;
+    tracing?: number | null; traceRef: (id: number) => void; endTrace: (apply: boolean) => void;
     tab: string; hoopIdx: number; preset: number; params: Params; settings: Settings;
   } = $props();
+  const ISSUE_TEXT: Record<Issue["code"], (v: number) => string> = {
+    wide_satin: (v) => `${t("Satyna za szeroka")} (${v.toFixed(1)} mm > 8) — ${t("długie nitki zaczepiają się; zmień na wypełnienie")}`,
+    narrow_fill: (v) => `${t("Wypełnienie za wąskie")} (${v.toFixed(1)} mm) — ${t("wyjdzie poszarpane; zmień na satynę albo Auto")}`,
+    small_text: (v) => `${t("Napis za mały")} (${v.toFixed(1)} mm < 5) — ${t("litery się zaleją")}`,
+    short_stitches: (v) => `${v.toFixed(0)} ${t("bardzo krótkich ściegów (< 0,3 mm) — ryzyko zrywania nici")}`,
+  };
+  const UNDERLAYS: { value: Underlay; label: string }[] = [
+    { value: "auto", label: t("Auto (jak w materiale)") }, { value: "none", label: t("Brak") },
+    { value: "light", label: t("Lekki") }, { value: "medium", label: t("Średni") }, { value: "heavy", label: t("Mocny") },
+  ];
   const tabs = [
     // Kolory jak ikony zakładek Properties w Blenderze (scena, świat, materiał, obiekt, wyjście).
     { id: "wzor", icon: "hoop", title: t("Rozmiar i tamborek"), color: "#c6c6c6" },
@@ -48,6 +60,20 @@
         {#if source && !fits}<div class="warn">{t("Wzór nie mieści się w tamborku")}</div>{/if}
       </Panel>
     {:else if tab === "obraz"}
+      {#if tracing != null}
+        <Panel title={t("Konwersja obrazu na haft")}>
+          <div class="dim small">{t("Ustaw kolory, detal i tło poniżej — wynik widać na żywo. Zastosuj tworzy nową warstwę z obiektami, obraz zostaje ukryty.")}</div>
+          <div class="btnrow">
+            <button class="primary" onclick={() => endTrace(true)}><Icon name="check" size={14} />{t("Zastosuj")}</button>
+            <button class="flat" onclick={() => endTrace(false)}>{t("Anuluj")}</button>
+          </div>
+        </Panel>
+      {:else if source && !source.blank}
+        <Panel title={t("Podkład do odrysowania")}>
+          <div class="dim small">{t("Zamiast zamieniać zdjęcie na haft, możesz zrobić z niego obraz-podkład: półprzezroczysty obiekt pod haftem do odrysowania piórem i bryłami.")}</div>
+          <button onclick={() => addRef(true)}><Icon name="image" size={15} />{t("Zamień ten obraz w podkład")}</button>
+        </Panel>
+      {/if}
       {#if source?.is_svg}
         <Panel title="SVG">
           <div class="dim">{t("Kolory i kształty pochodzą z pliku. Zakryte części są wycinane, obrysy szyte satyną albo ściegiem prostym.")}</div>
@@ -72,6 +98,7 @@
     {:else if tab === "material"}
       <Panel title={t("Materiał")}>
         <Dropdown bind:value={preset} options={PRESETS.map((p, i) => ({ value: i, label: p.name }))} onchange={applyPreset} />
+        {#if PRESETS[preset]?.stabilizer}<div class="dim small">{t("Flizelina")}: {PRESETS[preset].stabilizer}</div>{/if}
       </Panel>
       <Panel title={t("Ściegi")}>
         <NumField label={t("Odstęp rzędów")} bind:value={params.spacing} min={0.3} max={1} step={0.01} decimals={2} unit=" mm" />
@@ -111,16 +138,56 @@
             <div class="dim small">{t("Czcionka haftu: gotowe satyny liter, generowane od nowa po każdej zmianie.")}</div>
           {:else if obj.kind === "satin" && obj.vector?.rail}
             <div class="dim small">{t("Kierunek ściegu wyznaczają szczeble (punkty o tym samym numerze na obu szynach) — przesuń punkty w Edit Mode.")}</div>
+          {:else if obj.kind === "applique"}
+            <div class="dim small">{t("Maszyna zatrzyma się dwa razy: 1) po linii położenia — połóż kawałek materiału, 2) po przyszyciu — wytnij nadmiar tuż przy ściegu. Potem satyna obszyje brzeg (3 mm).")}</div>
+          {:else if obj.kind === "stitches"}
+            <div class="dim small">{t("Ściegi wczytane z pliku — szyte bez zmian. Można je przesuwać, obracać, skalować, zmieniać nić i kolejność.")}</div>
+            <div class="btnrow">
+              <button class="flat" title={t("Obróć o 90° w lewo")} onclick={() => xfStitches([0, 1, -1, 0])}>⟲ 90°</button>
+              <button class="flat" title={t("Obróć o 90° w prawo")} onclick={() => xfStitches([0, -1, 1, 0])}>⟳ 90°</button>
+              <button class="flat" onclick={() => xfStitches([-1, 0, 0, 1])}>{t("Lustro X")}</button>
+              <button class="flat" onclick={() => xfStitches([1, 0, 0, -1])}>{t("Lustro Y")}</button>
+            </div>
+            <NumField label={t("Obróć o")} value={0} min={-180} max={180} unit="°" onchange={(v) => {
+              const a = (v * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+              if (v) xfStitches([c, -s, s, c]);
+            }} />
+            <NumField label={t("Skaluj")} value={100} min={20} max={300} unit=" %" onchange={(v) => v !== 100 && xfStitches([v / 100, 0, 0, v / 100])} />
+            <div class="dim small">{t("Skalowanie nie dodaje ściegów — powyżej ~120 % haft robi się rzadki, poniżej ~80 % za gęsty.")}</div>
           {:else if obj.width == null && obj.kind !== "contour"}
             <NumField label={obj.kind === "gradient" ? t("Kierunek") : t("Kąt")} value={obj.angle} min={0} max={180} unit="°" onchange={(v) => edit({ angle: v })} />
           {:else if obj.kind === "satin"}
             <NumField label={t("Szerokość")} value={obj.width!} min={0.8} max={8} step={0.1} decimals={1} unit=" mm" onchange={(v) => edit({ width: v })} />
+            {#if obj.vector?.closed && !obj.vector.rail}
+              <div class="row-inline fullrow">
+                <NumField label={obj.opts.start == null ? t("Początek pętli (auto)") : t("Początek pętli")} value={Math.round((obj.opts.start ?? 0) * 100)} min={0} max={100} step={1} unit=" %"
+                  onchange={(v) => edit({ start: v / 100 })} />
+                {#if obj.opts.start != null}<button class="flat" title={t("Automatycznie")} onclick={() => edit({ start: -1 })}>↺</button>{/if}
+              </div>
+              <div class="dim small">{t("Gdzie zaczyna i kończy się satyna dookoła kształtu (zielony znacznik w widoku). Auto omija narożniki.")}</div>
+            {/if}
+          {/if}
+          {#if obj.kind !== "running" && obj.kind !== "cross" && obj.kind !== "stitches" && obj.kind !== "applique"}
+            <div class="field"><span class="dim">{t("Podkład")}</span>
+              <Dropdown value={obj.opts.underlay} options={UNDERLAYS} onchange={(v: Underlay) => edit({ underlay: v })} /></div>
+            {#if obj.width == null && obj.kind !== "auto"}
+              <div class="row-inline fullrow">
+                <NumField label={t("Odstęp rzędów")} value={obj.opts.spacing ?? params.spacing} min={0.3} max={1.5} step={0.01} decimals={2} unit=" mm" onchange={(v) => edit({ spacing: v })} />
+                {#if obj.opts.spacing != null}<button class="flat" title={t("Jak w materiale")} onclick={() => edit({ spacing: 0 })}>↺</button>{/if}
+              </div>
+            {/if}
+            <div class="row-inline fullrow">
+              <NumField label={t("Kompensacja")} value={obj.opts.pull_comp ?? params.pull_comp} min={0} max={0.8} step={0.05} decimals={2} unit=" mm" onchange={(v) => edit({ pull_comp: v })} />
+              {#if obj.opts.pull_comp != null}<button class="flat" title={t("Jak w materiale")} onclick={() => edit({ pull_comp: -1 })}>↺</button>{/if}
+            </div>
           {/if}
           {#if obj.vector && obj.layer !== 0 && !obj.vector.text?.font.startsWith("✿ ")}
             <button onclick={toggleEditMode}>{editMode ? t("Zakończ edycję punktów") : t("Edytuj punkty (Tab)")}</button>
           {/if}
-          <Check checked={obj.visible} label={t("Widoczny")} onchange={(v) => edit({ visible: v })} />
+          <NumField label={t("Krycie w podglądzie")} value={Math.round((obj.opacity ?? 1) * 100)} min={5} max={100} step={5} unit=" %" onchange={(v) => edit({ opacity: v / 100 })} />
         </Panel>
+      {:else if refsSelected.length}
+        <div class="dim pad">{t("Obraz: położenie, obrót, wymiary i krycie są w panelu N (klawisz N, zakładka Element).")}</div>
       {:else}
         <div class="dim pad">{t("Kliknij obiekt na liście albo na podglądzie.")}</div>
       {/if}
@@ -136,10 +203,26 @@
           <div class="dim">{t("Brak wzoru")}</div>
         {/if}
       </Panel>
+      {#if out}
+        <Panel title={t("Kontrola wzoru")}>
+          {#if !fits}<div class="issue">{t("Wzór nie mieści się w tamborku")} ({hoop.w}×{hoop.h} mm)</div>{/if}
+          {#each out.issues ?? [] as is}
+            {#if is.obj != null}
+              <button class="flat issue" onclick={() => selectObj(is.obj!)}>
+                <b>{out.objects[is.obj]?.name ?? ""}</b>: {ISSUE_TEXT[is.code](is.value)}
+              </button>
+            {:else}
+              <div class="issue">{ISSUE_TEXT[is.code](is.value)}</div>
+            {/if}
+          {/each}
+          {#if fits && !out.issues?.length}<div class="dim">✓ {t("Bez uwag")}</div>{/if}
+        </Panel>
+      {/if}
       {#if out?.threads?.length}
         <Panel title={t("Kolejność nici")}>
-          {#each out.threads as t, i}
-            <div class="trow"><span class="dim">{i + 1}.</span><span class="swatch" style="background:rgb({t.rgb})"></span>{t.code} {t.name}</div>
+          {#each out.threads as th, i}
+            <div class="trow"><span class="dim">{i + 1}.</span><span class="swatch" style="background:rgb({th.rgb})"></span>{th.code} {th.name}
+              {#if i > 0 && out.threads[i - 1].code === th.code}<span class="dim small">— {t("stop, ta sama nić")}</span>{/if}</div>
           {/each}
         </Panel>
       {/if}
@@ -154,3 +237,8 @@
     {/if}
   </div>
 </section>
+
+<style>
+  .fullrow > :global(:first-child) { flex: 1; }
+  .issue { display: block; width: 100%; text-align: left; font-size: 12px; color: #e8a94a; padding: 3px 0; white-space: normal; }
+</style>

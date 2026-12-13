@@ -113,6 +113,7 @@
 }
 :root .mitem {
   width: 100%;
+  text-align: left;
   justify-content: space-between;
   gap: 24px;
   height: 24px;
@@ -237,6 +238,8 @@
 }
 :root .seg {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   background: var(--widget-dark);
   border-radius: var(--radius);
   padding: 1px;
@@ -245,6 +248,19 @@
   background: transparent;
   border: none;
   height: 20px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Wąskie panele: przyciski w rzędzie zawijają się zamiast wychodzić poza panel */
+:root .btnrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+:root .btnrow > button {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 :root .seg button.on {
   background: var(--accent);
@@ -638,4 +654,30 @@
   color: #ffffffb0;
   font-size: 11px;
   align-self: center;
+}
+
+/* Okno „Jak użyć obrazu?” — dwie duże karty. */
+.imgask {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.imgask button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  height: auto;
+  padding: 14px;
+  text-align: left;
+  white-space: normal;
+}
+.imgask button:hover {
+  border-color: var(--accent);
+}
+.snapgrid {
+  height: 22px;
+  margin-left: 2px;
+}
+:root .row.sel2:not(.sel) {
+  background: color-mix(in srgb, var(--row-sel) 55%, transparent);
 }

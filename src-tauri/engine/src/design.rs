@@ -28,6 +28,8 @@ pub struct ColorBlock {
 #[derive(Clone, Debug, Default)]
 pub struct Design {
     pub blocks: Vec<ColorBlock>,
+    /// Dla każdego bloku: (indeks punktu, numer obiektu) — od którego punktu zaczyna się który obiekt (podgląd, krycie).
+    pub marks: Vec<Vec<(usize, i32)>>,
 }
 
 pub struct Stats {

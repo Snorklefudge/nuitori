@@ -7,6 +7,7 @@ use crate::photo::PhotoParams;
 use crate::fill::Mask;
 use crate::objects::{Geom, Kind, Object, Vector};
 use crate::threads::Thread;
+use crate::design::{Move, Pt};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use image::{GrayImage, Luma};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,45 @@ pub struct Project {
     /// Warstwy w kolejności szycia; puste = sama warstwa Oryginał (starsze pliki).
     #[serde(default)]
     pub layers: Vec<Layer>,
+    /// Obrazy-podkłady do odrysowania (nie szyte).
+    #[serde(default)]
+    pub refs: Vec<RefImage>,
+}
+
+/// Obraz-podkład: leży pod haftem, da się go przesuwać, obracać i skalować jak obiekt; nie jest szyty.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct RefImage {
+    pub id: u32,
+    pub name: String,
+    /// Plik obrazu jako data URL (współdzielony między krokami cofania).
+    pub data: std::sync::Arc<String>,
+    /// Proporcje h / w.
+    pub aspect: f32,
+    /// Środek (mm), szerokość (mm), obrót (° przeciwnie do wskazówek).
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    #[serde(default)]
+    pub rot: f32,
+    #[serde(default = "half")]
+    pub opacity: f32,
+    #[serde(default = "yes")]
+    pub visible: bool,
+    #[serde(default)]
+    pub locked: bool,
+    /// Warstwa haftu, w której leży (0 = pierwsza warstwa haftu).
+    #[serde(default)]
+    pub layer: u32,
+    /// Nad haftem zamiast pod nim.
+    #[serde(default)]
+    pub top: bool,
+}
+
+fn half() -> f32 {
+    0.5
+}
+fn yes() -> bool {
+    true
 }
 
 /// Warstwa: Oryginał (rastrowa, obiekty tworzone z obrazu) albo warstwa haftu (obiekty rysowane ręcznie).
@@ -73,6 +113,10 @@ pub struct ObjData {
     pub thread: Thread,
     pub auto_thread: Thread,
     pub visible: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default = "one")]
+    pub opacity: f32,
     pub kind: String,
     pub angle: f32,
     pub geom: GeomData,
@@ -81,6 +125,8 @@ pub struct ObjData {
     /// Kształt wektorowy obiektów rysowanych ręcznie (źródło geometrii).
     #[serde(default)]
     pub vector: Option<Vector>,
+    #[serde(default)]
+    pub opts: crate::objects::StitchOpts,
 }
 
 /// Geometria w mm. Obszar to maska bitowa (PNG, base64) o rozdzielczości `ppm` z lewym-górnym rogiem w (ox, oy).
@@ -89,6 +135,8 @@ pub struct ObjData {
 pub enum GeomData {
     Region { ppm: f32, ox: f32, oy: f32, w: usize, h: usize, mask: String },
     Line { pts: Vec<[f32; 2]>, width: f32 },
+    /// Wczytane ściegi: [x, y, ruch] (0 = ścieg, 1 = skok, 2 = obcięcie + skok).
+    Stitches { pts: Vec<[f32; 3]> },
 }
 
 pub fn b64(bytes: &[u8]) -> String {
@@ -117,17 +165,23 @@ impl From<&Object> for ObjData {
                 GeomData::Region { ppm: m.ppm, ox: m.ox, oy: m.oy, w: m.w, h: m.h, mask: gray_to_b64(&img) }
             }
             Geom::Line { pts, width } => GeomData::Line { pts: pts.iter().map(|&(x, y)| [x, y]).collect(), width: *width },
+            Geom::Stitches(pts) => GeomData::Stitches {
+                pts: pts.iter().map(|p| [p.x, p.y, match p.kind { Move::Stitch => 0.0, Move::Jump => 1.0, Move::TrimJump => 2.0 }]).collect(),
+            },
         };
         ObjData {
             name: o.name.clone(),
             thread: o.thread.clone(),
             auto_thread: o.auto_thread.clone(),
             visible: o.visible,
+            locked: o.locked,
+            opacity: o.opacity,
             kind: o.kind.name().into(),
             angle: o.angle,
             geom,
             layer: o.layer,
             vector: o.vector.clone(),
+            opts: o.opts,
         }
     }
 }
@@ -148,19 +202,29 @@ impl ObjData {
                 }
                 Object::region(self.name, self.thread, self.angle, m)
             }
+            GeomData::Stitches { pts } => Object::stitches(self.name, self.thread, pts.into_iter().map(|[x, y, k]| Pt {
+                x, y, kind: if k == 0.0 { Move::Stitch } else if k == 1.0 { Move::Jump } else { Move::TrimJump },
+            }).collect()),
             GeomData::Line { pts, width } => Object::line(self.name, self.thread, pts.into_iter().map(|[x, y]| (x, y)).collect(), width),
         };
         Ok(o.map(|mut o| {
             let kind = Kind::from_name(&self.kind);
             o.visible = self.visible;
+            o.locked = self.locked;
+            o.opacity = self.opacity.clamp(0.05, 1.0);
             o.auto_thread = self.auto_thread;
             o.layer = self.layer;
+            o.opts = self.opts;
             if self.vector.is_some() {
                 o.vector = self.vector;
                 o.rebuild();
             }
             if let Some(k) = kind.filter(|k| o.kinds().contains(k)) {
                 o.kind = k;
+                // Zamknięty kształt szyty po ścieżce: geometria linii zamiast obszaru.
+                if o.vector.is_some() {
+                    o.rebuild();
+                }
             }
             o
         }))
@@ -186,6 +250,12 @@ pub struct Params {
     pub img_x: f32,
     #[serde(default)]
     pub img_y: f32,
+    /// Obraz tylko jako podkład do rysowania (bez zamiany na ściegi).
+    #[serde(default)]
+    pub image_ref: bool,
+    /// Obrót obrazu-podkładu (°) — tylko w trybie podkładu.
+    #[serde(default)]
+    pub img_rot: f32,
 }
 
 impl Params {
@@ -201,7 +271,7 @@ impl Params {
     }
 
     pub fn stitch(&self) -> StitchParams {
-        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, underlay: self.underlay }
+        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, underlay: if self.underlay { crate::fill::Underlay::Auto } else { crate::fill::Underlay::None } }
     }
 }
 
@@ -227,4 +297,8 @@ mod tests {
         assert_eq!((m2.ox, m2.oy, m2.ppm), (3.0, 4.0, 5.0));
         assert_eq!((back.kind, back.visible, back.angle, back.thread.code.as_str()), (Kind::Contour, false, 30.0, "1234"));
     }
+}
+
+fn one() -> f32 {
+    1.0
 }

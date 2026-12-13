@@ -259,6 +259,7 @@ pub fn trace_mask(m: &Mask) -> Option<Vector> {
 pub fn bake(o: &Object) -> Option<Object> {
     let v = match &o.geom {
         Geom::Region(m) => trace_mask(m)?,
+        Geom::Stitches(_) => return None,
         Geom::Line { pts, width } => {
             let s = simplify(pts, 0.1);
             let r = smooth_contour(&s, false);

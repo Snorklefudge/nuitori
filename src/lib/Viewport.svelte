@@ -7,9 +7,12 @@
   import Icon from "./Icon.svelte";
   import { CurveEditor, shapePath } from "./editor.ts";
   import * as C from "./curves.ts";
+  import { DRAW } from "./constants.ts";
+  import { SNAP_DEFAULT, geometry, snapPoint, snapMove, nearest, type SnapCfg, type Geo, type Hit } from "./snap.ts";
   import { dashRect } from "./editor.ts";
   import type { EditorState } from "./editor.ts";
-  import type { Output, Hoop, Pt, Vector, EditObj, UiSettings } from "./types.ts";
+  import type { Output, Hoop, Pt, Vector, EditObj, UiSettings, RefInfo } from "./types.ts";
+  type RefView = RefInfo & { img: HTMLImageElement };
   type Frac = [number, number]; // punkt jako ułamek szerokości / wysokości oryginału
 
   let {
@@ -45,9 +48,19 @@
     onhover, // () – kursor wszedł nad ten widok
     toolbarW = 0, // szerokość pływającego paska narzędzi (napisy w rogu zaczynają się za nim)
     onhint, // (tekst) – podpowiedź narzędzia do paska stanu
+    refs = [], // obrazy-podkłady: { id, x, y (środek mm), w, h, rot (° przeciwnie do wskazówek), opacity, locked, img }
+    ongroup, // G / R / S kilku obiektów (i podkładu): przekształcenie p' = pivot + M·(p − pivot) + d, rot = obrót (°)
+    onboxselect, // (indeksy, podkład) — zaznaczenie ramką (Shift + przeciągnięcie)
+    sim = null, // symulator: liczba uszytych już wkłuć (null = cały wzór)
+    refSel = [], // zaznaczone podkłady (id)
+    snap = SNAP_DEFAULT, // przyciąganie (lib/snap.ts); Ctrl odwraca włączenie na czas ruchu
+    selExtra = [], // pozostałe zaznaczone obiekty (Shift+klik); `selected` = aktywny
+    shapeOpts = { sides: 6, points: 5, inner: 45 }, // bryły: boki wielokąta, ramiona gwiazdy, wcięcie (%)
+    onrefscale, // (id, cx, cy, w) – podkład przeskalowany za róg
+    wire = false, // obrysy i punkty wszystkich obiektów
   }: {
     out: Output | null; view: string; hoop: Hoop; fabric: string; sourceImage?: string | null; selected?: number | null;
-    oneToOne: number; onpick?: (x: number, y: number) => void; onsample?: (fx: number, fy: number) => void;
+    oneToOne: number; onpick?: (x: number, y: number, add?: boolean) => void; onsample?: (fx: number, fy: number) => void;
     tool?: string; selImage?: string | null; onwand?: (fx: number, fy: number, mode: string) => void;
     onlasso?: (pts: Frac[], mode: string) => void; brush?: number; onbrush?: (pts: Frac[]) => void; drawWidth?: number;
     ondraw?: (kind: string, v: { pts: Pt[]; handles: number[][]; types: number[][]; rail?: unknown }) => void;
@@ -56,6 +69,10 @@
     ontext?: (x: number, y: number) => void; density?: { cells: [number, number, number][] } | null;
     onmove?: (index: number, dx: number, dy: number) => void; onmoveimage?: (dx: number, dy: number) => void;
     blank?: boolean; nav?: Partial<UiSettings>; onhover?: () => void; toolbarW?: number; onhint?: (h: string) => void;
+    sim?: number | null; refs?: RefView[];
+    ongroup?: (g: { idx: number[]; refs: number[]; pivot: Pt; M: number[]; d: Pt; rot: number }) => void; onboxselect?: (idx: number[], refs: number[], add: boolean) => void;
+    refSel?: number[]; onrefscale?: (id: number, cx: number, cy: number, w: number) => void;
+    wire?: boolean; snap?: SnapCfg; selExtra?: number[]; shapeOpts?: { sides: number; points: number; inner: number };
   } = $props();
 
   let canvas: HTMLCanvasElement;
@@ -66,7 +83,7 @@
   let navs = $state<Record<"hoop" | "orig", { zoom: number | null; pan: { x: number; y: number } }>>({ hoop: { zoom: null, pan: { x: 0, y: 0 } }, orig: { zoom: null, pan: { x: 0, y: 0 } } });
   const isOrig = $derived(view === "original");
   const cur = $derived(navs[isOrig ? "orig" : "hoop"]);
-  let paths: { p: Path2D; base: string; light: string }[] = [];
+  let paths: { p: Path2D; parts: { obj: number; p: Path2D }[]; base: string; light: string }[] = [];
   let flatPaths: { obj: number; p: Path2D; fill: string; rule: CanvasFillRule }[] = [];
   let srcImg = $state<HTMLImageElement | null>(null);
   let selImg = $state<HTMLImageElement | null>(null);
@@ -80,8 +97,61 @@
   let lastClick = { t: 0, x: 0, y: 0 };
   let grabbing: any = null; // { bbox, start: [mm], at: [mm], done } — przesuwanie obiektu (G)
   let prim: any = null; // prostokąt / elipsa w trakcie przeciągania: { a, b (mm), v }
+  let refScale: { id: number; anchor: Pt; corner: Pt; f: number } | null = null; // skalowanie podkładu za róg (f = skala)
+  let gxf: any = null; // przekształcenie grupy: { type, pivot, start, cur, axis, idx, ref, src, M, d, rot, drag }
+  let boxSel: { a: Pt; b: Pt; add?: boolean } | null = null; // zaznaczanie ramką (ekran)
   let moveDrag: any = null; // przeciąganie obiektu lewym: { index, x, y, start (mm), moved, ed }
-  const isDraw = $derived(!isOrig && ["running", "satin", "rails", "fill"].includes(tool));
+  // Pióro (jak w Illustratorze): klik = ostry róg, przeciągnięcie = łuk, klik w pierwszy punkt zamyka (wypełnienie), Enter = linia.
+  const pen = $derived(tool === "pen");
+  const closeHit = () => {
+    if (!draft || draft.pts.length < 3) return false;
+    const [x, y] = toScreen(draft.pts[0]);
+    return Math.hypot(mouse[0] - x, mouse[1] - y) <= 8;
+  };
+  const isDraw = $derived(!isOrig && DRAW.includes(tool));
+  // Pióro na istniejącym kształcie (zaznaczonym albo pod kursorem): na odcinku = dodaj punkt, na punkcie = usuń,
+  // na końcu otwartej linii = kontynuuj ją.
+  type PenHit = { kind: "add" | "del" | "cont"; i: number; c: number; k: number; t: number; at: Pt };
+  let penHover = $state<PenHit | null>(null);
+  function penTarget(): PenHit | null {
+    if (!pen || draft || !out) return null;
+    const m = toWorld(...mouse);
+    const hit = hitObject(m);
+    for (const i of [...new Set([selected, hit])]) {
+      const o = i != null ? out.objects[i] : null;
+      if (!o?.vector || o.locked || o.layer === 0 || o.vector.text) continue;
+      const v = o.vector;
+      for (const cv of C.curves(v)) {
+        for (let k = 0; k < cv.pts.length; k++) {
+          const [x, y] = toScreen(cv.pts[k]);
+          if (Math.hypot(mouse[0] - x, mouse[1] - y) > 8) continue;
+          const end = !v.rail && cv.c === 0 && !cv.closed && (k === 0 || k === cv.pts.length - 1);
+          return { kind: end ? "cont" : "del", i: i!, c: cv.c, k, t: 0, at: cv.pts[k] };
+        }
+      }
+      const near = C.nearestOnCurve(v, m);
+      if (near && Math.sqrt(near.d2) * scale <= 8) return { kind: "add", i: i!, c: near.c, k: near.i, t: near.t, at: m };
+    }
+    return null;
+  }
+  /// Klik piórem na kształcie. true = obsłużone.
+  function penEdit(h: PenHit) {
+    const v = C.clone(out!.objects[h.i].vector);
+    if (h.kind === "add") C.insertAt(v, h.c, h.k, h.t);
+    else if (h.kind === "del") {
+      if (!C.remove(v, [C.key(h.c, h.k)], true)) return true;
+    } else {
+      // Kontynuacja: rysujemy dalej od klikniętego końca (początek = odwrócona linia).
+      if (h.k === 0) C.reverse(v);
+      draft = { pts: v.pts, handles: v.handles, types: v.types, cont: { index: h.i, v } };
+      penHover = null;
+      draw();
+      return true;
+    }
+    penHover = null;
+    onvector?.(h.i, v);
+    return true;
+  }
   // Edycja krzywej (Object / Edit Mode) — logika w editor.js, tu tylko podpięcie do płótna.
   let edInfo = $state<string | null>(null);
   const ed = new CurveEditor({
@@ -100,7 +170,9 @@
   let mouse: Pt = [0, 0]; // ostatnia pozycja kursora (px)
   let inside = false; // kursor nad płótnem
   let noCtx = false; // PPM użyty do anulowania / zakończenia — bez menu
-  const vw = () => ({ pos, toWorld, toScreen, scale, w, h });
+  const vw = () => ({ pos, toWorld, toScreen, scale, w, h, snapping, rotInc: snap.rot,
+    snapMove: (d: Pt, src: Pt[], extra: Pt[], axis: "x" | "y" | null = null) => snapDelta(d, src, ed.mode === "edit" ? [] : [ed.index!].filter((x) => x != null), extra, axis),
+    clearSnap: () => (snapHit = null) });
 
   const fitZoom = $derived(isOrig
     ? (srcImg ? Math.min((w - 40) / srcImg.width, (h - 40) / srcImg.height) : 1)
@@ -115,20 +187,29 @@
   // Ściegi → Path2D (w mm), przeliczane tylko przy nowych danych.
   $effect(() => {
     paths = (out?.blocks ?? []).map((b) => {
+      // p = cały blok (symulator), parts = ciągi pogrupowane po obiekcie (krycie obiektu).
       const p = new Path2D();
-      for (const r of b.runs) {
-        p.moveTo(r[0], r[1]);
-        for (let i = 2; i < r.length; i += 2) p.lineTo(r[i], r[i + 1]);
-      }
+      const byObj = new Map<number, Path2D>();
+      b.runs.forEach((r, ri) => {
+        const o = b.objs?.[ri] ?? -1;
+        if (!byObj.has(o)) byObj.set(o, new Path2D());
+        for (const q of [p, byObj.get(o)!]) {
+          q.moveTo(r[0], r[1]);
+          for (let i = 2; i < r.length; i += 2) q.lineTo(r[i], r[i + 1]);
+        }
+      });
       const [R, G, B] = b.rgb;
       return {
         p,
+        parts: [...byObj].map(([obj, p]) => ({ obj, p })),
         base: `rgb(${R * 0.72 | 0},${G * 0.72 | 0},${B * 0.72 | 0})`,
         light: `rgb(${Math.min(255, R + 45)},${Math.min(255, G + 45)},${Math.min(255, B + 45)})`,
       };
     });
     draw();
   });
+
+  const opacityOf = (i: number) => out?.objects[i]?.opacity ?? 1;
 
   // Widok „Kolory”: kontury obiektów (mm) → Path2D, ostre przy każdym powiększeniu.
   $effect(() => {
@@ -167,7 +248,7 @@
 
   $effect(() => {
     // Zależności rysowania.
-    void [w, h, scale, center, view, fabric, selected, srcImg, selImg, hoop, dc, edOn, editMode, density];
+    void [w, h, scale, center, view, fabric, selected, srcImg, selImg, hoop, dc, edOn, editMode, density, sim, refs, refSel, snap, selExtra, wire];
     draw();
   });
 
@@ -272,25 +353,75 @@
     ctx.lineTo(hx + hw, center.y);
     ctx.stroke();
 
+    const refsAt = (top: boolean) => {
+      for (const r of refs) if (!!r.top === top) {
+        toMm();
+        ctx.globalAlpha = r.opacity;
+        ctx.imageSmoothingEnabled = true;
+        drawRef(ctx, r);
+        ctx.globalAlpha = 1;
+      }
+    };
+    refsAt(false);
     if (view === "colors") {
       toMm();
       for (const f of flatPaths) {
+        ctx.globalAlpha = opacityOf(f.obj);
         ctx.fillStyle = f.fill;
         ctx.fill(f.p, f.rule);
       }
+      ctx.globalAlpha = 1;
     } else {
       toMm();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      for (const p of paths) {
+      const stroke = (p: { base: string; light: string }, path: Path2D) => {
         ctx.strokeStyle = p.base;
         ctx.lineWidth = 0.4;
-        ctx.stroke(p.p);
+        ctx.stroke(path);
         ctx.strokeStyle = p.light;
         ctx.lineWidth = 0.16;
-        ctx.stroke(p.p);
+        ctx.stroke(path);
+      };
+      if (sim == null) {
+        for (const p of paths) for (const s of p.parts) {
+          ctx.globalAlpha = opacityOf(s.obj);
+          stroke(p, s.p);
+        }
+        ctx.globalAlpha = 1;
+      } else {
+        // Symulator: cały wzór blado, uszyta część normalnie, igła na ostatnim wkłuciu.
+        ctx.globalAlpha = 0.12;
+        for (const p of paths) stroke(p, p.p);
+        ctx.globalAlpha = 1;
+        let left = sim;
+        let needle = null as [number, number] | null;
+        (out?.blocks ?? []).forEach((b, i) => {
+          if (left <= 0) return;
+          const part = new Path2D();
+          for (const r of b.runs) {
+            if (left <= 0) break;
+            const n = Math.min(r.length / 2, left);
+            part.moveTo(r[0], r[1]);
+            for (let k = 1; k < n; k++) part.lineTo(r[2 * k], r[2 * k + 1]);
+            needle = [r[2 * n - 2], r[2 * n - 1]];
+            left -= n;
+          }
+          stroke(paths[i], part);
+        });
+        if (needle) {
+          const [nx, ny] = needle;
+          const s = 6 / scale;
+          ctx.strokeStyle = "#ff3b3b";
+          ctx.lineWidth = 1.5 / scale;
+          ctx.beginPath();
+          ctx.moveTo(nx - s, ny); ctx.lineTo(nx + s, ny);
+          ctx.moveTo(nx, ny - s); ctx.lineTo(nx, ny + s);
+          ctx.stroke();
+        }
       }
     }
+    refsAt(true);
     // Za gęsto: komórki 1 mm (pomarańczowe — dużo, czerwone — za dużo).
     if (density?.cells.length) {
       toMm();
@@ -382,7 +513,7 @@
     // Tamborek: materiał, siatka 10 mm, obrys.
     const hx = center.x - (hoop.w / 2) * scale, hy = center.y - (hoop.h / 2) * scale;
     const hw = hoop.w * scale, hh = hoop.h * scale;
-    const key = [cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer].join();
+    const key = [cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer, !!srcImg, refs.map((r) => `${r.id},${r.x},${r.y},${r.w},${r.rot},${r.opacity},${r.top}`).join("|")].join();
     if (key !== baseKey || !baseCanvas) {
       baseKey = key;
       baseCanvas ??= document.createElement("canvas");
@@ -394,12 +525,24 @@
     ctx.drawImage(baseCanvas, 0, 0);
     toPx();
 
-    // Zaznaczony obiekt.
-    const o = selected != null ? out?.objects?.[selected] : null;
+    // Siatka przyciągania: kropki co krok (rzadsze przy małym zoomie), tylko w tamborku.
+    if (snap.on && snap.targets.includes("grid") && !isOrig) {
+      let st = snap.grid;
+      while (st * scale < 10) st *= st === snap.grid ? 5 : 2;
+      const x0 = Math.ceil(Math.max(-hoop.w / 2, (-tx) / scale) / st) * st, x1 = Math.min(hoop.w / 2, (w - tx) / scale);
+      const y0 = Math.ceil(Math.max(-hoop.h / 2, (-ty) / scale) / st) * st, y1 = Math.min(hoop.h / 2, (h - ty) / scale);
+      ctx.fillStyle = "#ffffff30";
+      for (let x = x0; x <= x1; x += st) for (let y = y0; y <= y1; y += st) ctx.fillRect(tx + x * scale - 1, ty + y * scale - 1, 2, 2);
+    }
+
+    // Zaznaczone obiekty: aktywny jasny, pozostałe (Shift+klik) ciemniejsze; tylko aktywny dostaje podgląd przekształcenia.
+    for (const si of [...selExtra, selected]) {
+    const o = si != null ? out?.objects?.[si] : null;
+    const act = si === selected;
     if (o) {
       // Ramka w osiach obiektu (obrócona razem z nim), odsunięta o 2 px na zewnątrz; w trakcie G / R / S / pola N — w nowym położeniu.
-      const box = C.objectBox(o, (out?.flat ?? []).filter((f) => f.obj === selected).flatMap((f) => f.rings));
-      const pm = panelPrev?.m ?? (edOn && ed.xf && !editMode ? affineOf(ed.xf.v0.pts, ed.xf.v.pts) : null);
+      const box = C.objectBox(o, (out?.flat ?? []).filter((f) => f.obj === si).flatMap((f) => f.rings));
+      const pm = !act ? null : panelPrev?.m ?? (edOn && ed.xf && !editMode ? affineOf(ed.xf.v0.pts, ed.xf.v.pts) : null);
       if (box) {
         const at = ([x, y]: number[]) => (pm ? [pm[0] * x + pm[2] * y + pm[4], pm[1] * x + pm[3] * y + pm[5]] : [x, y]);
         const cs = box.corners.map(at).map(([x, y]) => [tx + x * scale, ty + y * scale]);
@@ -409,11 +552,12 @@
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = "#0009";
         poly();
-        ctx.strokeStyle = "#ffa033";
+        ctx.strokeStyle = act ? "#ffa033" : "#c0611a";
         ctx.setLineDash([5, 3]);
         poly();
         ctx.setLineDash([]);
       }
+    }
     }
 
     // G / R / S całego obiektu albo pole panelu N: podgląd prawdziwego kształtu (litery, wypełnienie) w nowym położeniu.
@@ -438,11 +582,186 @@
     // Edycja krzywej zaznaczonego obiektu.
     if (edOn) ed.draw(ctx, vw());
 
+    // Zaznaczone podkłady: ramka (uchwyty skali, gdy zaznaczony jest jeden); przy skalowaniu obraz w nowym rozmiarze.
+    const oneRef = refSel.length === 1 && selected == null && !selExtra.length;
+    for (const r of refs) {
+      const sc = refScale?.id === r.id ? refScale : null;
+      if (!refSel.includes(r.id) && !sc) continue;
+      let c: Pt = [r.x, r.y], k = 1;
+      if (sc) (k = sc.f), (c = [sc.anchor[0] + (c[0] - sc.anchor[0]) * k, sc.anchor[1] + (c[1] - sc.anchor[1]) * k]);
+      if (sc) {
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = r.opacity;
+        drawRef(ctx, r, c, k);
+        ctx.restore();
+      }
+      const cs = refPoly(r, c, k).map(([x, y]) => [tx + x * scale, ty + y * scale]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = r.locked ? "#888" : "#ffa033";
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      cs.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#fff";
+      if (oneRef && !r.locked) for (const [cx, cy] of cs) ctx.fillRect(cx - 4, cy - 4, 8, 8), ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+    }
+
+    // Grupa w trakcie G / R / S: kształty (i podkład) w nowym położeniu.
+    if (gxf) {
+      const [m0, m1, m2, m3] = gxf.M, [px, py] = gxf.pivot;
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.scale(scale, scale);
+      ctx.transform(m0, m2, m1, m3, px - m0 * px - m1 * py + gxf.d[0], py - m2 * px - m3 * py + gxf.d[1]);
+      for (const r of refs) if (gxf.refs.includes(r.id)) {
+        ctx.globalAlpha = r.opacity;
+        drawRef(ctx, r);
+      }
+      ctx.globalAlpha = 0.85;
+      for (const f of flatPaths) if (gxf.idx.includes(f.obj)) {
+        ctx.fillStyle = f.fill;
+        ctx.fill(f.p, f.rule);
+      }
+      ctx.restore();
+      ctx.fillStyle = "#ffa033";
+      ctx.fillRect(tx + px * scale - 3, ty + py * scale - 3, 6, 6);
+      if (gxf.type !== "grab") {
+        ctx.strokeStyle = "#ffffff80";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(tx + px * scale, ty + py * scale);
+        ctx.lineTo(...mouse);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+    if (boxSel) dashRect(ctx, boxSel.a[0], boxSel.a[1], boxSel.b[0] - boxSel.a[0], boxSel.b[1] - boxSel.a[1]);
+
     // Przesuwany obiekt: ramka w nowym miejscu.
-    if (grabbing?.at) {
+    if (grabbing?.at && !grabbing.ref) {
       const [x0, y0, x1, y1] = grabbing.bbox;
       const dx = grabbing.at[0] - grabbing.start[0], dy = grabbing.at[1] - grabbing.start[1];
       dashRect(ctx, tx + (x0 + dx) * scale, ty + (y0 + dy) * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+    }
+
+    // Znacznik przyciągania: kółko = punkt, romb = środek, kwadrat = siatka, krzyżyk = krawędź.
+    if (snapHit && !isOrig) {
+      const [x, y] = [tx + snapHit.p[0] * scale, ty + snapHit.p[1] * scale];
+      ctx.strokeStyle = "#5ad1ff";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      const k = snapHit.kind;
+      if (k === "vertex") ctx.arc(x, y, 6, 0, Math.PI * 2);
+      else if (k === "grid" || k === "increment") ctx.rect(x - 4, y - 4, 8, 8);
+      else if (k === "edge_center" || k === "center") (ctx.moveTo(x, y - 6), ctx.lineTo(x + 6, y), ctx.lineTo(x, y + 6), ctx.lineTo(x - 6, y), ctx.closePath());
+      else if (k === "perpendicular") (ctx.moveTo(x - 6, y + 5), ctx.lineTo(x + 6, y + 5), ctx.moveTo(x, y + 5), ctx.lineTo(x, y - 6));
+      else (ctx.moveTo(x - 5, y - 5), ctx.lineTo(x + 5, y + 5), ctx.moveTo(x + 5, y - 5), ctx.lineTo(x - 5, y + 5));
+      ctx.stroke();
+    }
+
+    // Obrysy (wireframe): krzywe i punkty kształtów, obrys pozostałych obiektów.
+    if (wire && out && !isOrig) {
+      const S = ([x, y]: number[]): Pt => [tx + x * scale, ty + y * scale];
+      const line = (pts: Pt[], closed: boolean) => {
+        ctx.beginPath();
+        pts.forEach((p, k) => { const [x, y] = S(p); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        if (closed) ctx.closePath();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#0009";
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "#e6e6e6";
+        ctx.stroke();
+      };
+      const verts: Pt[] = [];
+      out.objects.forEach((o, i) => {
+        if (!o.visible) return;
+        if (o.vector && !o.vector.text) {
+          for (const cv of C.curves(o.vector)) {
+            const pts: Pt[] = [];
+            for (let k = 0; k < C.segCount(cv); k++) pts.push(...C.section(cv, k, 12).slice(k ? 1 : 0));
+            line(pts, false);
+            verts.push(...cv.pts);
+          }
+        } else for (const f of out.flat) if (f.obj === i) for (const r of f.rings) line(r as Pt[], true);
+      });
+      for (const p of verts) {
+        const [x, y] = S(p);
+        ctx.fillStyle = "#000a";
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+      }
+    }
+
+    // Początek zamkniętej satyny (ustawiony ręcznie): zielony znacznik na ścieżce.
+    const so = selected != null ? out?.objects[selected] : null;
+    if (so?.kind === "satin" && so.vector?.closed && !so.vector.rail && so.opts?.start != null) {
+      const ring = C.dense(so.vector).pts;
+      const L = ring.map((p, i) => Math.hypot(p[0] - ring[(i + 1) % ring.length][0], p[1] - ring[(i + 1) % ring.length][1]));
+      let left = (L.reduce((a, b) => a + b, 0) * so.opts.start) % Math.max(1e-6, L.reduce((a, b) => a + b, 0));
+      let k = 0;
+      while (k < L.length - 1 && left > L[k]) left -= L[k++];
+      const a = ring[k], b = ring[(k + 1) % ring.length], f = L[k] ? left / L[k] : 0;
+      const [x, y] = [tx + (a[0] + (b[0] - a[0]) * f) * scale, ty + (a[1] + (b[1] - a[1]) * f) * scale];
+      ctx.fillStyle = "#3ddc84";
+      ctx.strokeStyle = "#0b3";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Pióro nad kształtem: ścieżka i punkty zaznaczonego / trafionego kształtu + znak przy kursorze (+ dodaj, − usuń, ↗ kontynuuj).
+    if (pen && !draft) {
+      const S = ([x, y]: number[]): Pt => [tx + x * scale, ty + y * scale];
+      for (const i of [...new Set([selected, penHover?.i])]) {
+        const v = i != null ? out?.objects[i]?.vector : null;
+        if (!v || v.text) continue;
+        // Ciemna obwódka pod jasną linią — widać ją na każdym kolorze nici i tła.
+        for (const cv of C.curves(v)) {
+          ctx.beginPath();
+          for (let sI = 0; sI < C.segCount(cv); sI++) {
+            const sec = C.section(cv, sI, 16).map(S);
+            sec.forEach(([x, y], k) => (k || sI ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          }
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "#000000b0";
+          ctx.stroke();
+          ctx.lineWidth = 1.75;
+          ctx.strokeStyle = "#3ec5ff";
+          ctx.stroke();
+        }
+        for (const cv of C.curves(v)) for (const p of cv.pts) {
+          const [x, y] = S(p);
+          ctx.fillStyle = "#000000b0";
+          ctx.fillRect(x - 5, y - 5, 10, 10);
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+        }
+      }
+      if (penHover) {
+        const [x, y] = mouse;
+        const sign = penHover.kind === "add" ? "+" : penHover.kind === "del" ? "−" : "↗";
+        ctx.font = "bold 16px sans-serif";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#000";
+        ctx.strokeText(sign, x + 10, y + 20);
+        ctx.fillStyle = "#3ec5ff";
+        ctx.fillText(sign, x + 10, y + 20);
+        if (penHover.kind !== "add") {
+          const [px, py] = S(penHover.at);
+          ctx.fillStyle = "#000";
+          ctx.fillRect(px - 6, py - 6, 12, 12);
+          ctx.fillStyle = "#3ec5ff";
+          ctx.fillRect(px - 4.5, py - 4.5, 9, 9);
+        }
+      }
     }
 
     // Rysowany obiekt.
@@ -471,6 +790,12 @@
         }
         ctx.fillStyle = "#fff";
         ctx.fillRect(x - 3, y - 3, 6, 6);
+        if (i === 0 && pen && closeHit()) {
+          ctx.strokeStyle = "#ffa033";
+          ctx.beginPath();
+          ctx.arc(x, y, 7, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       });
     }
     // Prostokąt / elipsa w trakcie przeciągania.
@@ -486,14 +811,15 @@
   }
 
   /// Rysowany kształt (z punktem pod kursorem) — gotowy do podglądu albo wysłania.
-  function draftShape(hover) {
+  function draftShape(hover, closed = false) {
     const d = C.clone(draft);
-    if (hover && hoverMm && !penDrag) {
+    const closing = pen && closeHit();
+    if (hover && hoverMm && !penDrag && !closing) {
       d.pts.push(hoverMm);
       d.handles.push([0, 0, 0, 0]);
-      d.types.push([C.AUTO, C.AUTO]);
+      d.types.push(pen ? [C.VECTOR, C.VECTOR] : [C.AUTO, C.AUTO]);
     }
-    const v = { ...d, closed: tool === "fill", smooth: true, widths: tool === "satin" ? d.pts.map(() => drawWidth) : [] };
+    const v = { ...d, closed: closed || (hover && closing), smooth: true, widths: tool === "satin" ? d.pts.map(() => drawWidth) : [] };
     C.resolve(v);
     if (tool === "rails" && v.pts.length > 1) {
       const [A, B] = C.makeRails(C.curves(v)[0], drawWidth);
@@ -534,6 +860,88 @@
   }
 
   /// Ramka wszystkich obiektów z obrazu.
+  // Przyciąganie (lib/snap.ts). Geometria liczona raz na ruch (cache po danych i pominiętych obiektach).
+  let snapHit: Hit | null = null;
+  let geoCache: { key: string; g: Geo } | null = null;
+  function geo(skip: number[] = [], extra: Pt[] = []) {
+    const key = `${dataVer}|${skip.join()}|${extra.length}`;
+    if (geoCache?.key !== key || extra.length) geoCache = { key, g: geometry(out, skip, extra) };
+    return geoCache.g;
+  }
+  const snapping = (e?: MouseEvent | null, what: "move" | "rotate" | "scale" = "move") => (snap.on !== !!e?.ctrlKey) && snap[what];
+  function snapAt(m: Pt, e?: MouseEvent): Pt {
+    snapHit = null;
+    if (!snapping(e)) return m;
+    const extra = [...(draft?.pts.slice(0, -1) ?? []), ...refs.flatMap((r) => refPoly(r))];
+    const from = draft?.pts.length ? draft.pts[draft.pts.length - 1] : null;
+    snapHit = snapPoint(m, snap, geo([], extra), 10 / scale, from);
+    return snapHit?.p ?? m;
+  }
+  /// Przesunięcie punktów src o d z przyciąganiem (obiekt, podkład, punkty w Edit Mode).
+  /// axis: ruch zablokowany na osi (X / Y) — jak w Blenderze: cel pod kursorem, przesunięcie tylko wzdłuż osi
+  /// tak, żeby punkt bazowy miał tę samą współrzędną co cel.
+  function snapDelta(d: Pt, src: Pt[], skip: number[], extra: Pt[] = [], axis: "x" | "y" | null = null): Pt {
+    const g = geo(skip, extra), tol = 10 / scale;
+    if (axis && src.length) {
+      const ax = axis === "x" ? 0 : 1;
+      const hit = nearest(toWorld(...mouse), snap, g, tol);
+      if (hit) {
+        const xs = src.map((p) => p[0]), ys = src.map((p) => p[1]);
+        const pts: Pt[] = snap.base === "center" ? [[(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]] : src;
+        let b = pts[0];
+        for (const q of pts) if (Math.abs(q[ax] + d[ax] - hit.p[ax]) < Math.abs(b[ax] + d[ax] - hit.p[ax])) b = q;
+        const r: Pt = [0, 0];
+        r[ax] = hit.p[ax] - b[ax];
+        snapHit = hit;
+        return r;
+      }
+      const r = snapMove(d, src, { ...snap, targets: snap.targets.filter((k) => k === "grid" || k === "increment") }, g, tol);
+      r.d[1 - ax] = 0;
+      snapHit = null;
+      return r.d;
+    }
+    const r = snapMove(d, src, snap, g, tol);
+    snapHit = r.hit;
+    return r.d;
+  }
+  /// Punkty bazowe przesuwanego obiektu: punkty kształtu albo rogi i środek ramki.
+  function objSrc(i: number): Pt[] {
+    const o = out?.objects[i];
+    if (!o) return [];
+    if (o.vector) return C.curves(o.vector).flatMap((cv) => cv.pts);
+    const [x0, y0, x1, y1] = o.bbox;
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [(x0 + x1) / 2, (y0 + y1) / 2]];
+  }
+  // Podkłady: środek (x, y), w × h, obrót wokół środka. c / k = środek i skala podglądu (skalowanie za róg).
+  const rad = (r: RefView) => (r.rot * Math.PI) / 180;
+  function refPoly(r: RefView, c?: Pt, k = 1): Pt[] {
+    const a = -rad(r), cs = Math.cos(a), sn = Math.sin(a);
+    const [cx, cy] = c ?? [r.x, r.y];
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => {
+      const lx = (sx * r.w * k) / 2, ly = (sy * r.h * k) / 2;
+      return [cx + lx * cs - ly * sn, cy + lx * sn + ly * cs] as Pt;
+    });
+  }
+  /// Rysuje podkład (kontekst w mm) w środku c, w skali k.
+  function drawRef(cx: CanvasRenderingContext2D, r: RefView, c?: Pt, k = 1) {
+    cx.save();
+    cx.translate(...(c ?? [r.x, r.y]));
+    cx.rotate(-rad(r));
+    cx.drawImage(r.img, (-r.w * k) / 2, (-r.h * k) / 2, r.w * k, r.h * k);
+    cx.restore();
+  }
+  const bboxOf = (p: Pt[]) => [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))];
+  function inRef(r: RefView, [x, y]: Pt) {
+    const a = rad(r), dx = x - r.x, dy = y - r.y;
+    const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+    return Math.abs(lx) <= r.w / 2 && Math.abs(ly) <= r.h / 2;
+  }
+  /// Najwyższy niezablokowany podkład pod punktem (id) albo null.
+  export function hitRef(p: Pt): number | null {
+    for (let i = refs.length - 1; i >= 0; i--) if (!refs[i].locked && inRef(refs[i], p)) return refs[i].id;
+    return null;
+  }
+
   export function imageBox() {
     return (out?.objects ?? []).filter((o) => o.layer === 0 && o.visible)
       .reduce((a, o) => [Math.min(a[0], o.bbox[0]), Math.min(a[1], o.bbox[1]), Math.max(a[2], o.bbox[2]), Math.max(a[3], o.bbox[3])], [1e9, 1e9, -1e9, -1e9]);
@@ -542,7 +950,7 @@
   /// Obiekt warstwy haftu pod kursorem (ramka): najpierw zaznaczony, potem najwyżej leżący.
   function hitObject([x, y]) {
     const objs = out?.objects ?? [];
-    const inside = (o) => o.visible && x >= o.bbox[0] && x <= o.bbox[2] && y >= o.bbox[1] && y <= o.bbox[3];
+    const inside = (o) => o.visible && !o.locked && x >= o.bbox[0] && x <= o.bbox[2] && y >= o.bbox[1] && y <= o.bbox[3];
     if (selected != null && objs[selected] && inside(objs[selected])) return selected;
     for (let i = objs.length - 1; i >= 0; i--) if (inside(objs[i])) return i;
     return null;
@@ -555,6 +963,12 @@
     (document.activeElement as HTMLElement | null)?.blur?.();
     mouse = pos(e);
     noCtx = false;
+    // Grupa z klawisza (G / R / S): lewy zatwierdza, prawy anuluje.
+    if (gxf && !gxf.drag && e.button !== 1) {
+      if (e.button === 2) (noCtx = true), cancel();
+      else groupConfirm();
+      return;
+    }
     // Prawy przy rysowaniu kończy od razu (bez czekania na puszczenie i bez progu ruchu).
     if (isDraw && e.button === 2) {
       noCtx = true;
@@ -571,7 +985,38 @@
     // Object Mode: lewy na obiekcie warstwy haftu = przeciąganie go (klik bez ruchu zaznacza).
     if (!isOrig && tool === "pick" && e.button === 0 && !grabbing && !(edOn && editMode)) {
       const m = toWorld(...mouse);
+      const one = refSel.length === 1 && selected == null && !selExtra.length ? refs.find((r) => r.id === refSel[0] && !r.locked) : null;
+      if (one) {
+        const cs = refPoly(one);
+        const k = cs.findIndex((c) => Math.hypot((c[0] - m[0]) * scale, (c[1] - m[1]) * scale) <= 8);
+        if (k >= 0) {
+          refScale = { id: one.id, anchor: cs[(k + 2) % 4], corner: cs[k], f: 1 };
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
       const hit = hitObject(m);
+      const hitR = hit == null ? hitRef(m) : null;
+      // Kilka zaznaczonych: przeciągnięcie jednego z nich przesuwa wszystkie.
+      const many = selExtra.length + refSel.length + (selected != null ? 1 : 0) > 1;
+      const inSel = hit != null ? hit === selected || selExtra.includes(hit) : hitR != null && refSel.includes(hitR);
+      if (many && inSel && !e.shiftKey) {
+        moveDrag = { group: true, x: e.clientX, y: e.clientY, start: m, moved: false, index: hit };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      // Podkład: klik zaznacza, przeciągnięcie przesuwa.
+      if (hitR != null) {
+        moveDrag = { refId: hitR, x: e.clientX, y: e.clientY, start: m, moved: false };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      // Puste miejsce: przeciągnięcie = zaznaczenie ramką (Shift dodaje), klik = odznacz.
+      if (hit == null) {
+        boxSel = { a: [...mouse], b: [...mouse], add: e.shiftKey };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
       if (hit != null) {
         moveDrag = { index: hit, x: e.clientX, y: e.clientY, start: m, moved: false, ed: edOn && hit === editObj!.index };
         canvas.setPointerCapture(e.pointerId);
@@ -579,8 +1024,8 @@
       }
     }
     // Prostokąt / elipsa: przeciągnij od rogu (Shift = kwadrat / koło).
-    if (isDraw && tool === "fill" && shape !== "pen" && e.button === 0 && !draft) {
-      prim = { a: toWorld(...mouse), b: null, v: null };
+    if (isDraw && tool === "fill" && e.button === 0 && !draft) {
+      prim = { a: snapAt(toWorld(...mouse), e), b: null, v: null };
       canvas.setPointerCapture(e.pointerId);
       return;
     }
@@ -591,10 +1036,15 @@
       const dbl = now - lastClick.t < 350 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6;
       lastClick = { t: now, x: e.clientX, y: e.clientY };
       if (dbl && draft) return finishDraw();
+      if (pen && closeHit()) return finishDraw(true);
+      if (pen && !draft) {
+        const h = penTarget();
+        if (h) return penEdit(h);
+      }
       draft ??= { pts: [], handles: [], types: [] };
-      draft.pts.push(toWorld(...mouse));
+      draft.pts.push(snapAt(toWorld(...mouse), e));
       draft.handles.push([0, 0, 0, 0]);
-      draft.types.push([C.AUTO, C.AUTO]);
+      draft.types.push(pen ? [C.VECTOR, C.VECTOR] : [C.AUTO, C.AUTO]);
       penDrag = { x: e.clientX, y: e.clientY, moved: false };
       canvas.setPointerCapture(e.pointerId);
       hoverMm = null;
@@ -631,10 +1081,19 @@
 
   function move(e) {
     mouse = pos(e);
+    if (pen && !draft && !e.buttons) {
+      const h = penTarget();
+      if (h?.kind !== penHover?.kind || h?.i !== penHover?.i || h?.k !== penHover?.k || h?.kind === "add") (penHover = h), draw();
+    }
     if (edOn && ed.move(e, vw())) return;
     if (moveDrag && !moveDrag.moved && Math.hypot(e.clientX - moveDrag.x, e.clientY - moveDrag.y) > 3) {
       const md = moveDrag;
       md.moved = true;
+      if (md.group || md.refId != null) {
+        if (!startGroup("grab", md.start, md.refId != null ? [md.refId] : null)) return;
+        gxf.drag = true;
+        return gxfMove(e);
+      }
       if (md.ed) {
         ed.mouse = toScreen(md.start);
         ed.start("grab", vw());
@@ -645,19 +1104,31 @@
         draw();
       } else {
         const o = out!.objects[md.index];
-        grabbing = { bbox: o.bbox, start: md.start, at: toWorld(...mouse), done: (dx, dy) => onmove?.(md.index, dx, dy) };
+        grabbing = { bbox: o.bbox, src: objSrc(md.index), skip: [md.index], start: md.start, at: toWorld(...mouse), done: (dx, dy) => onmove?.(md.index, dx, dy) };
         draw();
       }
       return;
     }
+    if (gxf) return gxfMove(e);
+    if (boxSel) {
+      boxSel.b = [...mouse];
+      return draw();
+    }
+    if (refScale) {
+      // Skala jednorodna: rzut kursora na przekątną od przeciwległego rogu.
+      const [ax, ay] = refScale.anchor, [cx, cy] = refScale.corner, [mx, my] = toWorld(...mouse);
+      const L = (cx - ax) ** 2 + (cy - ay) ** 2 || 1;
+      refScale.f = Math.max(0.05, ((mx - ax) * (cx - ax) + (my - ay) * (cy - ay)) / L);
+      return draw();
+    }
     if (prim) {
-      let b = toWorld(...mouse);
+      let b = snapAt(toWorld(...mouse), e);
       if (e.shiftKey) {
         const d = Math.max(Math.abs(b[0] - prim.a[0]), Math.abs(b[1] - prim.a[1]));
         b = [prim.a[0] + Math.sign(b[0] - prim.a[0] || 1) * d, prim.a[1] + Math.sign(b[1] - prim.a[1] || 1) * d];
       }
       prim.b = b;
-      prim.v = C.primitive(shape, prim.a, b);
+      prim.v = C.primitive(shape, prim.a, b, shapeOpts);
       return draw();
     }
     if (penDrag) {
@@ -674,11 +1145,15 @@
     if (grabbing && !isOrig) {
       const p = toWorld(...pos(e));
       grabbing.start ??= p;
-      grabbing.at = p;
+      snapHit = null;
+      if (snapping(e) && grabbing.src) {
+        const d = snapDelta([p[0] - grabbing.start[0], p[1] - grabbing.start[1]], grabbing.src, grabbing.skip ?? []);
+        grabbing.at = [grabbing.start[0] + d[0], grabbing.start[1] + d[1]];
+      } else grabbing.at = p;
       if (!drag) return draw();
     }
     if (isDraw && draft) {
-      hoverMm = toWorld(...pos(e));
+      hoverMm = snapAt(toWorld(...pos(e)), e);
       if (!drag) draw();
     }
     if (isOrig && tool === "eraser") {
@@ -706,14 +1181,39 @@
   }
 
   function up(e) {
+    snapHit = null;
     if (moveDrag) {
       const md = moveDrag;
       moveDrag = null;
-      if (!md.moved) return onpick?.(md.start[0], md.start[1]);
+      if (!md.moved) return onpick?.(md.start[0], md.start[1], e.shiftKey);
       if (md.ed) return ed.confirm();
+      // Przeciągnięcie obrazu albo kilku zaznaczonych idzie przez przekształcenie grupy.
+      if (gxf?.drag) return groupConfirm();
       return grabConfirm();
     }
     if (edOn && ed.up(e, vw())) return;
+    if (gxf?.drag) return groupConfirm();
+    if (boxSel) {
+      const [a, b] = [toWorld(...boxSel.a), toWorld(...boxSel.b)], boxAdd = !!boxSel.add;
+      boxSel = null;
+      draw();
+      const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+      // Bez ruchu = zwykły klik w puste miejsce (odznacza, z Shiftem nic).
+      if (Math.abs(b[0] - a[0]) * scale < 4 && Math.abs(b[1] - a[1]) * scale < 4) return onpick?.(a[0], a[1], e.shiftKey);
+      const over = (bb: number[]) => bb[0] <= x1 && bb[2] >= x0 && bb[1] <= y1 && bb[3] >= y0;
+      const hits = (out?.objects ?? []).map((o, i) => [o, i] as const)
+        .filter(([o]) => o.visible && !o.locked && o.layer !== 0 && over(o.bbox as unknown as number[])).map(([, i]) => i);
+      onboxselect?.(hits, refs.filter((r) => !r.locked && over(bboxOf(refPoly(r)))).map((r) => r.id), boxAdd);
+      return;
+    }
+    if (refScale) {
+      const { id, anchor, f } = refScale;
+      refScale = null;
+      const r = refs.find((q) => q.id === id);
+      draw();
+      if (r && Math.abs(f - 1) > 1e-4) onrefscale?.(id, anchor[0] + (r.x - anchor[0]) * f, anchor[1] + (r.y - anchor[1]) * f, r.w * f);
+      return;
+    }
     if (prim) {
       const p = prim;
       prim = null;
@@ -743,7 +1243,7 @@
         if (inside && tool === "wand") onwand?.(fx, fy, selMode(e));
         else if (inside && tool === "pipette") onsample?.(fx, fy);
       } else {
-        onpick?.(...toWorld(...pos(e)));
+        onpick?.(...toWorld(...pos(e)), e.shiftKey);
       }
     }
     drag = null;
@@ -779,8 +1279,10 @@
   }
 
   /// Przesuwanie obiektu za myszą; `done(dx, dy)` po zatwierdzeniu.
-  export function grab(bbox, done) {
-    grabbing = { bbox, start: null, at: null, done };
+  export function grab(bbox, done, ref = false) {
+    const [x0, y0, x1, y1] = bbox;
+    const src = selected != null ? objSrc(selected) : [[x0, y0], [x1, y1]];
+    grabbing = { ref, bbox, src, skip: ref || selected == null ? [] : [selected], start: null, at: null, done };
   }
 
   export function grabbing_() {
@@ -826,8 +1328,70 @@
 
   /// Klawisze w trakcie transformacji (cyfry, X/Y, Enter). true = obsłużony.
   export function edKey(e) {
+    if (gxf) {
+      if (e.code === "KeyX" || e.code === "KeyY") {
+        const a = e.code === "KeyX" ? "x" : "y";
+        gxf.axis = gxf.axis === a ? null : a;
+        gxfMove(null);
+        return true;
+      }
+      if (e.code === "Enter" || e.code === "NumpadEnter") return groupConfirm(), true;
+      return false;
+    }
     return edOn && ed.key(e);
   }
+
+  // ---- grupa: G / R / S kilku zaznaczonych obiektów (i podkładu) naraz ----
+  /// Zaczyna przekształcenie zaznaczenia (bez obiektów zablokowanych i z Oryginału). false = nie ma czego ruszać.
+  export function startGroup(type: string, start: Pt | null = null, onlyRefs: number[] | null = null) {
+    const idx = onlyRefs ? [] : [selected, ...selExtra].filter((i): i is number => i != null && !!out?.objects[i] && !out.objects[i].locked && out.objects[i].layer !== 0);
+    const rs = refs.filter((r) => (onlyRefs ?? refSel).includes(r.id) && !r.locked);
+    const pts: Pt[] = [...idx.flatMap((i) => { const b = out!.objects[i].bbox; return [[b[0], b[1]], [b[2], b[3]]] as Pt[]; }), ...rs.flatMap((r) => refPoly(r))];
+    if (!pts.length) return false;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const pivot: Pt = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    const s0 = start ?? toWorld(...mouse);
+    gxf = { type, pivot, start: s0, cur: s0, axis: null, idx, refs: rs.map((r) => r.id), src: [...idx.flatMap(objSrc), ...rs.flatMap((r) => refPoly(r))], M: [1, 0, 0, 1], d: [0, 0], rot: 0, drag: false };
+    draw();
+    return true;
+  }
+  function gxfMove(e: MouseEvent | null) {
+    const g = gxf;
+    if (e) g.cur = toWorld(...mouse);
+    snapHit = null;
+    const [px, py] = g.pivot;
+    if (g.type === "grab") {
+      let d: Pt = [g.cur[0] - g.start[0], g.cur[1] - g.start[1]];
+      if (g.axis === "x") d[1] = 0;
+      if (g.axis === "y") d[0] = 0;
+      if (snapping(e, "move")) d = snapDelta(d, g.src, g.idx, [], g.axis);
+      if (g.axis === "x") d[1] = 0;
+      if (g.axis === "y") d[0] = 0;
+      (g.d = d), (g.M = [1, 0, 0, 1]), (g.rot = 0);
+    } else if (g.type === "rotate") {
+      let a = Math.atan2(g.cur[1] - py, g.cur[0] - px) - Math.atan2(g.start[1] - py, g.start[0] - px);
+      const inc = (snap.rot * Math.PI) / 180;
+      if (snapping(e, "rotate")) a = Math.round(a / inc) * inc;
+      (g.M = [Math.cos(a), -Math.sin(a), Math.sin(a), Math.cos(a)]), (g.d = [0, 0]), (g.rot = (-a * 180) / Math.PI);
+    } else {
+      let f = Math.hypot(g.cur[0] - px, g.cur[1] - py) / Math.max(1e-3, Math.hypot(g.start[0] - px, g.start[1] - py));
+      if (snapping(e, "scale")) f = Math.max(0.1, Math.round(f * 10) / 10);
+      (g.M = [g.axis === "y" ? 1 : f, 0, 0, g.axis === "x" ? 1 : f]), (g.d = [0, 0]), (g.rot = 0);
+    }
+    const [m0, , , m3] = g.M;
+    onhint?.(g.type === "grab" ? t("Przesuń {0}", `${g.d[0].toFixed(1)}, ${g.d[1].toFixed(1)} mm`) : g.type === "rotate" ? t("Obróć {0}°", g.rot.toFixed(1)) : t("Skaluj ×{0}", `${(g.axis === "y" ? m3 : m0).toFixed(2)}`));
+    draw();
+  }
+  export function groupConfirm() {
+    const g = gxf;
+    gxf = null;
+    snapHit = null;
+    draw();
+    if (!g) return;
+    const moved = Math.hypot(g.d[0], g.d[1]) > 1e-4 || g.M.some((v: number, i: number) => Math.abs(v - [1, 0, 0, 1][i]) > 1e-5);
+    if (moved) ongroup?.({ idx: g.idx, refs: g.refs, pivot: g.pivot, M: g.M, d: g.d, rot: g.rot });
+  }
+  export const grouping = () => !!gxf;
 
   export function extrude() {
     return edOn && ed.extrude(vw());
@@ -849,17 +1413,21 @@
     draw();
   }
 
-  export function finishDraw() {
-    const ok = draft && draft.pts.length >= (tool === "fill" ? 3 : 2);
-    const v = ok ? draftShape(false) : null;
+  /// closed: pióro zamknięte w pierwszym punkcie (wypełnienie); bez tego pióro daje linię (ścieg prosty).
+  export function finishDraw(closed = false) {
+    const ok = draft && draft.pts.length >= (closed ? 3 : 2);
+    const v = ok ? draftShape(false, closed) : null;
+    const cont = draft?.cont;
     draft = hoverMm = penDrag = null;
     draw();
-    if (v) ondraw?.(tool, v);
+    // Kontynuowany kształt: ten sam obiekt z dłuższą (albo zamkniętą) linią.
+    if (cont) return v && onvector?.(cont.index, C.normalize({ ...cont.v, pts: v.pts, handles: v.handles, types: v.types, closed: v.closed }));
+    if (v) ondraw?.(pen ? (closed ? "fill" : "running") : tool, v);
   }
 
   export function cancel() {
     ed.cancel();
-    penDrag = prim = moveDrag = null;
+    penDrag = prim = moveDrag = refScale = gxf = boxSel = null;
     grabbing = null;
     draft = hoverMm = null;
     lasso = null;
@@ -872,7 +1440,8 @@
   const hint = $derived(
     edInfo ? edInfo + t(" · X/Y oś · wpisz wartość · Ctrl przyciąga · Enter / LPM ok · Esc / PPM anuluj")
     : view !== "original"
-      ? (isDraw && tool === "fill" && shape !== "pen" ? t("Przeciągnij od rogu · Shift = kwadrat / koło")
+      ? (isDraw && tool === "fill" ? t("Przeciągnij od rogu · Shift = foremny · Ctrl = przyciąganie")
+        : pen ? (penHover ? t(penHover.kind === "add" ? "Pióro: klik = nowy punkt na kształcie" : penHover.kind === "del" ? "Pióro: klik = usuń punkt" : "Pióro: klik = kontynuuj linię od tego końca") : t("Pióro: klik = róg · przeciągnij = łuk · klik w pierwszy punkt = wypełnienie · Enter = linia · na kształcie: dodaj / usuń punkt, kontynuuj od końca"))
         : isDraw ? t("Klik = punkt · przeciągnij = łuk · Enter, dwuklik lub PPM kończy · Backspace cofa punkt · Esc anuluje")
         : !isOrig && tool === "text" ? t("Kliknij na tamborku, żeby wstawić tekst")
         : edOn && editMode ? t("Edit Mode · klik / Shift+klik zaznacza · przeciągnij po pustym = prostokąt · G R S · Alt+S szerokość · E wyciągnij · Ctrl+klik dodaje · V uchwyty · PPM menu · Tab wyjście")

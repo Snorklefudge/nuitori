@@ -313,8 +313,34 @@ export function extrude(v, sel, m) {
 }
 
 /// Prostokąt / elipsa z dwóch rogów (mm): gotowy zamknięty kształt.
-export function primitive(kind, a, b) {
+/// Kształt po przekształceniu afinicznym: punkty przez f, uchwyty przez część liniową M = [m0, m1, m2, m3].
+export function affineVector(v, f: (p: number[]) => Pt, M: number[]) {
+  const out = clone(v);
+  const lin = ([x, y]: number[]): Pt => [M[0] * x + M[1] * y, M[2] * x + M[3] * y];
+  const map = (c) => {
+    if (!c) return;
+    c.pts = c.pts.map(f);
+    c.handles = (c.handles ?? []).map((h) => [...lin([h[0], h[1]]), ...lin([h[2], h[3]])]);
+  };
+  map(out);
+  map(out.rail);
+  (out.subs ?? []).forEach(map);
+  return out;
+}
+
+export function primitive(kind, a, b, o = { sides: 6, points: 5, inner: 45 }) {
   const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])], [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+  // Wielokąt foremny / gwiazda wpisane w ramkę, wierzchołek u góry.
+  if (kind === "polygon" || kind === "star") {
+    const star = kind === "star", n = Math.max(3, Math.round(star ? o.points : o.sides)) * (star ? 2 : 1);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+    const pts = Array.from({ length: n }, (_, k) => {
+      const r = star && k % 2 ? o.inner / 100 : 1, an = -Math.PI / 2 + (k * 2 * Math.PI) / n;
+      return [cx + rx * r * Math.cos(an), cy + ry * r * Math.sin(an)];
+    });
+    const shape = { kind, sides: Math.round(o.sides), points: Math.round(o.points), inner: o.inner };
+    return resolve({ pts, handles: pts.map(() => [0, 0, 0, 0]), types: pts.map(() => [VECTOR, VECTOR]), closed: true, smooth: true, widths: [], shape });
+  }
   if (kind === "rect") {
     const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     return resolve({ pts, handles: pts.map(() => [0, 0, 0, 0]), types: pts.map(() => [VECTOR, VECTOR]), closed: true, smooth: true, widths: [] });
@@ -359,7 +385,8 @@ export function applyXf(v0, xf, cur) {
     if (num != null) d = axis === "y" ? [0, num] : [num, 0];
     if (axis === "x") d[1] = 0;
     if (axis === "y") d[0] = 0;
-    if (xf.snap && num == null) {
+    if (xf.snap && num == null && xf.snapMove) d = xf.snapMove(d, keys.map((k) => cs0[kc(k)].pts[ki(k)]), axis ?? null);
+    else if (xf.snap && num == null) {
       // Przyciąganie: pojedynczy punkt do innego punktu, inaczej przesunięcie co 1 mm.
       const p0 = keys.length === 1 ? cs0[kc(keys[0])].pts[ki(keys[0])] : null;
       const hit = p0 && xf.snapPts?.find((q) => len(sub(q, add(p0, d))) < xf.snapTol);
@@ -373,7 +400,8 @@ export function applyXf(v0, xf, cur) {
   let ang = Math.atan2(a1[1], a1[0]) - Math.atan2(a0[1], a0[0]);
   let f = len(a1) / Math.max(1e-3, len(a0));
   if (num != null) (ang = (-num * Math.PI) / 180), (f = num);
-  if (xf.snap && num == null) (ang = Math.round(ang / (Math.PI / 36)) * (Math.PI / 36)), (f = Math.round(f * 10) / 10);
+  const inc = ((xf.rotInc ?? 5) * Math.PI) / 180;
+  if (xf.snap && num == null) (ang = Math.round(ang / inc) * inc), (f = Math.round(f * 10) / 10);
   const handlesOnly = keys.length === 1 && (type === "rotate" || type === "scale");
   const tf = (p) => (type === "rotate" ? rot(p, ang) : [p[0] * (axis === "y" ? 1 : f), p[1] * (axis === "x" ? 1 : f)]);
   for (const k of keys) {

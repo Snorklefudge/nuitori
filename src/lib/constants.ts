@@ -6,10 +6,16 @@ export const HOOPS = [
   { name: "EF75 · 130 × 180 mm", w: 130, h: 180 },
   { name: "EF81 · 160 × 260 mm", w: 160, h: 260 },
 ];
+// Materiał → parametry ściegów + flizelina (podpowiedź jak w Hatch „Auto Fabric”).
 export const PRESETS = [
-  { name: t("Koszulka (dzianina)"), spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3 },
-  { name: t("Bluza / polo"), spacing: 0.42, stitch_len: 3.5, pull_comp: 0.25 },
-  { name: t("Tkanina (płótno, jeans)"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.2 },
+  { name: t("Koszulka (dzianina)"), spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3,
+    stabilizer: t("Flizelina do wycinania (cutaway / no-show mesh), najlepiej termo. Nie używaj odrywanej — dzianina się rozciąga.") },
+  { name: t("Bluza / polo"), spacing: 0.42, stitch_len: 3.5, pull_comp: 0.25,
+    stabilizer: t("Flizelina do wycinania, średnia (ok. 75 g/m²). Na polar i grubą pętelkę dodaj na wierzch folię rozpuszczalną w wodzie.") },
+  { name: t("Tkanina (płótno, jeans)"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.2,
+    stabilizer: t("Flizelina odrywana (tearaway), średnia. Przy gęstym wzorze dwie warstwy.") },
+  { name: t("Ręcznik (frotte)"), spacing: 0.4, stitch_len: 3.0, pull_comp: 0.4,
+    stabilizer: t("Pod spód flizelina odrywana, na wierzch folia rozpuszczalna w wodzie — pętelki nie przebijają ściegu. Ustaw mocny podkład.") },
 ];
 export const KIND_LABELS = {
   auto: t("Auto — satyna dla napisów i linii"),
@@ -20,6 +26,8 @@ export const KIND_LABELS = {
   cross: t("Kratka (lekkie tło)"),
   satin: t("Satyna"),
   running: t("Ścieg prosty"),
+  stitches: t("Gotowe ściegi (z pliku maszyny)"),
+  applique: t("Aplikacja (naszywany materiał)"),
 };
 export const CARD_MM = [85.6, 53.98];
 
@@ -44,6 +52,7 @@ export const ACTIONS = [
   { id: "edit_mode", label: t("Tryb edycji punktów (Object / Edit Mode)"), keys: ["Tab"] },
   { id: "view_cycle", label: t("Następny widok (Haft / Kolory / Oryginał)"), keys: ["Ctrl+Tab"] },
   { id: "split", label: t("Oryginał obok haftu"), keys: ["Ctrl+Space"] },
+  { id: "simulate", label: t("Symulator szycia: start / pauza"), keys: ["Space"] },
   { id: "tool_cycle", label: t("Następne narzędzie (wybór / różdżka / lasso)"), keys: ["W"] },
   { id: "tool_pick", label: t("Narzędzie: wybór obiektu"), keys: [] },
   { id: "tool_wand", label: t("Narzędzie: różdżka"), keys: [] },
@@ -53,7 +62,9 @@ export const ACTIONS = [
   { id: "tool_running", label: t("Rysuj: ścieg prosty"), keys: ["Shift+1"] },
   { id: "tool_satin", label: t("Rysuj: satyna"), keys: ["Shift+2"] },
   { id: "tool_rails", label: t("Rysuj: satyna szynowa"), keys: ["Shift+3"] },
-  { id: "tool_fill", label: t("Rysuj: wypełnienie"), keys: ["Shift+4"] },
+  { id: "tool_fill", label: t("Rysuj: bryły (prostokąt, elipsa, wielokąt, gwiazda)"), keys: ["Shift+4"] },
+  { id: "tool_pen", label: t("Rysuj: pióro"), keys: ["Shift+6"] },
+  { id: "snap", label: t("Przyciąganie (siatka i punkty)"), keys: ["Shift+Tab"] },
   { id: "tool_text", label: t("Tekst"), keys: ["Shift+5"] },
   { id: "density", label: t("Pokaż za gęste miejsca"), keys: ["Shift+G"] },
   { id: "toolbar", label: t("Pasek narzędzi"), keys: ["T"] },
@@ -97,6 +108,6 @@ export const combo = (e) => MOD_CODES.includes(e.code) ? null
 export const pretty = (c) => c.split("+").map((p) => KEY_NAMES[p] ?? p.replace(/^Numpad(\d)$/, "Num $1")).join(" + ");
 export const DEFAULT_PX_MM = 96 / 25.4;
 export const CURRENCIES = [["EUR", "€"], ["USD", "$"], ["GBP", "£"], ["PLN", "zł"], ["CHF", "CHF"], ["CZK", "Kč"]];
-export const DRAW = ["running", "satin", "rails", "fill"];
+export const DRAW = ["running", "satin", "rails", "fill", "pen"];
 // Klawisz → akcja; osobno dla Edit Mode (ma pierwszeństwo) i reszty.
 export const ACTION_CTX = Object.fromEntries(ACTIONS.map((a) => [a.id, a.ctx ?? "global"]));

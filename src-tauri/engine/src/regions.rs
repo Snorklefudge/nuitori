@@ -81,9 +81,71 @@ pub fn distance(mask: &Mask) -> Vec<f32> {
     d.iter().map(|&v| if v > 0.0 { (v - 0.5) / mask.ppm } else { 0.0 }).collect()
 }
 
+/// Dzieli kształt na część grubą (szerszą niż `max_w` mm, z otoczką) i cienką (reszta).
+/// Gruba = otwarcie morfologiczne promieniem max_w/2 liczone po odległości od brzegu.
+pub fn split_thick(mask: &Mask, max_w: f32) -> (Mask, Mask) {
+    let (w, h) = (mask.w as isize, mask.h as isize);
+    let r = max_w / 2.0;
+    let core: Vec<bool> = distance(mask).into_iter().map(|d| d >= r).collect();
+    let mut thick = Mask { data: vec![false; mask.data.len()], ..mask.clone() };
+    let mut thin = mask.clone();
+    if !core.contains(&true) {
+        return (thick, thin);
+    }
+    // Odległość (px) do najbliższego piksela rdzenia; poza obrazem = daleko.
+    let big = f32::MAX / 4.0;
+    let mut d: Vec<f32> = core.iter().map(|&c| if c { 0.0 } else { big }).collect();
+    let at = |d: &Vec<f32>, x: isize, y: isize| if x < 0 || y < 0 || x >= w || y >= h { big } else { d[(y * w + x) as usize] };
+    let s2 = std::f32::consts::SQRT_2;
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            let v = (at(&d, x - 1, y) + 1.0).min(at(&d, x, y - 1) + 1.0).min(at(&d, x - 1, y - 1) + s2).min(at(&d, x + 1, y - 1) + s2);
+            d[i] = d[i].min(v);
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = (y * w + x) as usize;
+            let v = (at(&d, x + 1, y) + 1.0).min(at(&d, x, y + 1) + 1.0).min(at(&d, x + 1, y + 1) + s2).min(at(&d, x - 1, y + 1) + s2);
+            d[i] = d[i].min(v);
+        }
+    }
+    let reach = r * mask.ppm + 1.0;
+    for i in 0..mask.data.len() {
+        if mask.data[i] && d[i] <= reach {
+            thick.data[i] = true;
+            thin.data[i] = false;
+        }
+    }
+    (thick, thin)
+}
+
+/// Wkleja wycięty kawałek (z `components`) z powrotem do maski `dst`.
+pub fn paste(dst: &mut Mask, part: &Mask) {
+    let dx = ((part.ox - dst.ox) * dst.ppm).round() as isize;
+    let dy = ((part.oy - dst.oy) * dst.ppm).round() as isize;
+    for y in 0..part.h {
+        for x in 0..part.w {
+            let (tx, ty) = (x as isize + dx, y as isize + dy);
+            if part.data[y * part.w + x] && tx >= 0 && ty >= 0 && (tx as usize) < dst.w && (ty as usize) < dst.h {
+                dst.data[ty as usize * dst.w + tx as usize] = true;
+            }
+        }
+    }
+}
+
 // ---------------- wypełnienie konturowe ----------------
 
 /// Rzędy biegnące równolegle do brzegu (jak warstwice), co `spacing` mm, od zewnątrz do środka.
+/// Podkład obrysowy: ścieg prosty wzdłuż brzegów `inset` mm do środka.
+pub fn edge_run(mask: &Mask, inset: f32, path: &mut PathBuilder) {
+    let dist = distance(mask);
+    for l in iso_lines(mask, &dist, inset).into_iter().filter(|l| poly_len(l) > 1.0) {
+        crate::fill::running(&l, 2.0, path);
+    }
+}
+
 pub fn contour(mask: &Mask, spacing: f32, len: f32, path: &mut PathBuilder) {
     let dist = distance(mask);
     let max = dist.iter().copied().fold(0.0, f32::max);
@@ -262,7 +324,7 @@ pub fn max_half_width(mask: &Mask) -> f32 {
 }
 
 /// Satyna wzdłuż szkieletu kształtu; szerokość z lokalnej odległości od brzegu.
-pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
+pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: crate::fill::Underlay, path: &mut PathBuilder) {
     let dist = distance(mask);
     let skel = thin(mask);
     let (w, h) = (mask.w as isize, mask.h as isize);
@@ -317,18 +379,64 @@ pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: bool, path: &mut Path
             branches.push((b, degree(s.0, s.1) <= 1, degree(e.0, e.1) <= 1));
         }
     }
-    // Pętle bez końców (np. litera O).
+    // Pętle bez końców (np. litera O). Piksele pominięte na schodkach leżą obok śladu —
+    // liczą się jako odwiedzone, inaczej każdy startowałby nową, prawie pełną pętlę.
+    let mut seen = vec![false; (w * h) as usize];
+    let mark = |b: &[(isize, isize)], seen: &mut Vec<bool>| {
+        for &(x, y) in b {
+            seen[idx(x, y)] = true;
+            for n in nbrs(x, y) {
+                seen[idx(n.0, n.1)] = true;
+            }
+        }
+    };
+    for (b, _, _) in &branches {
+        mark(b, &mut seen);
+    }
     for y in 0..h {
         for x in 0..w {
-            if !on(x, y) || degree(x, y) != 2 || visited_edge.iter().any(|e| e.0 == idx(x, y)) {
+            if !on(x, y) || degree(x, y) != 2 || seen[idx(x, y)] {
                 continue;
             }
             let first = nbrs(x, y)[0];
             let mut b = trace((x, y), first, &mut visited_edge);
-            b.push((x, y));
-            branches.push((b, false, false));
+            mark(&b, &mut seen);
+            let end = *b.last().unwrap();
+            // Zamykamy tylko, gdy ślad faktycznie wrócił do początku.
+            if (end.0 - x).abs().max((end.1 - y).abs()) <= 2 {
+                b.push((x, y));
+            }
+            if b.len() > 2 {
+                branches.push((b, false, false));
+            }
         }
     }
+    // Bez dublowania: każdy piksel szkieletu należy do jednej kolumny. Na schodkach szkieletu fałszywe „końce”
+    // startują ślady po tych samych pikselach; zostają tylko ich niepokryte kawałki (najdłuższe gałęzie najpierw).
+    branches.sort_by_key(|b| std::cmp::Reverse(b.0.len()));
+    let mut taken = vec![false; (w * h) as usize];
+    let mut unique = Vec::new();
+    for (b, s_end, e_end) in branches {
+        let free: Vec<bool> = b.iter().map(|&(x, y)| !taken[idx(x, y)]).collect();
+        let mut i = 0;
+        while i < b.len() {
+            if !free[i] {
+                i += 1;
+                continue;
+            }
+            let j = (i..b.len()).find(|&k| !free[k]).unwrap_or(b.len());
+            // Kawałek z jednym pikselem zakładki na styku z zajętymi (ciągłość satyny).
+            let (a, z) = (i.saturating_sub(1), (j + 1).min(b.len()));
+            if j - i >= 3 {
+                unique.push((b[a..z].to_vec(), s_end && i == 0, e_end && j == b.len()));
+            }
+            i = j;
+        }
+        for &(x, y) in &b {
+            taken[idx(x, y)] = true;
+        }
+    }
+    let mut branches = unique;
     if branches.is_empty() {
         return;
     }
@@ -340,47 +448,139 @@ pub fn satin_region(mask: &Mask, pull_comp: f32, underlay: bool, path: &mut Path
         branches.retain(|(b, s_end, e_end)| {
             let len = b.len() as f32 * px;
             let maxd = b.iter().map(|&p| d_at(p)).fold(0.0, f32::max);
-            !((*s_end || *e_end) && len < maxd * 1.5)
+            !((*s_end || *e_end) && len < maxd * 2.5)
         });
     }
 
-    let mut cols: Vec<Vec<(f32, f32, f32)>> = branches
+    let cols: Vec<Vec<(f32, f32, f32)>> = branches
         .iter()
         .map(|(b, s_end, e_end)| {
             let mut pts: Vec<(f32, f32, f32)> = b
                 .iter()
                 .map(|&(x, y)| (mask.ox + (x as f32 + 0.5) * px, mask.oy + (y as f32 + 0.5) * px, d_at((x, y))))
                 .collect();
+            // Przy rozwidleniach odległość od brzegu rośnie (węzeł jest szerszy niż ramiona):
+            // ograniczamy szerokość do typowej dla gałęzi, inaczej końce rozlewają się w wachlarz.
+            let mut ds: Vec<f32> = pts.iter().map(|p| p.2).collect();
+            ds.sort_by(f32::total_cmp);
+            let cap = ds[ds.len() / 2] * 1.15;
+            for p in &mut pts {
+                p.2 = p.2.min(cap);
+            }
             smooth(&mut pts, 3);
             // Wydłuż końce do brzegu kształtu.
-            if *s_end && pts.len() > 2 {
-                let e = extend(pts[0], pts[2.min(pts.len() - 1)]);
+            // Koniec wolny: zwężenie do brzegu. Koniec w rozwidleniu: zakładka na sąsiednią kolumnę
+            // (pełną szerokością), inaczej na styku pod kątem zostaje klin gołego materiału.
+            let closed = !*s_end && !*e_end && b.first() == b.last();
+            if pts.len() > 2 && !closed {
+                let e = if *s_end { extend(pts[0], pts[2]) } else { overlap(pts[0], pts[2]) };
                 pts.insert(0, e);
-            }
-            if *e_end && pts.len() > 2 {
                 let n = pts.len();
-                let e = extend(pts[n - 1], pts[n - 3]);
+                let e = if *e_end { extend(pts[n - 1], pts[n - 3]) } else { overlap(pts[n - 1], pts[n - 3]) };
                 pts.push(e);
             }
             pts
         })
         .collect();
 
-    // Kolejność: najbliższa kolumna najpierw.
-    while !cols.is_empty() {
+    order_columns(cols, pull_comp, underlay, path);
+}
+
+/// Kolejność kolumn w sieci (węzły = skupiska końców kolumn). Z węzła boczne gałęzie idą „tam i z powrotem”:
+/// przejście ściegiem po osi na koniec gałęzi, a satyna wraca do węzła i to przejście zakrywa. Ostatnia
+/// (najdłuższa) gałąź jest szyta dalej. Obcięcie tylko między rozłącznymi częściami sieci.
+fn order_columns(cols: Vec<Vec<(f32, f32, f32)>>, pull_comp: f32, underlay: crate::fill::Underlay, path: &mut PathBuilder) {
+    const JOIN: f32 = 2.0;
+    let mut nodes: Vec<(f32, f32)> = Vec::new();
+    let mut node_of = |p: (f32, f32)| {
+        nodes.iter().position(|n| (n.0 - p.0).hypot(n.1 - p.1) <= JOIN).unwrap_or_else(|| {
+            nodes.push(p);
+            nodes.len() - 1
+        })
+    };
+    let ends: Vec<(usize, usize)> = cols.iter().map(|c| {
+        let (a, b) = (c[0], c[c.len() - 1]);
+        (node_of((a.0, a.1)), node_of((b.0, b.1)))
+    }).collect();
+    let len = |c: &[(f32, f32, f32)]| c.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f32>();
+    let mut g = Graph { cols: &cols, ends: &ends, used: vec![false; cols.len()], pull_comp, underlay };
+    loop {
         let here = path.pos().unwrap_or((0.0, 0.0));
-        let (i, rev) = cols
-            .iter()
-            .enumerate()
-            .flat_map(|(i, c)| [(i, false, c[0]), (i, true, *c.last().unwrap())])
-            .min_by(|a, b| dist2((a.2.0, a.2.1), here).total_cmp(&dist2((b.2.0, b.2.1), here)))
-            .map(|(i, r, _)| (i, r))
-            .unwrap();
-        let mut c = cols.swap_remove(i);
-        if rev {
-            c.reverse();
+        let start = (0..cols.len()).filter(|&i| !g.used[i])
+            .flat_map(|i| [(ends[i].0, cols[i][0]), (ends[i].1, cols[i][cols[i].len() - 1])])
+            .min_by(|a, b| dist2((a.1.0, a.1.1), here).total_cmp(&dist2((b.1.0, b.1.1), here)));
+        let Some((mut node, _)) = start else { break };
+        // Z węzła: boczne gałęzie z powrotem, najdłuższa dalej.
+        loop {
+            let mut inc: Vec<usize> = g.incident(node);
+            if inc.is_empty() {
+                break;
+            }
+            inc.sort_by(|&a, &b| len(&cols[a]).total_cmp(&len(&cols[b])));
+            let last = inc.pop().unwrap();
+            for c in inc {
+                if !g.used[c] {
+                    g.out_and_back(node, c, path);
+                }
+            }
+            if g.used[last] {
+                continue;
+            }
+            g.used[last] = true;
+            let (c, other) = g.oriented(last, node);
+            satin_column(&c, pull_comp, underlay, path);
+            node = other;
         }
-        satin_column(&c, pull_comp, underlay, path);
+    }
+}
+
+struct Graph<'a> {
+    cols: &'a [Vec<(f32, f32, f32)>],
+    ends: &'a [(usize, usize)],
+    used: Vec<bool>,
+    pull_comp: f32,
+    underlay: crate::fill::Underlay,
+}
+
+impl Graph<'_> {
+    fn incident(&self, node: usize) -> Vec<usize> {
+        (0..self.cols.len()).filter(|&i| !self.used[i] && (self.ends[i].0 == node || self.ends[i].1 == node)).collect()
+    }
+
+    /// Kolumna skierowana od węzła `from` i węzeł na jej drugim końcu.
+    fn oriented(&self, i: usize, from: usize) -> (Vec<(f32, f32, f32)>, usize) {
+        let mut c = self.cols[i].clone();
+        if self.ends[i].0 == from {
+            (c, self.ends[i].1)
+        } else {
+            c.reverse();
+            (c, self.ends[i].0)
+        }
+    }
+
+    /// Przejście po osi kolumny na jej drugi koniec, tam (rekurencyjnie) dalsze gałęzie, satyna z powrotem do `from`.
+    fn out_and_back(&mut self, from: usize, i: usize, path: &mut PathBuilder) {
+        self.used[i] = true;
+        let (c, other) = self.oriented(i, from);
+        if other == from {
+            // Pętla wraca sama.
+            satin_column(&c, self.pull_comp, self.underlay, path);
+            return;
+        }
+        let axis: Vec<(f32, f32)> = c.iter().map(|p| (p.0, p.1)).collect();
+        let pts = crate::fill::resample(&axis, 2.0);
+        path.go(pts[0].0, pts[0].1);
+        for &(x, y) in &pts[1..] {
+            path.stitch(x, y);
+        }
+        for j in self.incident(other) {
+            if !self.used[j] {
+                self.out_and_back(other, j, path);
+            }
+        }
+        let mut back = c;
+        back.reverse();
+        satin_column(&back, self.pull_comp, self.underlay, path);
     }
 }
 
@@ -390,6 +590,13 @@ fn extend(end: (f32, f32, f32), inner: (f32, f32, f32)) -> (f32, f32, f32) {
     let l = dx.hypot(dy).max(1e-6);
     let k = end.2 * 0.8;
     (end.0 + dx / l * k, end.1 + dy / l * k, end.2 * 0.5)
+}
+
+/// Przedłużenie końca w rozwidleniu o połowę szerokości, bez zwężania.
+fn overlap(end: (f32, f32, f32), inner: (f32, f32, f32)) -> (f32, f32, f32) {
+    let (dx, dy) = (end.0 - inner.0, end.1 - inner.1);
+    let l = dx.hypot(dy).max(1e-6);
+    (end.0 + dx / l * end.2, end.1 + dy / l * end.2, end.2)
 }
 
 fn smooth(pts: &mut [(f32, f32, f32)], r: usize) {
@@ -404,10 +611,10 @@ fn smooth(pts: &mut [(f32, f32, f32)], r: usize) {
 }
 
 /// Kolumna satyny o zmiennej szerokości (punkt szkieletu + połowa szerokości) — wspólna satyna z fill.rs.
-fn satin_column(c: &[(f32, f32, f32)], pull_comp: f32, underlay: bool, path: &mut PathBuilder) {
+fn satin_column(c: &[(f32, f32, f32)], pull_comp: f32, underlay: crate::fill::Underlay, path: &mut PathBuilder) {
     let line: Vec<(f32, f32)> = c.iter().map(|p| (p.0, p.1)).collect();
     let widths: Vec<f32> = c.iter().map(|p| (p.2 * 2.0).max(0.6)).collect();
-    crate::fill::satin_var(&line, &widths, pull_comp, underlay, path);
+    crate::fill::satin_var(&line, &widths, pull_comp, underlay, None, path);
 }
 
 /// Szkieletyzacja Zhang–Suen.

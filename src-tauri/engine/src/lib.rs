@@ -1,5 +1,6 @@
 //! Silnik haftu Nuitori — bez interfejsu (Tauri): obraz / SVG → obiekty, ściegi, PES.
 
+pub mod checks;
 pub mod design;
 pub mod formats;
 pub mod inkstitch;

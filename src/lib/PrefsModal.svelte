@@ -32,6 +32,9 @@
   <div class="dim">{t("Środkowy przycisk: przesuwanie · Ctrl + środkowy: zoom przeciąganiem.")}</div>
   <div class="ptitle">{t("Rysowanie")}</div>
   <Check bind:checked={settings.ui.editAfterDraw} label={t("Po narysowaniu obiektu od razu Edit Mode (punkty)")} onchange={saveSettings} />
+  <div class="ptitle">{t("Wydajność")}</div>
+  <Check checked={!!settings.ui.liveLight} label={t("Lżejszy podgląd na żywo (słabszy komputer): przy przeciąganiu pól tylko obrys, ściegi po puszczeniu")}
+    onchange={(v) => { settings.ui.liveLight = v; saveSettings(); }} />
   <div class="ptitle">{t("Historia")}</div>
   <NumField label={t("Kroki cofania")} bind:value={settings.undo_steps} min={1} max={1000} onchange={saveSettings} />
   <div class="ptitle row-inline">{t("Skróty klawiszowe")} <span class="grow"></span>

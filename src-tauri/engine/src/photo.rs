@@ -28,16 +28,21 @@ pub fn segment(src: &RgbaImage, p: &PhotoParams, threads: &[Thread]) -> Vec<Obje
     let w = ((p.width_mm * PPM).round() as u32).max(8);
     let h = ((w as f32 * src.height() as f32 / src.width() as f32).round() as u32).max(8);
     let img = imageops::resize(&src, w, h, imageops::FilterType::Triangle);
-    let img = imageops::blur(&img, (p.detail_mm * PPM / 4.0).max(0.8));
     let (w, h) = (w as usize, h as usize);
+    // Wygładzenie z zachowaniem krawędzi: faktura (nitki, ziarno) znika, kontury zostają.
+    let r = ((p.detail_mm * PPM / 2.0).round() as usize).clamp(2, 6);
+    let mut smooth: Vec<[f32; 3]> = img.pixels().map(|px| to_lab([px[0], px[1], px[2]])).collect();
+    for _ in 0..2 {
+        smooth = bilateral(&smooth, w, h, r, 12.0);
+    }
 
     // Tło: przezroczystość albo kolor bliski wybranemu.
     let bg_lab = to_lab(p.bg_rgb);
     let tol2 = p.bg_tol * p.bg_tol;
     let labs: Vec<Option<[f32; 3]>> = img
         .pixels()
-        .map(|px| {
-            let lab = to_lab([px[0], px[1], px[2]]);
+        .zip(&smooth)
+        .map(|(px, &lab)| {
             let is_bg = px[3] < 128 || (p.remove_bg && dist2(lab, bg_lab) < tol2);
             (!is_bg).then_some(lab)
         })
@@ -59,32 +64,104 @@ pub fn segment(src: &RgbaImage, p: &PhotoParams, threads: &[Thread]) -> Vec<Obje
         .map(|l| l.map_or(BG, |l| nearest_lab(l, &chosen_labs) as u8))
         .collect();
 
-    let radius = ((p.detail_mm * PPM / 2.0).round() as usize).max(1);
+    // Mały promień: cienkie kontury (≈ 0,7 mm) przeżywają; drobne plamy zbiera absorb_small_regions.
+    let radius = ((p.detail_mm * PPM / 4.0).round() as usize).max(1);
     majority_filter(&mut labels, w, h, radius);
     majority_filter(&mut labels, w, h, radius);
     let min_area = ((p.detail_mm * PPM).powi(2)).round() as usize;
-    absorb_small_regions(&mut labels, w, h, min_area.max(1));
+    // Węższe niż 0,5 mm nie da się wyszyć (satyna < 0,5 mm to ścieg prosty na krawędzi) — to zwykle rozmyty brzeg.
+    absorb_small_regions(&mut labels, w, h, min_area.max(1), 0.5 * PPM);
 
-    // Kolejność: największe powierzchnie najpierw, detale na wierzchu.
-    let mut order: Vec<usize> = (0..chosen.len()).collect();
-    let area = |i: usize| labels.iter().filter(|&&l| l as usize == i).count();
-    order.sort_by_key(|&i| std::cmp::Reverse(area(i)));
-
+    let masks: Vec<Mask> = (0..chosen.len())
+        .map(|ci| {
+            let mut mask = Mask::new(w, h, PPM);
+            for (m, &l) in mask.data.iter_mut().zip(&labels) {
+                *m = l as usize == ci;
+            }
+            mask
+        })
+        .collect();
+    let order = sew_order(&masks);
+    let masks = underlap(&masks, &order, UNDERLAP_MM);
 
     order
         .iter()
         .enumerate()
         .filter_map(|(n, &ci)| {
-            let mut mask = Mask::new(w, h, PPM);
-            for (m, &l) in mask.data.iter_mut().zip(&labels) {
-                *m = l as usize == ci;
-            }
             let t = threads[chosen[ci]].clone();
-            let mut o = Object::region(format!("Color {} – {}", n + 1, t.name), t, 45.0 + n as f32 * 45.0, mask)?;
-            o.kind = crate::objects::Kind::Tatami;
+            let mut o = Object::region(format!("Color {} – {}", n + 1, t.name), t, 45.0 + n as f32 * 45.0, masks[ci].clone())?;
+            o.kind = crate::objects::Kind::Auto;
             Some(o)
         })
         .collect()
+}
+
+/// O ile (mm) kolor szyty wcześniej wchodzi pod kolory szyte później — bez szpar na styku po ściągnięciu materiału.
+const UNDERLAP_MM: f32 = 0.4;
+
+/// Kolejność szycia: grube plamy najpierw, cienkie (kontury, linie) na wierzchu — jak przy ręcznej digitalizacji.
+/// Miara grubości: średnia odległość od brzegu; przy podobnej — większa powierzchnia najpierw.
+fn sew_order(masks: &[Mask]) -> Vec<usize> {
+    let stats: Vec<(f32, usize)> = masks
+        .iter()
+        .map(|m| {
+            let d = crate::regions::distance(m);
+            let n = m.data.iter().filter(|&&b| b).count();
+            (if n == 0 { 0.0 } else { d.iter().sum::<f32>() / n as f32 }, n)
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..masks.len()).filter(|&i| stats[i].1 > 0).collect();
+    // Grubość zaokrąglona do 0,5 mm, żeby drobne różnice nie przestawiały dużych plam.
+    order.sort_by(|&a, &b| {
+        let q = |i: usize| (stats[i].0 * 2.0).round() as i32;
+        q(b).cmp(&q(a)).then(stats[b].1.cmp(&stats[a].1))
+    });
+    order
+}
+
+/// Każda maska poszerzona o `mm` w głąb masek szytych po niej (te ją przykryją).
+fn underlap(masks: &[Mask], order: &[usize], mm: f32) -> Vec<Mask> {
+    let mut out = masks.to_vec();
+    for (k, &ci) in order.iter().enumerate() {
+        let later: Vec<usize> = order[k + 1..].to_vec();
+        if later.is_empty() {
+            continue;
+        }
+        let m = &masks[ci];
+        let inv = Mask { data: m.data.iter().map(|b| !b).collect(), ..m.clone() };
+        let d = crate::regions::distance(&inv);
+        for i in 0..m.data.len() {
+            if !m.data[i] && d[i] <= mm && later.iter().any(|&l| masks[l].data[i]) {
+                out[ci].data[i] = true;
+            }
+        }
+    }
+    out
+}
+
+/// Filtr bilateralny w Lab: średnia sąsiadów ważona odległością i różnicą koloru (sigma_c, ΔE).
+fn bilateral(src: &[[f32; 3]], w: usize, h: usize, r: usize, sigma_c: f32) -> Vec<[f32; 3]> {
+    let ss = 2.0 * (r as f32 / 2.0).powi(2);
+    let sc = 2.0 * sigma_c * sigma_c;
+    let spatial: Vec<f32> = (0..=2 * r).flat_map(|dy| (0..=2 * r).map(move |dx| (dx, dy)))
+        .map(|(dx, dy)| (-(((dx as f32 - r as f32).powi(2) + (dy as f32 - r as f32).powi(2)) / ss)).exp())
+        .collect();
+    let k = 2 * r + 1;
+    (0..w * h).map(|i| {
+        let (x, y, c) = (i % w, i / w, src[i]);
+        let (mut acc, mut wsum) = ([0.0f32; 3], 0.0f32);
+        for yy in y.saturating_sub(r)..(y + r + 1).min(h) {
+            for xx in x.saturating_sub(r)..(x + r + 1).min(w) {
+                let q = src[yy * w + xx];
+                let wt = spatial[(yy + r - y) * k + (xx + r - x)] * (-dist2(c, q) / sc).exp();
+                for j in 0..3 {
+                    acc[j] += q[j] * wt;
+                }
+                wsum += wt;
+            }
+        }
+        [acc[0] / wsum, acc[1] / wsum, acc[2] / wsum]
+    }).collect()
 }
 
 fn nearest_lab(c: [f32; 3], labs: &[[f32; 3]]) -> usize {
@@ -134,7 +211,10 @@ fn kmeans(labs: &[Option<[f32; 3]>], k: usize) -> Vec<[f32; 3]> {
 }
 
 /// Spójne obszary mniejsze niż `min_area` przejmują najczęstszą etykietę sąsiadów.
-fn absorb_small_regions(labels: &mut [u8], w: usize, h: usize, min_area: usize) {
+/// Plamy mniejsze niż `min_area` pikseli albo węższe niż `min_w` pikseli (np. rozmyty brzeg konturu, który
+/// dostał własny kolor) są wchłaniane przez sąsiada o najdłuższej wspólnej granicy.
+fn absorb_small_regions(labels: &mut [u8], w: usize, h: usize, min_area: usize, min_w: f32) {
+    let thick = label_depth(labels, w, h);
     let mut seen = vec![false; labels.len()];
     let mut stack = Vec::new();
     let mut region = Vec::new();
@@ -167,7 +247,8 @@ fn absorb_small_regions(labels: &mut [u8], w: usize, h: usize, min_area: usize) 
                 }
             }
         }
-        if region.len() < min_area {
+        let width = 2.0 * region.iter().map(|&i| thick[i]).fold(0.0, f32::max);
+        if region.len() < min_area || width < min_w {
             if let Some((nl, _)) = border.iter().enumerate().filter(|(_, c)| **c > 0).max_by_key(|(_, c)| **c) {
                 for &i in &region {
                     labels[i] = nl as u8;
@@ -175,6 +256,34 @@ fn absorb_small_regions(labels: &mut [u8], w: usize, h: usize, min_area: usize) 
             }
         }
     }
+}
+
+/// Odległość (px) każdego piksela od granicy z inną etykietą, liczona tylko w obrębie tej samej etykiety.
+fn label_depth(labels: &[u8], w: usize, h: usize) -> Vec<f32> {
+    let big = f32::MAX / 4.0;
+    let same = |i: usize, j: usize| labels[i] == labels[j];
+    let mut d: Vec<f32> = (0..labels.len()).map(|i| {
+        let (x, y) = (i % w, i / w);
+        let edge = x == 0 || y == 0 || x + 1 == w || y + 1 == h || !same(i, i - 1) || !same(i, i + 1) || !same(i, i - w) || !same(i, i + w);
+        if edge { 0.5 } else { big }
+    }).collect();
+    let s2 = std::f32::consts::SQRT_2;
+    for pass in 0..2 {
+        let idxs: Box<dyn Iterator<Item = usize>> = if pass == 0 { Box::new(0..labels.len()) } else { Box::new((0..labels.len()).rev()) };
+        for i in idxs {
+            let (x, y) = (i % w, i / w);
+            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+                continue;
+            }
+            let nb: [(usize, f32); 4] = if pass == 0 { [(i - 1, 1.0), (i - w, 1.0), (i - w - 1, s2), (i - w + 1, s2)] } else { [(i + 1, 1.0), (i + w, 1.0), (i + w + 1, s2), (i + w - 1, s2)] };
+            for (j, c) in nb {
+                if same(i, j) && d[j] + c < d[i] {
+                    d[i] = d[j] + c;
+                }
+            }
+        }
+    }
+    d
 }
 
 /// Wygładzenie: każdy piksel przyjmuje najczęstszą etykietę z okna (2r+1)². Usuwa paski węższe niż ~r.

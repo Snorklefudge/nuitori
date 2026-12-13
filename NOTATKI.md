@@ -94,4 +94,45 @@ Później: mniej obcięć przy zdjęciach, kody Madeira w pliku (PES v6), lepsza
   4. WebGL/WebGPU do rysowania ściegów — dopiero gdy wolno przy dużych wzorach.
   5. Przed wydaniem: bundler Tauri, podpisywanie, updater; licencje (Ink/Stitch GPL → tylko czytamy fonty z instalacji, bez kopiowania kodu).
 - Potem: import czcionek Ink/Stitch (plan wyżej), czcionki jednokreskowe (Hershey), kreator czcionek (auto-satyna z fontu systemowego, edycja litera po literze, zapis w formacie Ink/Stitch), funkcje z Ink/Stitch (symulator, auto-route, fill/stroke→satyna, ties/trims, napis po ścieżce).
-- Nic nie commitowane od 63c4e0d.
+
+## Sesja 2026-12-12: przegląd konkurencji + braki
+- Punkty 1–3 planu wyżej zrobione wcześniej (komponenty, TypeScript, crate `stitch-engine`).
+- Podkład na obiekt: `StitchOpts` (underlay auto/none/light/medium/heavy, spacing, pull_comp) w panelu Obiekt; `.nui` pole `opts`.
+- Symulator szycia: Spacja = start/pauza, pasek `SimBar.svelte` (suwak, ⏮/⏭ po kolorach, prędkość).
+- Odczyt PES/DST: `formats::read_machine`; otwarcie = nowy projekt z warstwą, upuszczenie na projekt = nowa warstwa. Obiekt `Geom::Stitches` / `Kind::Stitches` (przesuwanie, nić, kolejność; bez obrotu/skali). CLI `--read plik.pes podgląd.png`.
+- Zdjęcia: filtr bilateralny (Lab) zamiast rozmycia — faktura znika, kontury zostają; filtr większościowy o połowę mniejszy. CLI: `HAFT_DETAIL=1.0`.
+- Materiały: podpowiedź flizeliny przy presecie, nowy preset Ręcznik.
+- Ściegi wiążące już były (`PathBuilder::lock`).
+- Do sprawdzenia: wszystko powyższe w programie i na maszynie (Doom: `Downloads/doom_90mm.pes`).
+- Zdjęcie → haft: obiekty z obrazu dostają rodzaj Auto. Wąskie części (kontury, paski ≤ 7 mm) idą satyną, szerokie plamy tatami (`regions::split_thick`). Naprawione pętle satyny po szkielecie: ślad pomijał piksele na schodkach, każdy z nich startował nową pętlę, a końce łączyła cięciwa, co dawało wachlarze. Szerokość przy rozwidleniach jest ograniczona do mediany gałęzi.
+- Kontrola wzoru (`engine/src/checks.rs`, zakładka Wynik): za szeroka satyna (> 8 mm), za wąskie wypełnienie (< 1,5 mm), za mały napis (< 5 mm), dużo krótkich ściegów (< 0,3 mm), wzór poza tamborkiem. Kliknięcie ostrzeżenia zaznacza obiekt. Pomysł z ZigZag.
+- Wczytane ściegi PES/DST: obrót 90°, lustro X/Y, obrót o kąt i skala w % (panel Obiekt, komenda `transform_stitches`). Skala nie dodaje ściegów.
+- Obraz jako podkład (zakładka Obraz → „Tylko podkład do rysowania”): `Params.image_ref`, segmentacja zwraca pustą listę, a obraz rysuje się pod haftem w rozmiarze i miejscu wzoru z kryciem 5–100 % (krycie zapisywane w ui projektu). Różdżka, lasso i gumka są wtedy wyłączone. Ukrycie warstwy Oryginał chowa podkład.
+- Aplikacja (`Kind::Applique`, dla obszarów i zamkniętych kształtów): linia położenia (2,5 mm) → stop → przyszycie (1,5 mm) → stop → satyna 3 mm na brzegu. Stop to kolejny blok z tą samą nicią, a lista nici pokazuje go jako „stop, ta sama nić”.
+- Domyślny min. detal przy konwersji zdjęcia: 1,0 mm (był 1,5 mm i gubił cienkie kontury).
+- Do zrobienia: kolory nici z nagłówka PES v5/v6 (teraz kolory są tylko z palety PEC). Potrzebny prawdziwy plik z innego programu do sprawdzenia offsetów.
+
+### Sesja 2026-12-12 (samodzielna, ~2 h): jakość zdjęcie → haft
+Mierzone CLI `nuitori --photo` (wypisuje stitches/trims/colors; HAFT_DBG=1 daje obcięcia per kolor) na własnej grafice testowej (sowa, buźka).
+- **Satyny po szkielecie szyły się wielokrotnie.** Na schodkach szkieletu piksele w środku linii były brane za „końce” i ślady dublowały się. Teraz każdy piksel szkieletu należy do jednej kolumny. Sowa: 56 tys. → 14,8 tys. ściegów, 99 → 35 min. Dotyczyło każdej konwersji zdjęcia (też Dooma) i satyn Auto z SVG. Test `ring_satin_is_sewn_once`.
+- Kolejność kolorów: grube plamy najpierw, kontury na wierzchu (`photo::sew_order`), z zakładką 0,4 mm pod kolor szyty później (`photo::underlap`), więc bez szpar na styku.
+- Końce kolumn w rozwidleniach zachodzą na sąsiednią kolumnę, więc w miejscach styku nie ma klinów gołego materiału.
+- Mapa pokrycia (`fill::Cover`, siatka 0,5 mm): przejście, które w całości leży pod obiektem szytym później, idzie ściegiem zamiast obcięcia. Przejście po własnym, już wyszytym wypełnieniu było widoczne, więc zostało wyłączone.
+- Sieć satyn (`regions::order_columns`): boczne gałęzie „tam i z powrotem” (przejście po osi, potem satyna wraca), więc mniej obcięć w konturach.
+- Tatami: przejście wzdłuż brzegu, gdy całą drogę coś zakryje (`edge_route`).
+- Plamy koloru węższe niż 0,5 mm (rozmyty brzeg) są wchłaniane przez sąsiada.
+- Obcięcia: sowa 97 → 86, buźka 55 → 49. Najwięcej zostaje w dużych wypełnieniach z dziurami: przejście między kawałkami tego samego koloru po wierzchu tego koloru byłoby widoczne.
+- Do zbadania: w logo z próbek (`samples/przyklad_logo.svg`) między literami F i T (oraz H i A) widać krótką nitkę po gołym materiale (~2–3 mm). To nie jest przejście przez `PathBuilder::go`, bo próba obcinania krótkich odsłoniętych przejść niczego nie zmieniła i została cofnięta. Trzeba zrzucić punkty wokół tego miejsca i znaleźć, co je stawia.
+
+## Sesja 2026-12-13: edytor jak Illustrator/Blender
+- Obrazy (JPG/PNG) to obiekty w warstwach (`RefImage` w projekcie, `refs`): przesuwanie, obrót, skala, krycie, blokada, „Nad haftem”; ustawienia w panelu N.
+- „Konwertuj na haft…” (jak Image Trace): obraz chwilowo źródłem, ustawienia w zakładce Obraz, Zastosuj = nowa warstwa (`trace_ref` / `end_trace`). Warstwa Oryginał tylko dla SVG / starych projektów.
+- Pióro (Shift+6): róg / łuk, zamknięcie = wypełnienie; na kształcie: + dodaj punkt, − usuń, ↗ kontynuuj linię. Ctrl+Z cofa punkt w trakcie rysowania.
+- Bryły: prostokąt, elipsa, wielokąt, gwiazda — parametry edytowalne po narysowaniu (panel N).
+- Operacje logiczne (polygon-clipping) w panelu N, zakładka Logiczne; zaznaczanie wielu (Shift, ramka, A), G/R/S grupy.
+- Przyciąganie jak w Blenderze (menu na środku nagłówka), też na zablokowanej osi; Obrysy (wireframe) jako przełącznik widoku.
+- Blokada i krycie obiektów, przeciąganie oczek/kłódek po liście.
+- Zamknięty kształt szyty po ścieżce (satyna / ścieg prosty), początek pętli (`opts.start`), auto-szew omija narożniki.
+- Rygle wzdłuż ściegu (nie ukośnie — usunięte „ogonki”).
+- Pola w panelu N na żywo; Ustawienia → Wydajność → lżejszy podgląd.
+- Do sprawdzenia: przyciąganie (użytkownik zgłaszał błędy — poprawione krawędzie i oś), G/R/S w widoku dalej tylko obrys w trakcie.

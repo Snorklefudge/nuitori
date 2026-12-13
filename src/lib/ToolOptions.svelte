@@ -12,20 +12,20 @@
   import type { Thread, Layer, Source, EditObj, Obj, TextSpec, Params } from "./types.ts";
   let { tool, drawT, usable, activeL, source, editObj, editMode, obj, ed, selImage,
     doEdit, doSelect, cutBackground, E, pointMenu, toggleEditMode, bake,
-    selMode = $bindable(), wandTol = $bindable(), drawThread = $bindable(), drawWidth = $bindable(), fillShape = $bindable(),
+    selMode = $bindable(), wandTol = $bindable(), drawThread = $bindable(), drawWidth = $bindable(), fillShape = $bindable(), shapeOpts = $bindable(),
     txt = $bindable(), brushMode = $bindable(), brushR = $bindable(), params = $bindable() }: {
     tool: string; drawT: Thread | undefined; usable: Thread[]; activeL: Layer | undefined; source: Source | null;
     editObj: EditObj | null; editMode: boolean; obj: Obj | null | undefined; ed: EditorState | null; selImage: string | null;
     doEdit: (op: string) => void; doSelect: (op: string) => void; cutBackground: () => void; E: () => CurveEditor | undefined;
     pointMenu: (x: number, y: number) => void; toggleEditMode: () => void; bake: () => void;
-    selMode: string; wandTol: number; drawThread: string | null; drawWidth: number; fillShape: string;
+    selMode: string; wandTol: number; drawThread: string | null; drawWidth: number; fillShape: string; shapeOpts: { sides: number; points: number; inner: number };
     txt: TextSpec; brushMode: string; brushR: number; params: Params;
   } = $props();
 </script>
 
 <div class="ahead toolbar">
-  <Icon name={tool === "pick" ? "cursor" : tool} size={14} />
-  <span class="toolname">{{ pick: t("Wybór"), pipette: t("Pipeta tła"), wand: t("Różdżka"), lasso: "Lasso", eraser: t("Gumka"), running: t("Ścieg prosty"), satin: t("Satyna"), rails: t("Satyna szynowa"), fill: t("Wypełnienie"), text: t("Tekst") }[tool]}</span>
+  <Icon name={tool === "pick" ? "cursor" : tool === "fill" ? "shapes" : tool} size={14} />
+  <span class="toolname">{{ pick: t("Wybór"), pipette: t("Pipeta tła"), wand: t("Różdżka"), lasso: "Lasso", eraser: t("Gumka"), running: t("Ścieg prosty"), satin: t("Satyna"), rails: t("Satyna szynowa"), fill: t("Bryły"), pen: t("Pióro"), text: t("Tekst") }[tool]}</span>
   {#if tool === "wand" || tool === "lasso"}
     <div class="seg">
       {#each [["replace", t("Nowe")], ["add", t("Dodaj")], ["sub", t("Odejmij")]] as [m, l]}
@@ -38,12 +38,17 @@
     {#if tool === "satin" || tool === "rails"}<div class="tnum"><NumField label={t("Szerokość")} bind:value={drawWidth} min={0.3} max={8} step={0.1} decimals={1} unit=" mm" /></div>{/if}
     {#if tool === "fill"}
       <div class="seg">
-        {#each [["pen", "pen", t("Pióro — klikaj punkty")], ["rect", "rect", t("Prostokąt — przeciągnij (Shift = kwadrat)")], ["ellipse", "ellipse", t("Elipsa — przeciągnij (Shift = koło)")]] as [m, ic, tt]}
+        {#each [["rect", "rect", t("Prostokąt (Shift = kwadrat)")], ["ellipse", "ellipse", t("Elipsa (Shift = koło)")], ["polygon", "polygon", t("Wielokąt foremny")], ["star", "star", t("Gwiazda")]] as [m, ic, tt]}
           <button class:on={fillShape === m} onclick={() => (fillShape = m)} title={tt}><Icon name={ic} size={14} /></button>
         {/each}
       </div>
+      {#if fillShape === "polygon"}<div class="tnum"><NumField label={t("Boki")} bind:value={shapeOpts.sides} min={3} max={24} /></div>{/if}
+      {#if fillShape === "star"}
+        <div class="tnum"><NumField label={t("Ramiona")} bind:value={shapeOpts.points} min={3} max={24} /></div>
+        <div class="tnum"><NumField label={t("Wcięcie")} bind:value={shapeOpts.inner} min={10} max={95} step={5} unit=" %" /></div>
+      {/if}
     {/if}
-    <span class="dim">{tool === "fill" && fillShape !== "pen" ? t("przeciągnij od rogu") : t("klik = punkt · przeciągnij = łuk")}</span>
+    <span class="dim">{tool === "fill" ? t("przeciągnij od rogu · Shift = foremny") : tool === "pen" ? t("klik = róg · przeciągnij = łuk · pierwszy punkt zamyka · Enter = linia") : t("klik = punkt · przeciągnij = łuk")}</span>
     <span class="dim">→ {activeL && !activeL.raster ? activeL.name : t("nowa warstwa")}</span>
   {:else if tool === "text"}
     {#if drawT}<div class="tthread"><ThreadPicker thread={drawT} threads={usable} onchange={(code) => (drawThread = code)} /></div>{/if}

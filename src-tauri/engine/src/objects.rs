@@ -2,8 +2,8 @@
 //! Zdjęcie i SVG są najpierw zamieniane na obiekty, potem obiekty na ściegi.
 
 use crate::design::{ColorBlock, Design};
-use crate::fill::{running, satin, satin_rails, satin_var, tatami, FillParams, Mask, PathBuilder};
-use crate::regions::{components, contour, max_half_width, satin_region};
+use crate::fill::{running, Underlay, satin, satin_rails, satin_var, tatami, FillParams, Mask, PathBuilder};
+use crate::regions::{components, contour, edge_run, max_half_width, paste, satin_region, split_thick};
 use crate::threads::{dist2, to_lab, Thread};
 
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,9 @@ pub struct Vector {
     /// Skala obiektu [x, y] w jego własnych osiach (przed obrotem); None = 1 × 1. Tylko do panelu N, jak `rot`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<[f32; 2]>,
+    /// Bryła z parametrami (wielokąt, gwiazda…) — liczy ją interfejs; backend tylko przechowuje.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -152,6 +155,16 @@ impl Vector {
         self.rail.as_ref().map_or(vec![], |r| sections(&r.pts, &r.handles, false, self.smooth))
     }
 
+    /// Linia do szycia po ścieżce (ścieg prosty / satyna); zamknięty kształt wraca do pierwszego punktu.
+    pub fn stroke_line(&self) -> (Vec<(f32, f32)>, Vec<f32>) {
+        let (mut pts, mut ws) = self.dense();
+        if self.closed && pts.len() > 2 {
+            pts.push(pts[0]);
+            ws.push(ws[0]);
+        }
+        (pts, ws)
+    }
+
     /// Wszystkie zamknięte kontury obszaru jako łamane (główny + dodatkowe).
     pub fn contours(&self) -> Vec<Vec<(f32, f32)>> {
         let mut out = vec![self.dense().0];
@@ -224,6 +237,8 @@ impl Vector {
 pub enum Geom {
     Region(Mask),
     Line { pts: Vec<(f32, f32)>, width: f32 },
+    /// Gotowe ściegi (wczytany plik maszyny): szyte bez zmian.
+    Stitches(Arc<Vec<crate::design::Pt>>),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -241,9 +256,13 @@ pub enum Kind {
     Cross,
     Satin,
     Running,
+    /// Wczytane ściegi (Geom::Stitches).
+    Stitches,
+    /// Aplikacja: linia położenia → stop → przyszycie → stop → satyna na brzegu.
+    Applique,
 }
 
-const KIND_NAMES: [(Kind, &str); 8] = [
+const KIND_NAMES: [(Kind, &str); 10] = [
     (Kind::Auto, "auto"),
     (Kind::Tatami, "tatami"),
     (Kind::Contour, "contour"),
@@ -252,6 +271,8 @@ const KIND_NAMES: [(Kind, &str); 8] = [
     (Kind::Cross, "cross"),
     (Kind::Satin, "satin"),
     (Kind::Running, "running"),
+    (Kind::Stitches, "stitches"),
+    (Kind::Applique, "applique"),
 ];
 
 impl Kind {
@@ -267,8 +288,9 @@ impl Kind {
     /// Rodzaje ściegu dostępne dla danej geometrii.
     pub fn options(geom: &Geom) -> &'static [Kind] {
         match geom {
-            Geom::Region(_) => &[Kind::Auto, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross],
+            Geom::Region(_) => &[Kind::Auto, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross, Kind::Applique],
             Geom::Line { .. } => &[Kind::Running, Kind::Satin],
+            Geom::Stitches(_) => &[Kind::Stitches],
         }
     }
 }
@@ -278,6 +300,10 @@ pub struct Object {
     pub name: String,
     pub thread: Thread,
     pub visible: bool,
+    /// Zablokowany: nie da się go kliknąć ani przesunąć w widoku (jak wyłączone zaznaczanie w Blenderze).
+    pub locked: bool,
+    /// Krycie w podglądzie (0–1) — tylko widok, na ścieg nie wpływa.
+    pub opacity: f32,
     pub kind: Kind,
     pub angle: f32,
     pub geom: Geom,
@@ -301,6 +327,33 @@ pub struct Object {
     /// Ściegi z ostatniego przeliczenia i warunki, w jakich powstały (pozycja wejścia, rodzaj, kąt, parametry).
     /// Przy niezmienionych warunkach są wklejane bez liczenia — edycja jednego obiektu nie przelicza całego wzoru.
     pub stitch_cache: Option<Arc<(StitchKey, Vec<crate::design::Pt>)>>,
+    /// Ustawienia ściegu tego obiektu (nadpisują globalne).
+    pub opts: StitchOpts,
+}
+
+/// Nadpisania parametrów ściegu na obiekt; None / Auto = wartość globalna (preset materiału).
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StitchOpts {
+    pub underlay: Underlay,
+    /// Odstęp rzędów wypełnienia, mm.
+    pub spacing: Option<f32>,
+    /// Kompensacja ściągania, mm.
+    pub pull_comp: Option<f32>,
+    /// Zamknięta satyna: gdzie zaczyna się pętla (ułamek długości ścieżki 0–1); None = automatycznie.
+    #[serde(default)]
+    pub start: Option<f32>,
+}
+
+impl StitchOpts {
+    pub fn apply(&self, p: StitchParams) -> StitchParams {
+        StitchParams {
+            spacing: self.spacing.unwrap_or(p.spacing),
+            pull_comp: self.pull_comp.unwrap_or(p.pull_comp),
+            underlay: if self.underlay == Underlay::Auto { p.underlay } else { self.underlay },
+            ..p
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -310,8 +363,12 @@ pub struct StitchKey {
     angle: u32,
     width: u32,
     params: [u32; 3],
-    underlay: bool,
+    underlay: Underlay,
     next: Option<(u32, u32)>,
+    /// Odcisk mapy pokrycia przez późniejsze obiekty (przejścia schowane pod nimi).
+    hidden: u64,
+    tie_in: bool,
+    start: Option<u32>,
 }
 
 impl Object {
@@ -326,6 +383,7 @@ impl Object {
                 Some(((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0))
             }
             (_, Geom::Line { pts, .. }) => pts.first().copied(),
+            (_, Geom::Stitches(pts)) => pts.iter().find(|p| p.kind == crate::design::Move::Stitch).map(|p| (p.x, p.y)),
             _ => None,
         }
     }
@@ -351,6 +409,7 @@ impl Object {
                     (Geom::Region(_), Some(v)) if v.closed && v.text.as_ref().map_or(true, |t| !t.font.starts_with(crate::inkstitch::PREFIX)) => {
                         v.contours().iter().map(|c| ring(c)).collect()
                     }
+                    (Geom::Stitches(_), _) => self.stitch_runs().iter().filter(|r| r.len() >= 2).map(|r| stroke_ring(r, &vec![0.45; r.len()])).collect(),
                     (Geom::Region(m), _) => crate::shapes::trace_mask(m).map(|v| v.contours().iter().map(|c| ring(c)).collect()).unwrap_or_default(),
                 };
                 // 0,01 mm i uproszczenie (0,02 mm) wystarczą do podglądu, a JSON wysyłany po każdej zmianie jest dużo krótszy.
@@ -430,7 +489,7 @@ impl Object {
     pub fn region(name: String, thread: Thread, angle: f32, mask: Mask) -> Option<Self> {
         let bbox = mask_bbox(&mask)?;
         let auto_thread = thread.clone();
-        Some(Self { name, thread, visible: true, kind: Kind::Auto, angle, geom: Geom::Region(mask), bbox, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None, parts: Vec::new(), outline: OnceLock::new(), stitch_cache: None })
+        Some(Self { name, thread, visible: true, locked: false, opacity: 1.0, kind: Kind::Auto, angle, geom: Geom::Region(mask), bbox, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None, parts: Vec::new(), outline: OnceLock::new(), stitch_cache: None, opts: StitchOpts::default() })
     }
 
     pub fn line(name: String, thread: Thread, pts: Vec<(f32, f32)>, width: f32) -> Option<Self> {
@@ -444,7 +503,52 @@ impl Object {
         }
         let kind = if width < 1.2 { Kind::Running } else { Kind::Satin };
         let auto_thread = thread.clone();
-        Some(Self { name, thread, visible: true, kind, angle: 0.0, geom: Geom::Line { pts, width }, bbox: b, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None, parts: Vec::new(), outline: OnceLock::new(), stitch_cache: None })
+        Some(Self { name, thread, visible: true, locked: false, opacity: 1.0, kind, angle: 0.0, geom: Geom::Line { pts, width }, bbox: b, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None, parts: Vec::new(), outline: OnceLock::new(), stitch_cache: None, opts: StitchOpts::default() })
+    }
+
+    /// Obiekt z gotowych ściegów (blok koloru z pliku maszyny).
+    pub fn stitches(name: String, thread: Thread, pts: Vec<crate::design::Pt>) -> Option<Self> {
+        let st = pts.iter().filter(|p| p.kind == crate::design::Move::Stitch);
+        let b = st.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, p| (b.0.min(p.x), b.1.min(p.y), b.2.max(p.x), b.3.max(p.y)));
+        (b.0 <= b.2).then(|| {
+            let auto_thread = thread.clone();
+            Self { name, thread, visible: true, locked: false, opacity: 1.0, kind: Kind::Stitches, angle: 0.0, geom: Geom::Stitches(Arc::new(pts)), bbox: b, stitches: 0, auto_thread, layer: 0, layer_hidden: false, vector: None, parts: Vec::new(), outline: OnceLock::new(), stitch_cache: None, opts: StitchOpts::default() }
+        })
+    }
+
+    /// Wczytane ściegi: przekształcenie liniowe wokół środka ramki (obrót, skala, lustro).
+    /// x' = m0·x + m1·y, y' = m2·x + m3·y. Inne obiekty: bez zmian (false).
+    pub fn linear_stitches(&mut self, m: [f32; 4]) -> bool {
+        let Geom::Stitches(pts) = &mut self.geom else { return false };
+        let (cx, cy) = ((self.bbox.0 + self.bbox.2) / 2.0, (self.bbox.1 + self.bbox.3) / 2.0);
+        for p in Arc::make_mut(pts).iter_mut() {
+            let (x, y) = (p.x - cx, p.y - cy);
+            (p.x, p.y) = (cx + m[0] * x + m[1] * y, cy + m[2] * x + m[3] * y);
+        }
+        let b = pts.iter().filter(|p| p.kind == crate::design::Move::Stitch)
+            .fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, p| (b.0.min(p.x), b.1.min(p.y), b.2.max(p.x), b.3.max(p.y)));
+        self.bbox = b;
+        self.outline = OnceLock::new();
+        self.stitch_cache = None;
+        true
+    }
+
+    /// Ciągi ściegów (bez skoków) obiektu Geom::Stitches.
+    fn stitch_runs(&self) -> Vec<Vec<(f32, f32)>> {
+        let Geom::Stitches(pts) = &self.geom else { return vec![] };
+        let mut runs: Vec<Vec<(f32, f32)>> = vec![];
+        let mut moving = true;
+        for p in pts.iter() {
+            if p.kind != crate::design::Move::Stitch {
+                moving = true;
+            } else if moving || runs.is_empty() {
+                runs.push(vec![(p.x, p.y)]);
+                moving = false;
+            } else {
+                runs.last_mut().unwrap().push((p.x, p.y));
+            }
+        }
+        runs
     }
 
     /// Obiekt z kształtu wektorowego. Rodzaj ściegu: zamknięty → tatami, linia z szerokością → satyna.
@@ -467,7 +571,10 @@ impl Object {
         if self.lettering() {
             &[Kind::Satin]
         } else if self.vector.as_ref().is_some_and(|v| v.rail.is_some()) {
-            &[Kind::Satin, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross]
+            &[Kind::Satin, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross, Kind::Applique]
+        } else if self.vector.as_ref().is_some_and(|v| v.closed && v.subs.is_empty()) {
+            // Zamknięty kształt: wypełnienia albo szycie po jego ścieżce (ścieg prosty, satyna).
+            &[Kind::Auto, Kind::Tatami, Kind::Contour, Kind::Gradient, Kind::Fur, Kind::Cross, Kind::Applique, Kind::Running, Kind::Satin]
         } else {
             Kind::options(&self.geom)
         }
@@ -477,12 +584,18 @@ impl Object {
     pub fn rebuild(&mut self) -> bool {
         self.outline = OnceLock::new();
         self.stitch_cache = None;
+        // Szerokości satyny muszą odpowiadać punktom (po zmianie liczby punktów: dopełnij ostatnią).
+        if let Some(v) = self.vector.as_mut().filter(|v| !v.widths.is_empty() && v.widths.len() != v.pts.len()) {
+            let last = *v.widths.last().unwrap();
+            v.widths.resize(v.pts.len(), last);
+        }
         let Some(v) = &self.vector else { return true };
         if self.lettering() {
             return self.rebuild_lettering().is_ok();
         }
         self.parts.clear();
-        if v.rail.is_some() || v.closed {
+        let stroked = v.closed && v.subs.is_empty() && matches!(self.kind, Kind::Running | Kind::Satin);
+        if v.rail.is_some() || (v.closed && !stroked) {
             // Obszar: zamknięty kształt albo obrys między szynami (szyna A tam, szyna B z powrotem).
             let mb = if let Some(r) = &v.rail {
                 if r.pts.len() != v.pts.len() {
@@ -503,7 +616,7 @@ impl Object {
                 self.kind = if self.vector.as_ref().unwrap().rail.is_some() { Kind::Satin } else { Kind::Tatami };
             }
         } else {
-            let (pts, widths) = v.dense();
+            let (pts, widths) = v.stroke_line();
             if pts.len() < 2 {
                 return false;
             }
@@ -525,7 +638,7 @@ impl Object {
     /// Linia z szerokością w każdym punkcie (satyna) — z wektora albo stała.
     fn line_profile(&self) -> Option<(Vec<(f32, f32)>, Vec<f32>)> {
         match (&self.vector, &self.geom) {
-            (Some(v), _) if !v.closed => Some(v.dense()),
+            (Some(v), Geom::Line { .. }) => Some(v.stroke_line()),
             (_, Geom::Line { pts, width }) => Some((pts.clone(), vec![*width; pts.len()])),
             _ => None,
         }
@@ -548,6 +661,7 @@ impl Object {
                 m.oy += dy;
             }
             Geom::Line { pts, .. } => pts.iter_mut().for_each(|p| *p = (p.0 + dx, p.1 + dy)),
+            Geom::Stitches(pts) => Arc::make_mut(pts).iter_mut().for_each(|p| (p.x, p.y) = (p.x + dx, p.y + dy)),
         }
         let b = &mut self.bbox;
         *b = (b.0 + dx, b.1 + dy, b.2 + dx, b.3 + dy);
@@ -563,6 +677,7 @@ impl Object {
         match &self.geom {
             Geom::Region(m) => m.get_mm(x, y),
             Geom::Line { pts, width } => pts.windows(2).any(|w| seg_dist(w[0], w[1], (x, y)) < width / 2.0 + 0.8),
+            Geom::Stitches(_) => self.stitch_runs().iter().any(|r| r.windows(2).any(|w| seg_dist(w[0], w[1], (x, y)) < 0.8)),
         }
     }
 }
@@ -589,13 +704,13 @@ fn mask_bbox(m: &Mask) -> Option<(f32, f32, f32, f32)> {
     })
 }
 
-/// Globalne parametry ściegów (preset materiału).
+/// Globalne parametry ściegów (preset materiału). `underlay`: Auto = włączony, None = wyłączony.
 #[derive(Clone, Copy)]
 pub struct StitchParams {
     pub spacing: f32,
     pub stitch_len: f32,
     pub pull_comp: f32,
-    pub underlay: bool,
+    pub underlay: Underlay,
 }
 
 /// Obiekty → ściegi. Kolejne obiekty tej samej nici trafiają do jednego bloku koloru.
@@ -609,12 +724,16 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
         .collect();
     let mut unit = 0;
     let mut next = || { unit += 1; hints.get(unit).copied().flatten() };
-    for obj in objects.iter_mut() {
+    let cover = cover_map(objects);
+    for (idx, obj) in objects.iter_mut().enumerate() {
         obj.stitches = 0;
         if !obj.shown() {
             continue;
         }
+        path.hidden = cover.clone().map(|c| (c, idx as i32));
+        path.marks.push((path.pts.len(), idx as i32));
         // Obiekt złożony (napis czcionką haftu): każda część osobno — własna nić i własna pamięć ściegów.
+        let p = obj.opts.apply(p);
         let n = if obj.parts.is_empty() {
             let th = obj.thread.clone();
             path.next = next();
@@ -632,11 +751,33 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
     design
 }
 
+/// Mapa pokrycia wzoru przez obszary (siatka 0,5 mm, obszary zwężone o 0,25 mm — przejście nie wyjrzy spod brzegu, a cienkie kontury jeszcze się liczą).
+fn cover_map(objects: &[Object]) -> Option<Arc<crate::fill::Cover>> {
+    let regions: Vec<(usize, &Mask)> = objects.iter().enumerate()
+        .filter(|(_, o)| o.shown() && o.parts.is_empty() && o.kind != Kind::Applique)
+        .filter_map(|(i, o)| match &o.geom { Geom::Region(m) => Some((i, m)), _ => None })
+        .collect();
+    if regions.len() < 2 {
+        return None;
+    }
+    let b = objects.iter().filter(|o| o.shown()).fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, o| {
+        (b.0.min(o.bbox.0), b.1.min(o.bbox.1), b.2.max(o.bbox.2), b.3.max(o.bbox.3))
+    });
+    let mut c = crate::fill::Cover::new(b, 0.5);
+    for (i, m) in regions {
+        c.add_mask(m, 0.25, i as i32);
+    }
+    Some(Arc::new(c))
+}
+
 /// Jeden obiekt (albo część napisu) nicią `thread`; zwraca liczbę ściegów.
 fn stitch_unit(obj: &mut Object, thread: &Thread, p: StitchParams, path: &mut PathBuilder, design: &mut Design, current: &mut Option<Thread>) -> usize {
     if current.as_ref() != Some(thread) {
         flush(design, path, current.take());
         *current = Some(thread.clone());
+    }
+    if obj.kind == Kind::Applique {
+        return applique(obj, thread, design, path);
     }
     let before = path.pts.len();
     let key = StitchKey {
@@ -646,12 +787,18 @@ fn stitch_unit(obj: &mut Object, thread: &Thread, p: StitchParams, path: &mut Pa
         width: match obj.geom { Geom::Line { width, .. } => width.to_bits(), _ => 0 },
         params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits()],
         underlay: p.underlay,
+        start: obj.opts.start.map(f32::to_bits),
         next: path.next.map(|(x, y)| (x.to_bits(), y.to_bits())),
+        hidden: path.hidden.as_ref().map_or(0, |(c, i)| c.signature(obj.bbox, *i)),
+        tie_in: path.tie_in,
     };
     match &obj.stitch_cache {
         Some(c) if c.0 == key => {
             path.pts.extend_from_slice(&c.1);
             path.set_pos(c.1.last().map(|q| (q.x, q.y)).or(path.pos()));
+            if !c.1.is_empty() {
+                path.tie_in = c.1.last().is_some_and(|q| q.kind == crate::design::Move::TrimJump);
+            }
         }
         _ => {
             stitch_covered(obj, p, path);
@@ -659,6 +806,38 @@ fn stitch_unit(obj: &mut Object, thread: &Thread, p: StitchParams, path: &mut Pa
         }
     }
     path.pts[before..].iter().filter(|p| p.kind == crate::design::Move::Stitch).count()
+}
+
+/// Szerokość satyny obszywającej brzeg aplikacji (mm), na pół na materiale i na tle.
+pub const APPLIQUE_W: f32 = 3.0;
+
+/// Aplikacja w trzech krokach rozdzielonych zatrzymaniem maszyny (zmiana „koloru” na tę samą nić):
+/// linia położenia materiału, przyszycie (po nim wycina się nadmiar), satyna na brzegu.
+fn applique(obj: &Object, thread: &Thread, design: &mut Design, path: &mut PathBuilder) -> usize {
+    let rings: Vec<Vec<(f32, f32)>> = obj.outline().iter().filter(|r| r.len() >= 3).map(|r| {
+        let mut v: Vec<(f32, f32)> = r.iter().map(|p| (p[0], p[1])).collect();
+        v.push(v[0]);
+        v
+    }).collect();
+    if rings.is_empty() {
+        return 0;
+    }
+    let st = |pts: &[crate::design::Pt]| pts.iter().filter(|p| p.kind == crate::design::Move::Stitch).count();
+    // Ściegi obiektu = nowe bloki + to, co zostało w ścieżce, minus wcześniejsze obiekty tej nici z tej samej ścieżki.
+    let (pre, blocks0) = (st(&path.pts), design.blocks.len());
+    for step in 0..3 {
+        if step > 0 {
+            flush(design, path, Some(thread.clone()));
+        }
+        for r in &rings {
+            match step {
+                0 => running(r, 2.5, path),
+                1 => running(r, 1.5, path),
+                _ => satin(r, APPLIQUE_W, 0.2, Underlay::Light, path),
+            }
+        }
+    }
+    design.blocks[blocks0..].iter().map(|b| st(&b.points)).sum::<usize>() + st(&path.pts) - pre
 }
 
 /// Jak stitch_one; przejścia wewnątrz obrysu obiektu (który je zakryje) idą ściegami zamiast obcięcia.
@@ -676,10 +855,16 @@ fn stitch_one(obj: &Object, p: StitchParams, path: &mut PathBuilder) {
     match (&obj.geom, obj.kind) {
         (Geom::Region(mask), kind) => region(mask, kind, obj.angle, p, path),
         (Geom::Line { pts, width }, Kind::Satin) => match obj.line_profile() {
-            Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, p.underlay, path),
+            Some((lp, w)) if obj.vector.is_some() => satin_var(&lp, &w, p.pull_comp, p.underlay, obj.opts.start, path),
             _ => satin(pts, *width, p.pull_comp, p.underlay, path),
         },
         (Geom::Line { pts, .. }, _) => running(pts, 2.5, path),
+        (Geom::Stitches(_), _) => {
+            for r in obj.stitch_runs() {
+                path.go(r[0].0, r[0].1);
+                r[1..].iter().for_each(|&(x, y)| path.stitch(x, y));
+            }
+        }
     }
 }
 
@@ -707,7 +892,10 @@ const AUTO_SATIN_MAX_W: f32 = 7.0;
 fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathBuilder) {
     let base = FillParams { angle_deg: angle, spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, ..Default::default() };
     let underlay = |m: &Mask, path: &mut PathBuilder| {
-        if p.underlay {
+        if matches!(p.underlay, Underlay::Light | Underlay::Heavy) {
+            edge_run(m, 0.6, path);
+        }
+        if matches!(p.underlay, Underlay::Auto | Underlay::Medium | Underlay::Heavy) {
             let up = FillParams { angle_deg: angle + 90.0, spacing: 2.0, stitch_len: 3.0, hidden: true, ..Default::default() };
             tatami(&m.eroded(0.5), up, path);
         }
@@ -716,13 +904,31 @@ fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathB
         Kind::Auto => {
             for comp in components(mask) {
                 // Satyna tylko dla wąskich i wydłużonych kształtów (litery, linie), nie dla plam.
-                let w = max_half_width(&comp) * 2.0;
-                let area = comp.data.iter().filter(|&&b| b).count() as f32 / (comp.ppm * comp.ppm);
-                if w <= AUTO_SATIN_MAX_W && area >= 3.0 * w * w {
+                let elongated = |m: &Mask| {
+                    let w = max_half_width(m) * 2.0;
+                    let area = m.data.iter().filter(|&&b| b).count() as f32 / (m.ppm * m.ppm);
+                    w <= AUTO_SATIN_MAX_W && area >= 3.0 * w * w
+                };
+                if elongated(&comp) {
                     satin_region(&comp, p.pull_comp, p.underlay, path);
-                } else {
-                    underlay(&comp, path);
-                    tatami(&comp, base, path);
+                    continue;
+                }
+                // Szerokie plamy tatami, odchodzące od nich paski/kontury satyną (na wierzchu).
+                let (mut fill, thin) = split_thick(&comp, AUTO_SATIN_MAX_W);
+                let mut satins = Vec::new();
+                for t in components(&thin) {
+                    if elongated(&t) && max_half_width(&t) * 2.0 >= 0.8 {
+                        satins.push(t);
+                    } else {
+                        paste(&mut fill, &t);
+                    }
+                }
+                for f in components(&fill) {
+                    underlay(&f, path);
+                    tatami(&f, base, path);
+                }
+                for t in &satins {
+                    satin_region(t, p.pull_comp, p.underlay, path);
                 }
             }
         }
@@ -764,8 +970,13 @@ fn flush(design: &mut Design, path: &mut PathBuilder, thread: Option<Thread>) {
     if let (Some(thread), false) = (thread, path.pts.is_empty()) {
         path.finish();
         design.blocks.push(ColorBlock { thread, points: std::mem::take(&mut path.pts) });
+        design.marks.push(std::mem::take(&mut path.marks));
     }
+    // Nowa nić zaczyna od zera, ale wskazówki dla bieżącego obiektu (następny element, mapa pokrycia, numer) zostają.
+    let (next, hidden, last) = (path.next.take(), path.hidden.take(), path.marks.last().map(|m| m.1));
     *path = PathBuilder::default();
+    (path.next, path.hidden) = (next, hidden);
+    path.marks.extend(last.map(|o| (0, o)));
 }
 
 /// Wycina z obszarów części zakryte przez obszary leżące wyżej, zostawiając `overlap` mm zakładki.
@@ -827,7 +1038,7 @@ pub fn flat_shapes(objects: &[Object]) -> Vec<FlatShape> {
         for s in list {
             let rings = s.outline();
             if !rings.is_empty() {
-                out.push(FlatShape { obj, rgb: s.thread.rgb, rings, nonzero: matches!(s.geom, Geom::Line { .. }) });
+                out.push(FlatShape { obj, rgb: s.thread.rgb, rings, nonzero: matches!(s.geom, Geom::Line { .. } | Geom::Stitches(_)) });
             }
         }
     }
@@ -905,7 +1116,10 @@ pub fn carry_edits(new: &mut [Object], old: &[Object]) {
             n.thread = o.thread.clone();
         }
         n.visible = o.visible;
+        n.locked = o.locked;
+        n.opacity = o.opacity;
         n.angle = o.angle;
+        n.opts = o.opts;
         if n.kinds().contains(&o.kind) {
             n.kind = o.kind;
         }
@@ -943,6 +1157,35 @@ mod vector_tests {
     }
 
     #[test]
+    fn closed_shape_switches_to_satin_along_its_path() {
+        use super::{stitch, Geom, Kind, Object, StitchParams};
+        let v = Vector { pts: vec![[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]], widths: vec![], closed: true, smooth: true,
+            handles: vec![[0.0; 4]; 4], types: vec![], rail: None, subs: vec![], text: None, ..Default::default() };
+        let th = crate::threads::polyneon().remove(0);
+        let mut o = Object::from_vector("r".into(), th, v).expect("obiekt");
+        assert_eq!(o.kind, Kind::Tatami);
+        assert!(o.kinds().contains(&Kind::Satin));
+        o.kind = Kind::Satin;
+        o.vector.as_mut().unwrap().widths = vec![3.0; 4];
+        assert!(o.rebuild());
+        assert!(matches!(o.geom, Geom::Line { .. }));
+        let mut objs = vec![o];
+        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: crate::fill::Underlay::Auto });
+        // Satyna idzie po obwodzie: żadnego ściegu w środku prostokąta.
+        let inner = d.blocks[0].points.iter().filter(|p| p.x > 4.0 && p.x < 26.0 && p.y > 4.0 && p.y < 16.0).count();
+        assert_eq!(inner, 0, "ściegi w środku: {inner}");
+        // Każdy narożnik pokryty (szew nie zostawia dziury w rogu startu).
+        for c in [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0)] {
+            assert!(d.blocks[0].points.iter().any(|p| (p.x - c.0).hypot(p.y - c.1) < 1.2), "narożnik {c:?} bez ściegów");
+        }
+        assert!(objs[0].stitches > 100);
+        // Z powrotem na wypełnienie: obszar.
+        objs[0].kind = Kind::Tatami;
+        assert!(objs[0].rebuild());
+        assert!(matches!(objs[0].geom, Geom::Region(_)));
+    }
+
+    #[test]
     fn rail_satin_builds_region_and_stitches_between_rails() {
         use super::{stitch, Object, Rail, StitchParams};
         let v = Vector {
@@ -960,7 +1203,7 @@ mod vector_tests {
         let th = crate::threads::polyneon().remove(0);
         let mut objs = vec![Object::from_vector("s".into(), th, v).expect("obiekt")];
         assert_eq!(objs[0].kind, super::Kind::Satin);
-        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: true });
+        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: crate::fill::Underlay::Auto });
         assert!(objs[0].stitches > 40, "ściegi: {}", objs[0].stitches);
         // Wszystkie ściegi satyny mieszczą się między szynami (z kompensacją).
         let pts = &d.blocks[0].points;
