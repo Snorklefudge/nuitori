@@ -61,7 +61,7 @@ export interface UiSettings {
   zoomToMouse: boolean; invertWheel: boolean; lmbPan: boolean; editAfterDraw: boolean; liveLight?: boolean;
   palette: "owned" | "all"; currency?: string; keymap: Record<string, string[]>; keymapVer?: number;
   launches?: number; supported?: boolean; // okno wsparcia
-  machine?: string; hoop?: number; setupDone?: boolean; // kreator startowy: maszyna (format eksportu), domyślny tamborek
+  machine?: string; hoop?: number; setupDone?: boolean; keyPreset?: string; // kreator startowy: maszyna (format eksportu), domyślny tamborek
 }
 
 export interface Settings {

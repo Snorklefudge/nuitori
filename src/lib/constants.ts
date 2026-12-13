@@ -142,6 +142,33 @@ export const UI_DEFAULTS: Omit<UiSettings, "keymap"> = { zoomToMouse: false, inv
 export const KEY_NAMES = { Comma: ",", Period: ".", NumpadDecimal: "Num .", NumpadAdd: "Num +", NumpadSubtract: "Num −",
   Delete: "Del", Escape: "Esc", Space: t("Spacja"), ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
 export const MOD_CODES = ["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"];
+// Zestawy skrótów: Blender = domyślne klawisze z ACTIONS; pozostałe nadpisują tylko to, co znają ich użytkownicy
+// (narzędzia, zoom, zaznaczanie, duplikat). Reszta zostaje jak w Blenderze.
+export const KEY_PRESETS: { id: string; name: string; keys: Record<string, string[]> }[] = [
+  { id: "blender", name: "Blender", keys: {} },
+  { id: "illustrator", name: "Illustrator / Photoshop", keys: {
+    export_pes: ["Ctrl+E"], prefs: ["Ctrl+K"], fit: ["Ctrl+0"], zoom_in: ["Ctrl+Equal", "NumpadAdd"], zoom_out: ["Ctrl+Minus", "NumpadSubtract"],
+    ratio1: ["Ctrl+1"], tool_cycle: [], tool_pick: ["V"], edit_mode: ["A"], tool_lasso: ["Q"], tool_wand: ["Y"], tool_pipette: ["I"],
+    tool_running: ["Backslash"], tool_satin: ["B"], tool_rails: ["Shift+B"], tool_fill: ["M"], tool_pen: ["P"], tool_text: ["T"],
+    toolbar: [], sidebar: ["Shift+Tab"], snap: ["Ctrl+Shift+Quote"], sel_all: ["Ctrl+A"], sel_invert: ["Ctrl+Shift+I"],
+    grab: ["G"], rotate: ["R"], scale: ["S"], mirror: ["O"], apply_xf: [], clear_loc: [], clear_rot: [], clear_scale: [],
+    pt_all: ["Ctrl+A"], pt_none: ["Ctrl+Shift+A"], handles: ["Shift+C"], extrude: [], pt_delete: ["Delete", "Backspace"], dissolve: [],
+    cyclic: ["Ctrl+J"], duplicate: ["Ctrl+J"], hide: ["Ctrl+3"], hide_others: [], unhide: ["Ctrl+Alt+3"], delete: ["Delete", "Backspace"],
+  } },
+  { id: "inkscape", name: "Inkscape", keys: {
+    export_pes: ["Ctrl+Shift+E"], prefs: ["Ctrl+Shift+P"], fit: ["5"], selected: ["3"], zoom_in: ["Equal", "NumpadAdd"], zoom_out: ["Minus", "NumpadSubtract"],
+    ratio1: ["1"], ratio2: [], ratio4: [], ratio8: [], tool_cycle: [], tool_pick: ["S", "F1"], edit_mode: ["N", "F2"], tool_lasso: [], tool_wand: [],
+    tool_pipette: ["D"], tool_running: ["P"], tool_satin: ["C"], tool_rails: [], tool_fill: ["R"], tool_pen: ["B"], tool_text: ["T"],
+    toolbar: [], sidebar: ["F12"], snap: ["Shift+5"], sel_all: ["Ctrl+A"], sel_invert: ["Shift+1"],
+    grab: ["G"], rotate: [], scale: [], mirror: ["H"], apply_xf: [], clear_loc: [], clear_rot: [], clear_scale: [],
+    pt_all: ["Ctrl+A"], pt_none: [], handles: ["Shift+C"], extrude: [], pt_delete: ["Delete", "Backspace"], dissolve: ["Ctrl+Delete"],
+    cyclic: [], subdivide: ["Insert"], reverse: ["Shift+R"], duplicate: ["Ctrl+D"], hide: [], hide_others: [], unhide: [], delete: ["Delete", "Backspace"],
+  } },
+];
+export const presetKeymap = (id = "blender") => {
+  const over = KEY_PRESETS.find((p) => p.id === id)?.keys ?? {};
+  return Object.fromEntries(ACTIONS.map((a) => [a.id, [...(over[a.id] ?? a.keys)]]));
+};
 export const combo = (e) => MOD_CODES.includes(e.code) ? null
   : [e.ctrlKey && "Ctrl", e.shiftKey && "Shift", e.altKey && "Alt", e.code.replace(/^Key|^Digit/, "")].filter(Boolean).join("+");
 export const pretty = (c) => c.split("+").map((p) => KEY_NAMES[p] ?? p.replace(/^Numpad(\d)$/, "Num $1")).join(" + ");

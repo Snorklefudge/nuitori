@@ -6,7 +6,7 @@
   import Dropdown from "./Dropdown.svelte";
   import Check from "./Check.svelte";
   import Icon from "./Icon.svelte";
-  import { ACTIONS, pretty, MACHINES, HOOPS } from "./constants.ts";
+  import { ACTIONS, pretty, MACHINES, HOOPS, KEY_PRESETS, presetKeymap } from "./constants.ts";
   import type { Settings } from "./types.ts";
   let { saveSettings, openThreads, settings = $bindable(), hoopIdx = $bindable(), capture = $bindable(), showPrefs = $bindable(), status = $bindable() }: {
     saveSettings: () => void; openThreads: () => void; settings: Settings; hoopIdx: number; capture: string | null; showPrefs: boolean; status: string;
@@ -29,7 +29,7 @@
   }
 
   function resetKeys() {
-    settings.ui.keymap = Object.fromEntries(ACTIONS.map((a) => [a.id, [...a.keys]]));
+    settings.ui.keymap = presetKeymap(settings.ui.keyPreset);
     saveSettings();
   }
 </script>
@@ -59,7 +59,11 @@
   <div class="ptitle">{t("Historia")}</div>
   <NumField label={t("Kroki cofania")} bind:value={settings.undo_steps} min={1} max={1000} onchange={saveSettings} />
   <div class="ptitle row-inline">{t("Skróty klawiszowe")} <span class="grow"></span>
-    <button class="flat" onclick={resetKeys}>{t("Przywróć domyślne (Blender)")}</button></div>
+    <button class="flat" onclick={resetKeys}>{t("Przywróć domyślne")}</button></div>
+  <div class="field"><span class="dim">{t("Zestaw skrótów")}</span>
+    <Dropdown value={settings.ui.keyPreset ?? "blender"} options={KEY_PRESETS.map((p) => ({ value: p.id, label: p.name }))}
+      onchange={(id) => { settings.ui.keyPreset = id; resetKeys(); }} /></div>
+  <div class="dim">{t("Zmiana zestawu zastępuje wszystkie skróty. Rzeczy, których dany program nie ma, zostają jak w Blenderze.")}</div>
   <div class="dim">{t("Kliknij skrót, żeby go usunąć. „+” i naciśnij klawisze, żeby dodać (Esc anuluje).")}</div>
   <div class="keys">
     {#each ACTIONS as a}
