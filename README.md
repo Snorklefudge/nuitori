@@ -3,12 +3,16 @@
 Free desktop embroidery editor: turn photos, logos and SVG files into machine embroidery, or draw your own.
 *Nuitori* (縫い取り) is an old Japanese word for embroidery.
 
-![Nuitori editor](docs/screenshots/editor.png)
+![Photo to stitches, then the stitch simulator](docs/screenshots/demo.gif)
 
 **[Download for Windows](https://github.com/Snorklefudge/nuitori/releases/latest)** · free, no account, no subscription · updates itself
 
 > Windows may show “Windows protected your PC” the first time — the installer isn't code-signed yet.
 > Click **More info → Run anyway**.
+
+Sample projects to open right away: [`samples/`](samples) (fox, mushroom, mountain badge).
+
+![Nuitori editor](docs/screenshots/editor.png)
 
 ## What it does
 

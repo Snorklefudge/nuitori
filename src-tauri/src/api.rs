@@ -802,12 +802,13 @@ fn load_project(core: &mut Core, path: PathBuf) -> Res<SourceInfo> {
 /// Zapis projektu .nui. Bez `save_as` nadpisuje ostatnio użyty plik projektu.
 /// Zwraca nazwę pliku albo None, gdy anulowano.
 #[tauri::command]
-pub async fn save_project(state: tauri::State<'_, AppState>, params: Params, ui: serde_json::Value, save_as: bool) -> Res<Option<String>> {
+pub async fn save_project(state: tauri::State<'_, AppState>, params: Params, ui: serde_json::Value, save_as: bool, path: Option<String>) -> Res<Option<String>> {
     let mut core = lock(&state);
     let src = core.source.as_ref().ok_or("brak projektu do zapisania")?;
-    let path = match (&core.project_path, save_as) {
-        (Some(p), false) => p.clone(),
-        _ => match save_dialog(&stem(&core), project::EXT) {
+    // `path` podaje tylko automatyzacja (testy, przykładowe projekty); interfejs pyta oknem.
+    let path = match path.map(PathBuf::from).or_else(|| core.project_path.clone().filter(|_| !save_as)) {
+        Some(p) => p,
+        None => match save_dialog(&stem(&core), project::EXT) {
             Some(p) => p,
             None => return Ok(None),
         },

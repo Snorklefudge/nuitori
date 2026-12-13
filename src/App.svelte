@@ -332,12 +332,12 @@
   }
 
   // Projekt .nui — w kolejce, żeby zapisać stan po wszystkich oczekujących zmianach.
-  function saveProject(saveAs) {
+  function saveProject(saveAs, path?: string) {
     if (!source) return;
     const ui = { hoopIdx, preset, fabric, wandTol };
     enqueue(`project:${Math.random()}`, async () => {
       try {
-        const name = await invoke<string | null>("save_project", { params: snap(), ui, saveAs });
+        const name = await invoke<string | null>("save_project", { params: snap(), ui, saveAs, path });
         if (name) {
           projectFile = name;
           status = t("Zapisano projekt {0}", name);
@@ -1102,6 +1102,8 @@
     const p = PRESETS[i];
     Object.assign(params, { spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, underlay: true, underlay_level: p.underlay });
   }
+
+  (window as any).__nuiSave = (path: string) => saveProject(false, path);
 
   // ---- start ----
   $effect(() => {

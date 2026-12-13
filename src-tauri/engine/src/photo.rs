@@ -343,15 +343,18 @@ pub fn plain_background(img: &RgbaImage, bg: [u8; 3]) -> bool {
     }
     let lab = to_lab(bg);
     let edge = (0..w).step_by(3).flat_map(|x| [(x, 0), (x, h - 1)]).chain((0..h).step_by(3).flat_map(|y| [(0, y), (w - 1, y)]));
-    let (mut n, mut same) = (0usize, 0usize);
+    let (mut n, mut same, mut clear) = (0usize, 0usize, 0usize);
     for (x, y) in edge {
         let p = img.get_pixel(x, y);
         n += 1;
-        if p[3] < 128 || dist2(to_lab([p[0], p[1], p[2]]), lab) < 100.0 {
+        if p[3] < 128 {
+            clear += 1;
+        } else if dist2(to_lab([p[0], p[1], p[2]]), lab) < 100.0 {
             same += 1;
         }
     }
-    same * 10 >= n * 9
+    // Przezroczysty brzeg: tło i tak jest pomijane, a usuwanie po kolorze wycięłoby np. białą sierść.
+    clear * 2 < n && (same + clear) * 10 >= n * 9
 }
 
 pub fn guess_background(img: &RgbaImage) -> [u8; 3] {
