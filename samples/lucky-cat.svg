@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="120mm" viewBox="0 0 200 240">
+  <!-- Maneki-neko, a Nuitori sample. Elements are in sewing order: fills by colour, then outlines
+       (strokes become satin), then the paws in front with their own outlines. -->
+  <!-- 1 white: body + head + ears -->
+  <path d="M45 48 L50 14 L84 36 Q100 31 116 36 L150 14 L155 48 C172 66 172 110 150 126 C175 140 182 190 172 222 Q168 232 155 232 L45 232 Q32 232 28 222 C18 190 25 140 50 126 C28 110 28 66 45 48 Z" fill="#ffffff"/>
+  <!-- 2 red: inner ears, collar -->
+  <path d="M55 26 L59 46 L76 38 Z" fill="#d33a2c"/>
+  <path d="M145 26 L141 46 L124 38 Z" fill="#d33a2c"/>
+  <path d="M50 119 Q100 141 150 119 L152 132 Q100 155 48 132 Z" fill="#d33a2c"/>
+  <!-- 3 pink: nose -->
+  <path d="M94 93 L106 93 L100 100 Z" fill="#f19aa8"/>
+  <!-- 4 gold: bell, koban coin -->
+  <circle cx="100" cy="149" r="12" fill="#e8b33a"/>
+  <ellipse cx="130" cy="194" rx="25" ry="32" fill="#e8b33a"/>
+  <!-- 5 brown: outlines and lines -->
+  <path d="M45 48 L50 14 L84 36 Q100 31 116 36 L150 14 L155 48 C172 66 172 110 150 126 C175 140 182 190 172 222 Q168 232 155 232 L45 232 Q32 232 28 222 C18 190 25 140 50 126 C28 110 28 66 45 48 Z" fill="none" stroke="#5a2e1f" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M50 231 Q52 212 71 212 Q90 212 92 231" fill="none" stroke="#5a2e1f" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M66 84 Q75 75 84 84" fill="none" stroke="#5a2e1f" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M116 84 Q125 75 134 84" fill="none" stroke="#5a2e1f" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M89 103 Q94.5 110 100 102 Q105.5 110 111 103" fill="none" stroke="#5a2e1f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M50 119 Q100 141 150 119 L152 132 Q100 155 48 132 Z" fill="none" stroke="#5a2e1f" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="100" cy="149" r="12" fill="none" stroke="#5a2e1f" stroke-width="3"/>
+  <path d="M100 151 L100 159" fill="none" stroke="#5a2e1f" stroke-width="3" stroke-linecap="round"/>
+  <ellipse cx="130" cy="194" rx="25" ry="32" fill="none" stroke="#5a2e1f" stroke-width="4"/>
+  <path d="M117 191 L143 191 M117 206 L143 206" fill="none" stroke="#5a2e1f" stroke-width="3" stroke-linecap="round"/>
+  <!-- 6 white: paws in front -->
+  <ellipse cx="24" cy="84" rx="18" ry="25" fill="#ffffff"/>
+  <path d="M112 176 C108 164 116 156 127 157 C138 158 146 164 144 174 Q129 184 112 176 Z" fill="#ffffff"/>
+  <!-- 7 brown: paw outlines and toes -->
+  <ellipse cx="24" cy="84" rx="18" ry="25" fill="none" stroke="#5a2e1f" stroke-width="4"/>
+  <path d="M15 66 L17 75 M25 62 L25 72 M34 66 L32 75" fill="none" stroke="#5a2e1f" stroke-width="3" stroke-linecap="round"/>
+  <path d="M112 176 C108 164 116 156 127 157 C138 158 146 164 144 174 Q129 184 112 176 Z" fill="none" stroke="#5a2e1f" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M122 158 L122 165 M132 158 L132 166" fill="none" stroke="#5a2e1f" stroke-width="3" stroke-linecap="round"/>
+</svg>
