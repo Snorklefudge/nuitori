@@ -1,6 +1,6 @@
 // Realistyczny podgląd haftu: każdy ścieg rysowany jako błyszcząca, skręcona nić z cieniem.
 // Ścieg = jeden drawImage gotowego obrazka (sprite) nici w danym kolorze, kierunku i długości.
-// Światło z lewej-góry ekranu; kierunek ściegu decyduje o połysku (jak prawdziwa nić).
+// Światło prosto z góry: jasność nie zależy od kierunku ściegu (inaczej obszary z ukośnymi ściegami wychodziły ciemniejsze).
 
 type Block = { rgb: number[]; runs: number[][]; objs?: number[] };
 
@@ -10,7 +10,7 @@ const TW = 0.52; // grubość nici na wzorze (mm): nić się rozpłaszcza, wierz
 // Ściąganie materiału: uszyty ścieg jest krótszy niż w pliku (plik ma kompensację), przy wkłuciach widać przerwy.
 const PULL = 0.25;
 const LIGHT = (() => {
-  const v = [-0.18, -0.24, 0.95];
+  const v = [0, 0, 1];
   const n = Math.hypot(...v);
   return v.map((c) => c / n);
 })();
@@ -55,7 +55,7 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
       const dy = y - ym;
       // Kształt: nić zwęża się ku wkłuciom (e = odległość od bliższego końca), za końcem — krótki zaokrąglony czubek.
       const e = Math.min(x - x0, x1 - x);
-      const hw = e >= 0 ? r * (0.5 + 0.5 * smooth(0, 1.6 * r, e)) : Math.sqrt(Math.max(0, cap * cap - e * e));
+      const hw = e >= 0 ? r * (0.7 + 0.3 * smooth(0, 0.8 * r, e)) : Math.sqrt(Math.max(0, cap * cap - e * e));
       const sxp = x - sa, syp = y - sn;
       const sd = Math.hypot(sxp - Math.min(x1, Math.max(x0, sxp)), syp - ym);
       const shadow = 0.16 * (1 - smooth(r * 0.8 - 2, r * 0.8 + pad * 0.8, sd));
@@ -71,7 +71,7 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
         const spec = Math.pow(Math.max(0, N[0] * HALF[0] + N[1] * HALF[1] + N[2] * HALF[2]), 30);
         // Skręt nici: ukośne prążki; końce ciemniejsze (nić wchodzi w materiał).
         const ply = 1 + 0.16 * Math.sin((2 * Math.PI * (x - x0 + dy * 1.6)) / twist);
-        const end = 0.6 + 0.4 * smooth(-cap, 1.4 * r, e);
+        const end = 0.8 + 0.2 * smooth(-cap, 0.8 * r, e);
         const k = (0.12 + 1.02 * dif) * ply * end;
         const s = spec * 0.6 * end * ply;
         cr = R * k + s * (0.35 + 0.65 * R);
@@ -102,7 +102,7 @@ export function paintRealistic(
 ) {
   // Rozdzielczość sprite'ów wg powiększenia: nić ma ≥ tyle px, ile na ekranie.
   const want = (TW * k) / 2;
-  const r = want <= 5 ? 5 : want <= 10 ? 10 : want <= 20 ? 20 : 40;
+  const r = want <= 2 ? 2 : want <= 3 ? 3 : want <= 5 ? 5 : want <= 10 ? 10 : want <= 20 ? 20 : 40;
   const sy = TW / (2 * r); // mm na px sprite'a w poprzek
   const [vx0, vy0, vx1, vy1] = view;
   ctx.save();
