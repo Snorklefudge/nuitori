@@ -5,6 +5,7 @@
   // Nawigacja jak w Blenderze: kółko = zoom, środkowy = przesuwanie, Ctrl+środkowy = zoom przeciąganiem.
   // Haft i oryginał mają osobny zoom/przesunięcie (oryginał w pikselach podglądu).
   import Icon from "./Icon.svelte";
+  import { paintRealistic } from "./realistic.ts";
   import { CurveEditor, shapePath } from "./editor.ts";
   import * as C from "./curves.ts";
   import { DRAW } from "./constants.ts";
@@ -17,7 +18,7 @@
 
   let {
     out, // wynik z backendu (blocks, flat, objects…)
-    view, // "stitches" | "colors" | "original"
+    view, // "stitches" | "real" | "colors" | "original"
     hoop, // { name, w, h }
     fabric, // "#rrggbb"
     sourceImage, // data URL oryginału
@@ -306,6 +307,9 @@
   let baseCanvas: HTMLCanvasElement | null = null;
   let baseKey = "";
   let dataVer = 0;
+  // Widok realistyczny przy przesuwaniu / powiększaniu: zwykłe ściegi, realistyczne dopiero po zatrzymaniu (gdy rysowanie jest wolne).
+  let navKey = "", navAt = 0, realSlow = false, realQuick = false;
+  let realTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     void [out, density];
     dataVer++;
@@ -337,6 +341,25 @@
     return [A, B, C, D, b[0][0] - (A * a[0][0] + C * a[0][1]), b[0][1] - (B * a[0][0] + D * a[0][1])];
   }
 
+  let weave: HTMLCanvasElement | null = null;
+  /// Splot płócienny 16 × 16 px (2 nitki w każdą stronę), półprzezroczysty — kolor materiału spod spodu.
+  function weaveTile() {
+    if (weave) return weave;
+    weave = document.createElement("canvas");
+    weave.width = weave.height = 16;
+    const c = weave.getContext("2d")!;
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+      const over = (i + j) % 2 === 0;
+      const g = over ? c.createLinearGradient(j * 8, 0, j * 8 + 8, 0) : c.createLinearGradient(0, i * 8, 0, i * 8 + 8);
+      g.addColorStop(0, "#0000002a");
+      g.addColorStop(0.5, "#ffffff22");
+      g.addColorStop(1, "#0000002a");
+      c.fillStyle = g;
+      c.fillRect(j * 8, i * 8, 8, 8);
+    }
+    return weave;
+  }
+
   function paintBase(ctx: CanvasRenderingContext2D, dpr: number, tx: number, ty: number, hx: number, hy: number, hw: number, hh: number) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
@@ -350,6 +373,13 @@
     ctx.roundRect(hx, hy, hw, hh, 10 * scale);
     ctx.fill();
     ctx.restore();
+    if (view === "real" && scale > 6) {
+      // Splot materiału: kafelek 1 × 1 mm.
+      const pat = ctx.createPattern(weaveTile(), "repeat")!;
+      pat.setTransform(new DOMMatrix().translate(tx, ty).scale(scale / 16));
+      ctx.fillStyle = pat;
+      ctx.fill();
+    }
     ctx.save();
     ctx.clip();
     const light = parseInt(fabric.slice(1, 3), 16) + parseInt(fabric.slice(3, 5), 16) + parseInt(fabric.slice(5, 7), 16) > 380;
@@ -410,7 +440,12 @@
         ctx.lineWidth = 0.16;
         ctx.stroke(path);
       };
-      if (sim == null) {
+      if (sim == null && view === "real" && !realQuick) {
+        const t0 = performance.now();
+        paintRealistic(ctx, out?.blocks ?? [], dpr * scale, dpr * tx, dpr * ty,
+          [-tx / scale, -ty / scale, (w - tx) / scale, (h - ty) / scale], (o) => hidden.includes(o), opacityOf);
+        realSlow = performance.now() - t0 > 30;
+      } else if (sim == null) {
         for (const p of paths) for (const s of p.parts) {
           if (hidden.includes(s.obj)) continue;
           ctx.globalAlpha = opacityOf(s.obj);
@@ -546,7 +581,17 @@
     const live = !!mv && !nav.liveLight && sim == null;
     hidden = live ? mv!.idx : [];
     hiddenRefs = live && gxf ? gxf.refs : [];
-    const key = [sim, hidden.join(":"), hiddenRefs.join(":"), cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer, !!srcImg, refs.map((r) => `${r.id},${r.x},${r.y},${r.w},${r.rot},${r.opacity},${r.top}`).join("|")].join();
+    const nk = [scale, center.x, center.y, cw, ch].join();
+    if (nk !== navKey) {
+      navKey = nk;
+      navAt = performance.now();
+    }
+    realQuick = view === "real" && realSlow && performance.now() - navAt < 220;
+    if (realQuick) {
+      clearTimeout(realTimer);
+      realTimer = setTimeout(draw, 240);
+    }
+    const key = [realQuick, sim, hidden.join(":"), hiddenRefs.join(":"), cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer, !!srcImg, refs.map((r) => `${r.id},${r.x},${r.y},${r.w},${r.rot},${r.opacity},${r.top}`).join("|")].join();
     if (key !== baseKey || !baseCanvas) {
       baseKey = key;
       baseCanvas ??= document.createElement("canvas");
@@ -1509,7 +1554,7 @@
     class:editing={edOn && (editMode || !!edInfo)} class:texting={!isOrig && tool === "text"}
     class:panning={drag?.mode === "pan" && drag.moved}></canvas>
   <div class="overlay" style:left="{12 + toolbarW}px">
-    <div class="ovtitle">{view === "stitches" ? t("Haft") : view === "colors" ? t("Kolory") : t("Oryginał")}</div>
+    <div class="ovtitle">{view === "stitches" ? t("Haft") : view === "real" ? t("Realistyczny") : view === "colors" ? t("Kolory") : t("Oryginał")}</div>
     {#if view !== "original"}
       <div class="dim">{hoop.name}</div>
       {#if out?.stitches}

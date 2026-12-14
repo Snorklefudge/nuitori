@@ -253,7 +253,7 @@ const EN = {
   "Przywróć wymazane piksele w zaznaczeniu": "Restore erased pixels in the selection", "Przywróć zaznaczone": "Restore selected",
   "Odwróć": "Invert", "Wyczyść zaznaczenie": "Clear selection", " pkt": " pts",
   // widok
-  Haft: "Stitches", Kolory: "Colors", Oryginał: "Original", Obok: "Split", Materiał: "Fabric", Dopasuj: "Frame",
+  Haft: "Stitches", Realistyczny: "Realistic", Kolory: "Colors", Oryginał: "Original", Obok: "Split", Materiał: "Fabric", Dopasuj: "Frame",
   // warstwy
   Warstwy: "Layers", "· góra = szyte na końcu": "· top = sewn last", "Pokaż / ukryj warstwę": "Show / hide layer", "Przenieś do warstwy": "Move to layer", "Mniej zmian nici": "Fewer thread changes",
   "Co się działo, co poszło nie tak, czego się spodziewać? Jeśli możesz, dołącz plik .nui albo zrzut ekranu na GitHubie.": "What were you doing, what happened, what did you expect? If you can, attach the .nui file or a screenshot on GitHub.",

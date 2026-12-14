@@ -998,7 +998,7 @@
 
   // ---- skróty ----
   const target = () => (split && hoverOrig && vpOrig ? vpOrig : vp);
-  const VIEWS = $derived(source?.image && !source.blank ? ["stitches", "colors", "original"] : ["stitches", "colors"]);
+  const VIEWS = $derived(source?.image && !source.blank ? ["stitches", "real", "colors", "original"] : ["stitches", "real", "colors"]);
   const TOOLS = ["pick", "wand", "lasso", "eraser"];
 
   function run(id) {
@@ -1278,7 +1278,7 @@
         </div>
         <input type="color" class="color" bind:value={fabric} title={t("Materiał")} />
         <div class="seg vmodes">
-          {#each [["stitches", "v_stitch", t("Haft")], ["colors", "v_solid", t("Kolory")], ...(source?.image && !source.blank ? [["original", "v_image", t("Oryginał")]] : [])] as [v, ic, l]}
+          {#each [["stitches", "v_stitch", t("Haft")], ["real", "v_real", t("Realistyczny")], ["colors", "v_solid", t("Kolory")], ...(source?.image && !source.blank ? [["original", "v_image", t("Oryginał")]] : [])] as [v, ic, l]}
             <button class:on={view === v} onclick={() => (view = v)} title="{l} · Ctrl+Tab"><Icon name={ic} size={16} /></button>
           {/each}
         </div>
