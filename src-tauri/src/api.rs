@@ -1715,17 +1715,56 @@ pub async fn stitches_to_ref(state: tauri::State<'_, AppState>, params: Params, 
     Ok((out, id))
 }
 
+/// Kształty odtworzone z wczytanych ściegów: kąt wypełnienia = przeważający kierunek oryginalnych ściegów
+/// tej samej nici wewnątrz kształtu (średnia osiowa ważona długością; ściegi < 1 mm pomijane).
+fn stitch_angles(baked: &mut [Object], all: &[Object]) {
+    let segs: Vec<([u8; 3], f32, f32, f32, f32)> = all
+        .iter()
+        .filter(|o| !o.visible && matches!(o.geom, Geom::Stitches(_)))
+        .flat_map(|o| {
+            let rgb = o.thread.rgb;
+            o.stitch_runs().into_iter().flat_map(move |r| {
+                r.windows(2)
+                    .filter_map(|w| {
+                        let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+                        let l = dx.hypot(dy);
+                        let a = 2.0 * dy.atan2(dx);
+                        (l >= 1.0).then(|| (rgb, (w[0].0 + w[1].0) / 2.0, (w[0].1 + w[1].1) / 2.0, l * a.cos(), l * a.sin()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    for o in baked.iter_mut().filter(|o| matches!(o.geom, Geom::Region(_)) && o.kind != Kind::Satin) {
+        let b = o.bbox;
+        let (mut c, mut s, mut n) = (0f32, 0f32, 0f32);
+        for &(rgb, x, y, sc, ss) in &segs {
+            if rgb == o.thread.rgb && x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3 && o.hit(x, y) {
+                (c, s, n) = (c + sc, s + ss, n + sc.hypot(ss));
+            }
+        }
+        // Wyraźny kierunek (nie satyna w różne strony ani mieszanina).
+        if n > 0.0 && c.hypot(s) > 0.5 * n {
+            o.angle = (0.5 * s.atan2(c).to_degrees()).rem_euclid(180.0);
+        }
+    }
+}
+
 /// Koniec śledzenia: `apply` = wynik do nowej warstwy haftu (obraz-podkład zostaje ukryty), inaczej porzucony.
 #[tauri::command]
 pub async fn end_trace(state: tauri::State<'_, AppState>, params: Params, id: u32, apply: bool) -> Res<AddResult> {
     let mut core = lock(&state);
     core.tracing = false;
-    core.trace_threads = None;
+    let from_stitches = core.trace_threads.take().is_some();
     let (mut index, mut layer) = (None, 0);
     if apply {
         let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).flat_map(stitch_engine::shapes::bake_all).collect();
         if baked.is_empty() {
             return Err("nothing to convert — no visible objects from the image".into());
+        }
+        let mut baked = baked;
+        if from_stitches {
+            stitch_angles(&mut baked, &core.objects);
         }
         layer = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
         let name = core.refs.iter().find(|r| r.id == id).map_or("Image".into(), |r| r.name.rsplit_once('.').map_or(r.name.clone(), |(s, _)| s.to_string()));
