@@ -6,7 +6,7 @@ type Block = { rgb: number[]; runs: number[][]; objs?: number[] };
 
 const ANG = 12; // kierunki co 15° (0..180°, nić jest symetryczna)
 const SEG = [0, 0.5, 1, 2, 4, 8, 16, 32, 64]; // długość odcinka sprite'a w promieniach nici
-const TW = 0.52; // grubość nici na wzorze (mm): nić się rozpłaszcza, wierzchnia warstwa kryje spód
+const TW = 0.5; // grubość nici na wzorze (mm): nić się rozpłaszcza, wierzchnia warstwa kryje spód
 // Ściąganie materiału: uszyty ścieg jest krótszy niż w pliku (plik ma kompensację), przy wkłuciach widać przerwy.
 const PULL = 0.25;
 const LIGHT = (() => {
@@ -48,31 +48,31 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
   const sa = so[0] * d[0] + so[1] * d[1], sn = so[0] * n[0] + so[1] * n[1];
   const x0 = (W - seg) / 2, x1 = x0 + seg, ym = H / 2;
   const [R, G, B] = rgb.map((v) => v / 255);
-  const twist = r * 0.9, cap = r * 0.6;
+  const twist = r * 2.6, cap = r * 0.6;
   for (let py = 0; py < H; py++) {
     for (let px = 0; px < W; px++) {
       const x = px + 0.5, y = py + 0.5;
       const dy = y - ym;
       // Kształt: nić zwęża się ku wkłuciom (e = odległość od bliższego końca), za końcem — krótki zaokrąglony czubek.
       const e = Math.min(x - x0, x1 - x);
-      const hw = e >= 0 ? r * (0.7 + 0.3 * smooth(0, 0.8 * r, e)) : Math.sqrt(Math.max(0, cap * cap - e * e));
+      const hw = e >= 0 ? r * (0.45 + 0.55 * smooth(0, 1.8 * r, e)) : Math.sqrt(Math.max(0, cap * cap - e * e));
       const sxp = x - sa, syp = y - sn;
       const sd = Math.hypot(sxp - Math.min(x1, Math.max(x0, sxp)), syp - ym);
-      const shadow = 0.16 * (1 - smooth(r * 0.8 - 2, r * 0.8 + pad * 0.8, sd));
+      const shadow = 0.12 * (1 - smooth(r * 0.8 - 2, r * 0.8 + pad * 0.8, sd));
       const a = hw > 0 ? Math.min(1, Math.max(0, hw - Math.abs(dy) + 0.5)) : 0;
       let cr = 0, cg = 0, cb = 0;
       if (a > 0) {
         // Normalna spłaszczonego walca (nić rozkłada się na materiale), z układu nici do ekranu.
-        const ln = Math.max(-1, Math.min(1, dy / hw)) * 0.97;
+        const ln = Math.max(-1, Math.min(1, dy / hw)) * 0.995;
         const la = e < 0 ? Math.sign(x - x0 - (x1 - x0) / 2) * (-e / cap) * 0.85 : 0;
         const nz = Math.sqrt(Math.max(0, 1 - la * la - ln * ln));
         const N = [la * d[0] + ln * n[0], la * d[1] + ln * n[1], nz];
         const dif = Math.max(0, N[0] * LIGHT[0] + N[1] * LIGHT[1] + N[2] * LIGHT[2]);
-        const spec = Math.pow(Math.max(0, N[0] * HALF[0] + N[1] * HALF[1] + N[2] * HALF[2]), 30);
+        const spec = Math.pow(Math.max(0, N[0] * HALF[0] + N[1] * HALF[1] + N[2] * HALF[2]), 18);
         // Skręt nici: ukośne prążki; końce ciemniejsze (nić wchodzi w materiał).
-        const ply = 1 + 0.16 * Math.sin((2 * Math.PI * (x - x0 + dy * 1.6)) / twist);
-        const end = 0.8 + 0.2 * smooth(-cap, 0.8 * r, e);
-        const k = (0.12 + 1.02 * dif) * ply * end;
+        const ply = 0.75 + 0.4 * Math.pow(0.5 + 0.5 * Math.sin((2 * Math.PI * (x - x0 + dy * 1.3)) / twist), 0.7);
+        const end = 0.62 + 0.38 * smooth(-cap, 1.8 * r, e);
+        const k = (0.14 + 1.45 * dif * dif) * ply * end;
         const s = spec * 0.6 * end * ply;
         cr = R * k + s * (0.35 + 0.65 * R);
         cg = G * k + s * (0.35 + 0.65 * G);
@@ -94,8 +94,12 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
   return c;
 }
 
+let off: HTMLCanvasElement | null = null;
+
 /// Rysuje ściegi na ctx (piksele urządzenia). k = px urządzenia na mm, (ox, oy) = położenie (0, 0) mm w px urządzenia.
 /// view = widoczny prostokąt w mm (reszta pomijana).
+/// Każdy obiekt (kolejne przebiegi jednego obiektu w bloku koloru) rysowany osobno i nakładany z cieniem:
+/// kształt leży na tym, co pod nim, jak prawdziwy haft. Pod nićmi ciemny podkład w kolorze nici = rowki między rzędami.
 export function paintRealistic(
   ctx: CanvasRenderingContext2D, blocks: Block[], k: number, ox: number, oy: number,
   view: [number, number, number, number], skip: (obj: number) => boolean, alpha: (obj: number) => number,
@@ -105,17 +109,40 @@ export function paintRealistic(
   const r = want <= 2 ? 2 : want <= 3 ? 3 : want <= 5 ? 5 : want <= 10 ? 10 : want <= 20 ? 20 : 40;
   const sy = TW / (2 * r); // mm na px sprite'a w poprzek
   const [vx0, vy0, vx1, vy1] = view;
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "medium";
-  for (const b of blocks) {
-    b.runs.forEach((run, ri) => {
-      const o = b.objs?.[ri] ?? -1;
-      if (skip(o)) return;
-      ctx.globalAlpha = alpha(o);
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  off ??= document.createElement("canvas");
+  if (off.width !== W || off.height !== H) (off.width = W), (off.height = H);
+  const c = off.getContext("2d")!;
+  c.imageSmoothingEnabled = true;
+  c.imageSmoothingQuality = "medium";
+  const inView = (ax: number, ay: number, bx: number, by: number) =>
+    !(Math.max(ax, bx) < vx0 || Math.min(ax, bx) > vx1 || Math.max(ay, by) < vy0 || Math.min(ay, by) > vy1);
+  const group = (b: Block, runs: number[][], o: number) => {
+    let any = false;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, W, H);
+    // Podkład: ciemniejsza ta sama nić, widoczna w rowkach i przy wkłuciach.
+    c.beginPath();
+    for (const run of runs)
       for (let i = 2; i + 1 < run.length; i += 2) {
-        let ax = run[i - 2], ay = run[i - 1], bx = run[i], by = run[i + 1];
-        if (Math.max(ax, bx) < vx0 || Math.min(ax, bx) > vx1 || Math.max(ay, by) < vy0 || Math.min(ay, by) > vy1) continue;
+        const ax = run[i - 2], ay = run[i - 1], bx = run[i], by = run[i + 1];
+        if (!inView(ax, ay, bx, by)) continue;
+        any = true;
+        // Skrócony jak nić (ściąganie), żeby nie wystawał poza brzeg kształtu.
+        const l = Math.hypot(bx - ax, by - ay), f = l > 1e-4 ? Math.min(PULL, l * 0.2) / 2 / l : 0;
+        const ex = (bx - ax) * f, ey = (by - ay) * f;
+        c.moveTo(ox + k * (ax + ex), oy + k * (ay + ey));
+        c.lineTo(ox + k * (bx - ex), oy + k * (by - ey));
+      }
+    if (!any) return;
+    c.lineWidth = TW * 0.8 * k;
+    c.lineCap = "butt";
+    c.strokeStyle = `rgb(${b.rgb.map((v) => Math.round(v * 0.38)).join(",")})`;
+    c.stroke();
+    for (const run of runs)
+      for (let i = 2; i + 1 < run.length; i += 2) {
+        const ax = run[i - 2], ay = run[i - 1], bx = run[i], by = run[i + 1];
+        if (!inView(ax, ay, bx, by)) continue;
         let dx = bx - ax, dy = by - ay;
         const len0 = Math.hypot(dx, dy);
         const len = len0 - Math.min(PULL, len0 * 0.2);
@@ -136,10 +163,29 @@ export function paintRealistic(
         const nx = -dy, ny = dx;
         const mx = (ax + bx) / 2 - dx * (sp.width / 2) * sx - nx * (sp.height / 2) * sy;
         const my = (ay + by) / 2 - dy * (sp.width / 2) * sx - ny * (sp.height / 2) * sy;
-        ctx.setTransform(k * dx * sx, k * dy * sx, k * nx * sy, k * ny * sy, ox + k * mx, oy + k * my);
-        ctx.drawImage(sp, 0, 0);
+        c.setTransform(k * dx * sx, k * dy * sx, k * nx * sy, k * ny * sy, ox + k * mx, oy + k * my);
+        c.drawImage(sp, 0, 0);
       }
+    // Obiekt na tym, co pod nim: cień przesunięty w dół-prawo, rozmyty.
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = alpha(o);
+    ctx.shadowColor = "rgba(0,0,0,0.5)";
+    ctx.shadowBlur = Math.max(1, 0.35 * k);
+    ctx.shadowOffsetX = 0.1 * k;
+    ctx.shadowOffsetY = 0.16 * k;
+    ctx.drawImage(off!, 0, 0);
+    ctx.restore();
+  };
+  for (const b of blocks) {
+    let cur = NaN, runs: number[][] = [];
+    b.runs.forEach((run, ri) => {
+      const o = b.objs?.[ri] ?? -1;
+      if (skip(o)) return;
+      if (o !== cur && runs.length) group(b, runs, cur), (runs = []);
+      cur = o;
+      runs.push(run);
     });
+    if (runs.length) group(b, runs, cur);
   }
-  ctx.restore();
 }
