@@ -619,7 +619,7 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, 
     let path = match path {
         Some(p) => PathBuf::from(p),
         None => match rfd::FileDialog::new()
-            .add_filter("Projekty, obrazy i SVG", &[project::EXT, "sfg", "haft", "png", "jpg", "jpeg", "bmp", "webp", "svg", "pes", "dst"])
+            .add_filter("Projekty, obrazy i SVG", &[project::EXT, "sfg", "haft", "png", "jpg", "jpeg", "bmp", "webp", "svg", "pes", "dst", "jef", "exp"])
             .pick_file()
         {
             Some(p) => p,
@@ -678,7 +678,7 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, 
 }
 
 fn is_machine(path: &std::path::Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["pes", "dst"].contains(&e.to_ascii_lowercase().as_str()))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["pes", "dst", "jef", "exp"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Nowa warstwa z plikiem maszyny: jeden obiekt „Ściegi” na blok koloru.

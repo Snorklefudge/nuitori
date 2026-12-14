@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn pes_and_dst_read_back() {
         let d = sample();
-        for (ext, bytes) in [("pes", crate::pes::write_pes(&d, "T")), ("dst", write_dst(&d, "T"))] {
+        for (ext, bytes) in [("pes", crate::pes::write_pes(&d, "T")), ("dst", write_dst(&d, "T")), ("jef", write_jef(&d)), ("exp", write_exp(&d))] {
             let back = read_machine(&bytes, ext).unwrap();
             assert_eq!(back.blocks.len(), 2, "{ext}");
             let st = |d: &Design| d.blocks.iter().map(|b| b.points.iter().filter(|p| p.kind == Move::Stitch).count()).collect::<Vec<_>>();
@@ -541,11 +541,90 @@ pub fn read_pes(data: &[u8]) -> Result<Design, String> {
     r.finish()
 }
 
-/// Odczyt pliku maszyny wg rozszerzenia (pes, dst).
+/// Para bajtów ruchu EXP/JEF: x, y ze znakiem; y w pliku rośnie w górę.
+fn xy(b: &[u8]) -> (i32, i32) {
+    (b[0] as i8 as i32, -(b[1] as i8 as i32))
+}
+
+/// EXP (Melco / Bernina): same ruchy, bez kolorów — kolory jak w DST.
+pub fn read_exp(data: &[u8]) -> Result<Design, String> {
+    let mut r = Reader::new(vec![]);
+    let mut i = 0;
+    while let Some(b) = data.get(i..i + 2) {
+        i += 2;
+        if b[0] != 0x80 {
+            let (dx, dy) = xy(b);
+            r.stitch(dx, dy);
+            continue;
+        }
+        let Some(m) = data.get(i..i + 2) else { break };
+        i += 2;
+        let (dx, dy) = xy(m);
+        match b[1] {
+            0x80 => r.jump(0, 0, true),
+            0x02 => r.stitch(dx, dy),
+            0x04 => r.jump(dx, dy, false),
+            0x01 => {
+                r.color();
+                if (dx, dy) != (0, 0) {
+                    r.jump(dx, dy, false);
+                }
+            }
+            _ => {}
+        }
+    }
+    r.finish()
+}
+
+/// JEF (Janome): kolory z palety Janome (indeksy 1..=78 w nagłówku), skok = obcięcie.
+pub fn read_jef(data: &[u8]) -> Result<Design, String> {
+    let int = |i: usize| -> Result<i32, String> {
+        Ok(i32::from_le_bytes(data.get(i..i + 4).ok_or("JEF file too short")?.try_into().unwrap()))
+    };
+    let start = int(0)? as usize;
+    let count = int(24)?.clamp(0, 256) as usize;
+    let colors = (0..count)
+        .map(|k| {
+            let c = JEF_PALETTE[(int(0x74 + 4 * k)?.clamp(1, 78) - 1) as usize];
+            let rgb = [(c >> 16) as u8, (c >> 8) as u8, c as u8];
+            let all = polyneon();
+            Ok(all[nearest(rgb, all.iter().map(|t| t.rgb))].clone())
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let mut r = Reader::new(colors);
+    let mut i = start;
+    while let Some(b) = data.get(i..i + 2) {
+        i += 2;
+        if b[0] != 0x80 {
+            let (dx, dy) = xy(b);
+            r.stitch(dx, dy);
+            continue;
+        }
+        if b[1] == 0x10 {
+            break;
+        }
+        let Some(m) = data.get(i..i + 2) else { break };
+        i += 2;
+        let (dx, dy) = xy(m);
+        match b[1] {
+            0x01 => {
+                r.color();
+                r.jump(dx, dy, false);
+            }
+            0x02 => r.jump(dx, dy, true),
+            _ => {}
+        }
+    }
+    r.finish()
+}
+
+/// Odczyt pliku maszyny wg rozszerzenia (pes, dst, jef, exp).
 pub fn read_machine(data: &[u8], ext: &str) -> Result<Design, String> {
     match ext.to_ascii_lowercase().as_str() {
         "pes" => read_pes(data),
         "dst" => read_dst(data),
+        "jef" => read_jef(data),
+        "exp" => read_exp(data),
         e => Err(format!("cannot read .{e} files")),
     }
 }

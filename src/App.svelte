@@ -256,7 +256,7 @@
       }
       return;
     }
-    if (imp && source && path && /\.(pes|dst)$/i.test(path)) {
+    if (imp && source && path && /\.(pes|dst|jef|exp)$/i.test(path)) {
       // Plik maszyny upuszczony na otwarty projekt: nowa warstwa ze ściegami.
       try {
         out = await invoke<Output>("import_stitches", { params: snap(), path });
