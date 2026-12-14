@@ -765,6 +765,10 @@
             line(pts, false);
             verts.push(...cv.pts);
           }
+        } else if (o.kind === "stitches") {
+          // Ściegi z pliku: tysiące drobnych obrysów zakryłyby wzór, więc tylko ramka.
+          const [x0, y0, x1, y1] = o.bbox;
+          line([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true);
         } else for (const f of out.flat) if (f.obj === i) for (const r of f.rings) line(r as Pt[], true);
       });
       for (const p of verts) {
