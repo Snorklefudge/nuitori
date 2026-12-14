@@ -6,6 +6,9 @@ try {
   await sleep(4000);
   await p.eval(`document.querySelectorAll(".vmodes button")[1].click()`);
   await sleep(1500);
+  for (let i = 0; i < 3; i++) await p.eval(`(() => { const c = document.querySelector("canvas"); const r = c.getBoundingClientRect();
+    c.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: r.x + r.width / 2, clientY: r.y + r.height * 0.45, bubbles: true })); })()`);
+  await sleep(1500);
   await p.shot(join(OUT, "real-fit.png"));
   // czas pełnego przerysowania (zmiana powiększenia = nowa warstwa bazowa)
   const ms = await p.eval(`(async () => { const c = document.querySelector("canvas"); const r = c.getBoundingClientRect();

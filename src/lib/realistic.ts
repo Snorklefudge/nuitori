@@ -8,7 +8,7 @@ const ANG = 12; // kierunki co 15° (0..180°, nić jest symetryczna)
 const SEG = [0, 0.5, 1, 2, 4, 8, 16, 32, 64]; // długość odcinka sprite'a w promieniach nici
 const TW = 0.44; // grubość nici na wzorze (mm): wypełnienia 0,4 mm się domykają
 const LIGHT = (() => {
-  const v = [-0.45, -0.6, 0.66];
+  const v = [-0.3, -0.4, 0.87];
   const n = Math.hypot(...v);
   return v.map((c) => c / n);
 })();
@@ -42,7 +42,7 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
   const th = (ai * Math.PI) / ANG;
   const d = [Math.cos(th), Math.sin(th)], n = [-d[1], d[0]];
   // Cień: odsunięty od światła (w układzie ekranu), przeliczony na oś nici.
-  const so = [-LIGHT[0] * r * 0.5, -LIGHT[1] * r * 0.5];
+  const so = [-LIGHT[0] * r * 0.3, -LIGHT[1] * r * 0.3];
   const sa = so[0] * d[0] + so[1] * d[1], sn = so[0] * n[0] + so[1] * n[1];
   const x0 = (W - seg) / 2, x1 = x0 + seg, ym = H / 2;
   const [R, G, B] = rgb.map((v) => v / 255);
@@ -56,25 +56,25 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
       const hw = e >= 0 ? r * (0.6 + 0.4 * smooth(0, 1.4 * r, e)) : Math.sqrt(Math.max(0, cap * cap - e * e));
       const sxp = x - sa, syp = y - sn;
       const sd = Math.hypot(sxp - Math.min(x1, Math.max(x0, sxp)), syp - ym);
-      const shadow = 0.5 * (1 - smooth(r * 0.8 - 2, r * 0.8 + pad * 0.8, sd));
+      const shadow = 0.28 * (1 - smooth(r * 0.8 - 2, r * 0.8 + pad * 0.8, sd));
       const a = hw > 0 ? Math.min(1, Math.max(0, hw - Math.abs(dy) + 0.5)) : 0;
       let cr = 0, cg = 0, cb = 0;
       if (a > 0) {
         // Normalna spłaszczonego walca (nić rozkłada się na materiale), z układu nici do ekranu.
-        const ln = Math.max(-1, Math.min(1, dy / hw)) * 0.8;
-        const la = e < 0 ? Math.sign(x - x0 - (x1 - x0) / 2) * (-e / cap) * 0.8 : 0;
+        const ln = Math.max(-1, Math.min(1, dy / hw)) * 0.92;
+        const la = e < 0 ? Math.sign(x - x0 - (x1 - x0) / 2) * (-e / cap) * 0.85 : 0;
         const nz = Math.sqrt(Math.max(0, 1 - la * la - ln * ln));
         const N = [la * d[0] + ln * n[0], la * d[1] + ln * n[1], nz];
         const dif = Math.max(0, N[0] * LIGHT[0] + N[1] * LIGHT[1] + N[2] * LIGHT[2]);
-        const spec = Math.pow(Math.max(0, N[0] * HALF[0] + N[1] * HALF[1] + N[2] * HALF[2]), 12);
+        const spec = Math.pow(Math.max(0, N[0] * HALF[0] + N[1] * HALF[1] + N[2] * HALF[2]), 30);
         // Skręt nici: ukośne prążki; końce ciemniejsze (nić wchodzi w materiał).
-        const ply = 1 + 0.2 * Math.sin((2 * Math.PI * (x - x0 + dy * 1.6)) / twist);
-        const end = 0.55 + 0.45 * smooth(-cap, 1.2 * r, e);
-        const k = (0.32 + 0.75 * dif) * ply * end;
-        const s = spec * 0.45 * end * (0.8 + 0.2 * ply);
-        cr = R * k + s * (0.45 + 0.55 * R);
-        cg = G * k + s * (0.45 + 0.55 * G);
-        cb = B * k + s * (0.45 + 0.55 * B);
+        const ply = 1 + 0.16 * Math.sin((2 * Math.PI * (x - x0 + dy * 1.6)) / twist);
+        const end = 0.72 + 0.28 * smooth(-cap, 1.2 * r, e);
+        const k = (0.22 + 0.95 * dif) * ply * end;
+        const s = spec * 0.5 * end * ply;
+        cr = R * k + s * (0.35 + 0.65 * R);
+        cg = G * k + s * (0.35 + 0.65 * G);
+        cb = B * k + s * (0.35 + 0.65 * B);
       }
       // Nić na cieniu.
       const al = a + shadow * (1 - a);
