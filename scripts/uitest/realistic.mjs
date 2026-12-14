@@ -4,7 +4,7 @@ import { launch, sleep, OUT } from "./cdp.mjs";
 const p = await launch(process.argv[2]);
 try {
   await sleep(4000);
-  await p.eval(`document.querySelectorAll(".vmodes button")[1].click()`);
+  await p.eval(`document.querySelectorAll(".vmodes button")[1].click(); const w = document.querySelector(".vmodes + .seg button"); if (w.classList.contains("on")) w.click();`);
   await sleep(1500);
   for (let i = 0; i < 3; i++) await p.eval(`(() => { const c = document.querySelector("canvas"); const r = c.getBoundingClientRect();
     c.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, clientX: r.x + r.width / 2, clientY: r.y + r.height * 0.45, bubbles: true })); })()`);

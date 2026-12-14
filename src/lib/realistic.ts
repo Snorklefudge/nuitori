@@ -6,9 +6,11 @@ type Block = { rgb: number[]; runs: number[][]; objs?: number[] };
 
 const ANG = 12; // kierunki co 15° (0..180°, nić jest symetryczna)
 const SEG = [0, 0.5, 1, 2, 4, 8, 16, 32, 64]; // długość odcinka sprite'a w promieniach nici
-const TW = 0.44; // grubość nici na wzorze (mm): wypełnienia 0,4 mm się domykają
+const TW = 0.52; // grubość nici na wzorze (mm): nić się rozpłaszcza, wierzchnia warstwa kryje spód
+// Ściąganie materiału: uszyty ścieg jest krótszy niż w pliku (plik ma kompensację), przy wkłuciach widać przerwy.
+const PULL = 0.25;
 const LIGHT = (() => {
-  const v = [-0.3, -0.4, 0.87];
+  const v = [-0.18, -0.24, 0.95];
   const n = Math.hypot(...v);
   return v.map((c) => c / n);
 })();
@@ -53,15 +55,15 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
       const dy = y - ym;
       // Kształt: nić zwęża się ku wkłuciom (e = odległość od bliższego końca), za końcem — krótki zaokrąglony czubek.
       const e = Math.min(x - x0, x1 - x);
-      const hw = e >= 0 ? r * (0.6 + 0.4 * smooth(0, 1.4 * r, e)) : Math.sqrt(Math.max(0, cap * cap - e * e));
+      const hw = e >= 0 ? r * (0.5 + 0.5 * smooth(0, 1.6 * r, e)) : Math.sqrt(Math.max(0, cap * cap - e * e));
       const sxp = x - sa, syp = y - sn;
       const sd = Math.hypot(sxp - Math.min(x1, Math.max(x0, sxp)), syp - ym);
-      const shadow = 0.28 * (1 - smooth(r * 0.8 - 2, r * 0.8 + pad * 0.8, sd));
+      const shadow = 0.16 * (1 - smooth(r * 0.8 - 2, r * 0.8 + pad * 0.8, sd));
       const a = hw > 0 ? Math.min(1, Math.max(0, hw - Math.abs(dy) + 0.5)) : 0;
       let cr = 0, cg = 0, cb = 0;
       if (a > 0) {
         // Normalna spłaszczonego walca (nić rozkłada się na materiale), z układu nici do ekranu.
-        const ln = Math.max(-1, Math.min(1, dy / hw)) * 0.92;
+        const ln = Math.max(-1, Math.min(1, dy / hw)) * 0.97;
         const la = e < 0 ? Math.sign(x - x0 - (x1 - x0) / 2) * (-e / cap) * 0.85 : 0;
         const nz = Math.sqrt(Math.max(0, 1 - la * la - ln * ln));
         const N = [la * d[0] + ln * n[0], la * d[1] + ln * n[1], nz];
@@ -69,9 +71,9 @@ function sprite(rgb: number[], r: number, ai: number, si: number): HTMLCanvasEle
         const spec = Math.pow(Math.max(0, N[0] * HALF[0] + N[1] * HALF[1] + N[2] * HALF[2]), 30);
         // Skręt nici: ukośne prążki; końce ciemniejsze (nić wchodzi w materiał).
         const ply = 1 + 0.16 * Math.sin((2 * Math.PI * (x - x0 + dy * 1.6)) / twist);
-        const end = 0.72 + 0.28 * smooth(-cap, 1.2 * r, e);
-        const k = (0.22 + 0.95 * dif) * ply * end;
-        const s = spec * 0.5 * end * ply;
+        const end = 0.6 + 0.4 * smooth(-cap, 1.4 * r, e);
+        const k = (0.12 + 1.02 * dif) * ply * end;
+        const s = spec * 0.6 * end * ply;
         cr = R * k + s * (0.35 + 0.65 * R);
         cg = G * k + s * (0.35 + 0.65 * G);
         cb = B * k + s * (0.35 + 0.65 * B);
@@ -115,8 +117,9 @@ export function paintRealistic(
         let ax = run[i - 2], ay = run[i - 1], bx = run[i], by = run[i + 1];
         if (Math.max(ax, bx) < vx0 || Math.min(ax, bx) > vx1 || Math.max(ay, by) < vy0 || Math.min(ay, by) > vy1) continue;
         let dx = bx - ax, dy = by - ay;
-        const len = Math.hypot(dx, dy);
-        if (len > 1e-4) { dx /= len; dy /= len; } else { dx = 1; dy = 0; }
+        const len0 = Math.hypot(dx, dy);
+        const len = len0 - Math.min(PULL, len0 * 0.2);
+        if (len0 > 1e-4) { dx /= len0; dy /= len0; } else { dx = 1; dy = 0; }
         // Kąt w [-pół kroku, 180° - pół kroku): nić odwrócona, gdy trzeba.
         let th = Math.atan2(dy, dx);
         const step = Math.PI / ANG;
