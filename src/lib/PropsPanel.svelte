@@ -12,12 +12,12 @@
   import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings, Underlay, Issue, RefInfo } from "./types.ts";
   import { HOOPS, PRESETS, KIND_LABELS, KIND_SHORT, CURRENCIES } from "./constants.ts";
   let { source, out, obj, hoop, heightMm, fits, usable, editMode, price, currency, curSym, money,
-    fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings, selectObj, xfStitches, refsSelected = [], setRefs, addRef, extra = 0, tracing = null, traceRef, endTrace, optimizeOrder, selectObjs,
+    fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings, selectObj, xfStitches, refsSelected = [], setRefs, addRef, extra = 0, tracing = null, traceRef, endTrace, stitchesToShapes, optimizeOrder, selectObjs,
     tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), params = $bindable(), settings = $bindable() }: {
     source: Source | null; out: Output | null; obj: Obj | null | undefined; hoop: Hoop; heightMm: number; fits: boolean;
     usable: Thread[]; editMode: boolean; price: number; currency: string; curSym: string; money: (p: number) => string;
     fitHoop: () => void; setTool: (t: string) => void; applyPreset: (i: number) => void; edit: (patch: ObjPatch) => void;
-    setText: (patch: Partial<TextSpec>) => void; toggleEditMode: () => void; saveSettings: () => void; selectObj: (i: number) => void; xfStitches: (m: number[]) => void;
+    setText: (patch: Partial<TextSpec>) => void; toggleEditMode: () => void; saveSettings: () => void; selectObj: (i: number) => void; xfStitches: (m: number[]) => void; stitchesToShapes: () => void;
     extra?: number; refsSelected?: RefInfo[]; setRefs: (p: Record<string, unknown>[], remove?: number[]) => void; addRef: (fromSource?: boolean) => void;
     tracing?: number | null; traceRef: (id: number) => void; endTrace: (apply: boolean) => void; optimizeOrder: () => void; selectObjs: (idx: number[]) => void;
     tab: string; hoopIdx: number; preset: number; params: Params; settings: Settings;
@@ -159,6 +159,8 @@
             </div>{/if}
           {/if}
           {#if obj.kind === "stitches"}
+            <button title={t("Plik maszyny ma tylko wkłucia igły. Kształty odtwarzane są z wyglądu ściegów (jak „Rozpoznaj obiekty” w Wilcom / Hatch) — potem można je edytować jak narysowane. Ściegi zostają ukryte.")}
+              onclick={stitchesToShapes}><Icon name="v_stitch" size={13} /> {t("Zamień na edytowalne kształty…")}</button>
             <div class="btnrow">
               <button class="flat" title={t("Obróć o 90° w lewo")} onclick={() => xfStitches([0, 1, -1, 0])}>⟲ 90°</button>
               <button class="flat" title={t("Obróć o 90° w prawo")} onclick={() => xfStitches([0, -1, 1, 0])}>⟳ 90°</button>

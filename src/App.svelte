@@ -529,6 +529,26 @@
       status = String(e);
     }
   }
+  /// Wczytane ściegi → edytowalne kształty: cały plik (ściegi tej warstwy) jako obraz płaskich kolorów, potem zwykła konwersja.
+  function stitchesToShapes() {
+    const o = selected != null ? out?.objects[selected] : null;
+    if (!o) return;
+    const idx = out!.objects.flatMap((q, i) => (q.kind === "stitches" && q.layer === o.layer ? [i] : []));
+    const n = new Set(idx.map((i) => out!.objects[i].thread.rgb.join())).size;
+    enqueue(`s2r:${performance.now()}`, async () => {
+      try {
+        const [r, id] = await invoke<[Output, number]>("stitches_to_ref", { params: snap(), idx });
+        setTimeout(() => {
+          params.colors = Math.max(2, n);
+          traceRef(id);
+        });
+        return r;
+      } catch (e) {
+        status = String(e);
+        return out!;
+      }
+    });
+  }
   function endTrace(apply: boolean) {
     const id = tracing;
     if (id == null) return;
@@ -1337,7 +1357,7 @@
         {fitHoop} {setTool} {applyPreset} {edit} {setText} {toggleEditMode} {saveSettings}
         selectObj={(i) => { selected = i; tab = "obiekt"; }}
         xfStitches={(m) => selected != null && enqueue(`xfs:${performance.now()}`, () => invoke<Output>("transform_stitches", { params: snap(), index: selected, m }))}
-        {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace} {optimizeOrder} selectObjs={(idx) => idx.length && selectSet(idx.at(-1)!, idx.slice(0, -1))}
+        {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace} {stitchesToShapes} {optimizeOrder} selectObjs={(idx) => idx.length && selectSet(idx.at(-1)!, idx.slice(0, -1))}
         bind:tab bind:hoopIdx bind:preset bind:params bind:settings />
     </aside>
   </main>

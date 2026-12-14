@@ -551,7 +551,7 @@ impl Object {
     }
 
     /// Ciągi ściegów (bez skoków) obiektu Geom::Stitches.
-    fn stitch_runs(&self) -> Vec<Vec<(f32, f32)>> {
+    pub fn stitch_runs(&self) -> Vec<Vec<(f32, f32)>> {
         let Geom::Stitches(pts) = &self.geom else { return vec![] };
         let mut runs: Vec<Vec<(f32, f32)>> = vec![];
         let mut moving = true;

@@ -294,8 +294,9 @@ pub fn bake_all(o: &Object) -> Vec<Object> {
     }
     for col in strips.iter().flat_map(|m| join_columns(satin_columns(m))) {
         let n = col.len();
-        // Paski węższe niż ~0,8 mm to szczeliny między kolorami, nie linie rysunku.
-        if n < 2 || col.iter().map(|c| c.2 * 2.0).sum::<f32>() / (n as f32) < 0.8 {
+        // Paski węższe niż ~0,45 mm to szczeliny między kolorami, nie linie rysunku. Wyżej nie: podgląd na żywo
+        // szyje takie paski, a Zastosuj gubiło cienkie obrysy i czubki płomieni (np. z wczytanych ściegów).
+        if n < 2 || col.iter().map(|c| c.2 * 2.0).sum::<f32>() / (n as f32) < 0.45 {
             continue;
         }
         let closed = n > 10 && (col[0].0 - col[n - 1].0).hypot(col[0].1 - col[n - 1].1) < 1.5;

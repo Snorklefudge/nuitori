@@ -133,6 +133,8 @@ impl Source {
 pub struct Core {
     /// Trwa konwersja obrazu-podkładu: stany pośrednie nie trafiają do historii cofania.
     tracing: bool,
+    /// Nici pliku maszyny przy zamianie wczytanych ściegów na kształty (konwersja używa tylko ich).
+    trace_threads: Option<Vec<Thread>>,
     catalogs: Vec<threads::Catalog>,
     /// Nici wszystkich katalogów (wyszukiwanie po kodzie).
     all_threads: Vec<Thread>,
@@ -206,6 +208,7 @@ impl AppState {
         let catalogs = threads::catalogs(Some(&palettes_dir()));
         AppState(Mutex::new(Core {
             tracing: false,
+            trace_threads: None,
             all_threads: catalogs.iter().flat_map(|c| c.threads.iter().cloned()).collect(),
             catalogs,
             config: Config::load(),
@@ -482,7 +485,7 @@ fn recompute(core: &mut Core, p: &Params) -> Output {
     if let Some(src) = &core.source {
         let key = seg_key(src, p, core.sel_ver);
         if core.seg_key.as_deref() != Some(&key) {
-            let threads = core.usable_threads();
+            let threads = core.trace_threads.clone().unwrap_or_else(|| core.usable_threads());
             let mut fresh = match &src.svg {
                 Some(tree) => vector::segment(tree, p.width_mm, &threads),
                 _ if p.image_ref => vec![],
@@ -1633,11 +1636,91 @@ pub async fn trace_ref(state: tauri::State<'_, AppState>, id: u32) -> Res<Source
     Ok(info)
 }
 
+/// Wczytane ściegi → edytowalne kształty, krok 1: obraz płaskich kolorów (w kolejności szycia) jako podkład
+/// w tym samym miejscu, ściegi ukryte. Krok 2 to zwykła konwersja obrazu (trace_ref) z Zastosuj / Anuluj.
+#[tauri::command]
+pub async fn stitches_to_ref(state: tauri::State<'_, AppState>, params: Params, idx: Vec<usize>) -> Res<(Output, u32)> {
+    let mut core = lock(&state);
+    let objs: Vec<usize> = idx.into_iter().filter(|&i| core.objects.get(i).is_some_and(|o| matches!(o.geom, Geom::Stitches(_)))).collect();
+    if objs.is_empty() {
+        return Err("select imported stitches first".into());
+    }
+    let mut sorted = objs.clone();
+    sorted.sort_unstable();
+    let runs: Vec<([u8; 3], Vec<Vec<(f32, f32)>>)> = sorted.iter().map(|&i| (core.objects[i].thread.rgb, core.objects[i].stitch_runs())).collect();
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in runs.iter().flat_map(|r| r.1.iter().flatten()) {
+        (x0, y0, x1, y1) = (x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1));
+    }
+    if x0 > x1 {
+        return Err("no stitches".into());
+    }
+    (x0, y0, x1, y1) = (x0 - 1.0, y0 - 1.0, x1 + 1.0, y1 + 1.0);
+    // 10 px na mm (do 4000 px), nić 0,5 mm; bez wygładzania — czyste kolory nici dla konwersji.
+    let k = 10f32.min(4000.0 / (x1 - x0).max(y1 - y0));
+    let (w, h) = (((x1 - x0) * k).ceil() as u32, ((y1 - y0) * k).ceil() as u32);
+    // Tło: kolor najdalszy od wszystkich nici (konwersja usuwa je jak tło zdjęcia, biała nić zostaje).
+    let dist = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| (a[i] as i32 - b[i] as i32).pow(2)).sum::<i32>();
+    let bg = [[255, 0, 255], [0, 255, 0], [0, 255, 255], [255, 255, 0], [0, 0, 255], [255, 255, 255], [0, 0, 0]]
+        .into_iter()
+        .max_by_key(|&c| runs.iter().map(|r| dist(c, r.0)).min().unwrap_or(i32::MAX))
+        .unwrap();
+    let mut img = RgbaImage::from_pixel(w, h, image::Rgba([bg[0], bg[1], bg[2], 0]));
+    let r = 0.25 * k;
+    for (rgb, rs) in &runs {
+        let px = image::Rgba([rgb[0], rgb[1], rgb[2], 255]);
+        for run in rs {
+            for s in run.windows(2) {
+                let (ax, ay, bx, by) = ((s[0].0 - x0) * k, (s[0].1 - y0) * k, (s[1].0 - x0) * k, (s[1].1 - y0) * k);
+                let (dx, dy) = (bx - ax, by - ay);
+                let l2 = (dx * dx + dy * dy).max(1e-6);
+                let (lx, ly) = (((ax.min(bx) - r).floor().max(0.0)) as u32, ((ay.min(by) - r).floor().max(0.0)) as u32);
+                let (hx, hy) = (((ax.max(bx) + r).ceil() as u32).min(w - 1), ((ay.max(by) + r).ceil() as u32).min(h - 1));
+                for y in ly..=hy {
+                    for x in lx..=hx {
+                        let (qx, qy) = (x as f32 + 0.5, y as f32 + 0.5);
+                        let t = (((qx - ax) * dx + (qy - ay) * dy) / l2).clamp(0.0, 1.0);
+                        let (ex, ey) = (qx - ax - t * dx, qy - ay - t * dy);
+                        if ex * ex + ey * ey <= r * r {
+                            img.put_pixel(x, y, px);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let bytes = png_bytes(&img)?;
+    if let Ok(p) = std::env::var("NUI_DUMP_S2R") {
+        let _ = std::fs::write(p, &bytes);
+    }
+    let id = core.refs.iter().map(|r| r.id).max().map_or(1, |m| m + 1);
+    let layer = core.objects[sorted[0]].layer;
+    let name = format!("{}.png", core.layers.iter().find(|l| l.id == layer).map_or("Stitches".into(), |l| l.name.clone()));
+    let data = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+    core.refs.push(project::RefImage {
+        id, name, data: Arc::new(data), aspect: h as f32 / w as f32, x: (x0 + x1) / 2.0, y: (y0 + y1) / 2.0, w: w as f32 / k,
+        rot: 0.0, opacity: 1.0, visible: true, locked: false, layer, top: false,
+    });
+    let mut threads: Vec<Thread> = Vec::new();
+    for &i in &sorted {
+        core.objects[i].visible = false;
+        let t = core.objects[i].thread.clone();
+        if !threads.iter().any(|q| q.rgb == t.rgb) {
+            threads.push(t);
+        }
+    }
+    core.trace_threads = Some(threads);
+    let out = recompute(&mut core, &params);
+    core.commit("Stitches to shapes", &params);
+    Ok((out, id))
+}
+
 /// Koniec śledzenia: `apply` = wynik do nowej warstwy haftu (obraz-podkład zostaje ukryty), inaczej porzucony.
 #[tauri::command]
 pub async fn end_trace(state: tauri::State<'_, AppState>, params: Params, id: u32, apply: bool) -> Res<AddResult> {
     let mut core = lock(&state);
     core.tracing = false;
+    core.trace_threads = None;
     let (mut index, mut layer) = (None, 0);
     if apply {
         let baked: Vec<Object> = core.objects.iter().filter(|o| o.layer == 0 && o.shown()).flat_map(stitch_engine::shapes::bake_all).collect();

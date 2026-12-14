@@ -125,6 +125,7 @@ fn main() {
             api::set_text,
             api::new_file,
             api::import_stitches,
+            api::stitches_to_ref,
             api::import_svg,
             api::transform_stitches,
             api::is_dirty,
