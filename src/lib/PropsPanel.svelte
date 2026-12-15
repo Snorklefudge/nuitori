@@ -116,7 +116,7 @@
         {#if PRESETS[preset]?.stabilizer}<div class="dim small">{t("Flizelina")}: {PRESETS[preset].stabilizer}</div>{/if}
       </Panel>
       <Panel title={t("Ściegi")}>
-        <NumField label={t("Odstęp rzędów")} bind:value={params.spacing} min={0.3} max={1} step={0.01} decimals={2} unit=" mm" />
+        <NumField label={t("Odstęp rzędów")} bind:value={params.spacing} min={0.2} max={1} step={0.01} decimals={2} unit=" mm" />
         <NumField label={t("Długość ściegu")} bind:value={params.stitch_len} min={2} max={6} step={0.1} decimals={1} unit=" mm" />
         <NumField label={t("Kompensacja")} bind:value={params.pull_comp} min={0} max={0.8} step={0.05} decimals={2} unit=" mm" />
         <div class="field"><span class="dim">{t("Podkład")}</span>
@@ -202,7 +202,7 @@
               <Dropdown value={obj.opts.underlay} options={UNDERLAYS} onchange={(v: Underlay) => edit({ underlay: v })} /></div>
             {#if obj.width == null && obj.kind !== "auto"}
               <div class="row-inline fullrow">
-                <NumField label={t("Odstęp rzędów")} value={obj.opts.spacing ?? params.spacing} min={0.3} max={1.5} step={0.01} decimals={2} unit=" mm" onchange={(v) => edit({ spacing: v })} />
+                <NumField label={t("Odstęp rzędów")} value={obj.opts.spacing ?? params.spacing} min={0.2} max={1.5} step={0.01} decimals={2} unit=" mm" onchange={(v) => edit({ spacing: v })} />
                 {#if obj.opts.spacing != null}<button class="flat" title={t("Jak w materiale")} onclick={() => edit({ spacing: 0 })}>↺</button>{/if}
               </div>
             {/if}

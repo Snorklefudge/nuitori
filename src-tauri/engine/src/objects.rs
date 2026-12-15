@@ -743,11 +743,14 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
     let mut next = || { unit += 1; hints.get(unit).copied().flatten() };
     let cover = cover_map(objects);
     let on_fill = satin_on_fill(objects);
+    let mut underlaps = underlaps(objects);
     for (idx, obj) in objects.iter_mut().enumerate() {
         obj.stitches = 0;
         if !obj.shown() {
             continue;
         }
+        // Na czas szycia obszar wchodzi pod sąsiadów szytych później (zakładka), potem wraca oryginał.
+        let orig_geom = underlaps[idx].take().map(|m| std::mem::replace(&mut obj.geom, Geom::Region(m)));
         path.hidden = cover.clone().map(|c| (c, idx as i32));
         path.marks.push((path.pts.len(), idx as i32));
         // Obiekt złożony (napis czcionką haftu): każda część osobno — własna nić i własna pamięć ściegów.
@@ -773,6 +776,9 @@ pub fn stitch(objects: &mut [Object], p: StitchParams) -> Design {
                 stitch_unit(part, &th, p, &mut path, &mut design, &mut current)
             }).sum()
         };
+        if let Some(g) = orig_geom {
+            obj.geom = g;
+        }
         obj.stitches = n;
     }
     flush(&mut design, &mut path, current);
@@ -799,6 +805,50 @@ fn satin_on_fill(objects: &[Object]) -> Vec<bool> {
             .map(|(_, m, _)| *m).collect();
         let on = pts.iter().filter(|&&(x, y)| under.iter().any(|m| m.get_mm(x, y))).count();
         !under.is_empty() && on * 5 >= pts.len() * 3
+    }).collect()
+}
+
+/// Zakładka pod sąsiadem (mm): wypełnienia stykające się krawędzią po wyszyciu rozjeżdżają się
+/// (ściąganie nici) i widać między nimi materiał, więc niższe wchodzi trochę pod wyższe.
+pub const UNDERLAP: f32 = 0.4;
+
+/// Dla każdego wypełnienia: obszar powiększony o UNDERLAP tylko tam, gdzie zakryje go obszar szyty później
+/// (None = bez zmian). Wierzchni obiekt zostaje z ostrym brzegiem.
+fn underlaps(objects: &[Object]) -> Vec<Option<Mask>> {
+    let fill = |o: &Object| o.shown() && o.parts.is_empty() && matches!(o.kind, Kind::Auto | Kind::Tatami | Kind::Contour | Kind::Gradient | Kind::Fur);
+    let near = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 - UNDERLAP <= b.2 && b.0 <= a.2 + UNDERLAP && a.1 - UNDERLAP <= b.3 && b.1 <= a.3 + UNDERLAP;
+    objects.iter().enumerate().map(|(i, o)| {
+        let Geom::Region(m) = &o.geom else { return None };
+        if !fill(o) {
+            return None;
+        }
+        let later: Vec<&Mask> = objects[i + 1..].iter()
+            .filter(|l| l.shown() && l.kind != Kind::Applique && near(o.bbox, l.bbox))
+            .filter_map(|l| match &l.geom { Geom::Region(lm) => Some(lm), _ => None })
+            .collect();
+        if later.is_empty() {
+            return None;
+        }
+        let mut g = m.grown(UNDERLAP);
+        let mut changed = false;
+        for y in 0..g.h {
+            for x in 0..g.w {
+                let k = y * g.w + x;
+                if !g.data[k] {
+                    continue;
+                }
+                let (px, py) = (g.ox + (x as f32 + 0.5) / g.ppm, g.oy + (y as f32 + 0.5) / g.ppm);
+                if m.get_mm(px, py) {
+                    continue;
+                }
+                if later.iter().any(|l| l.get_mm(px, py)) {
+                    changed = true;
+                } else {
+                    g.data[k] = false;
+                }
+            }
+        }
+        changed.then_some(g)
     }).collect()
 }
 
@@ -958,7 +1008,8 @@ fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathB
             edge_run(m, 0.6, path);
         }
         if matches!(p.underlay, Underlay::Auto | Underlay::Medium | Underlay::Heavy) {
-            let up = FillParams { angle_deg: angle + 90.0, spacing: 2.0, stitch_len: 3.0, hidden: true, ..Default::default() };
+            // Jak w Ink/Stitch: podkład prostopadle, odstęp rzędów 3× odstęp wierzchu.
+            let up = FillParams { angle_deg: angle + 90.0, spacing: p.spacing * 3.0, stitch_len: 3.0, hidden: true, ..Default::default() };
             tatami(&m.eroded(0.5), up, path);
         }
     };
@@ -1358,6 +1409,30 @@ mod vector_tests {
         let on_fill = span(&mut vec![fill, sat()]);
         assert!((alone - 4.0).abs() < 0.05, "sama: {alone}");
         assert!((on_fill - 3.6).abs() < 0.05, "na fillu: {on_fill}");
+    }
+
+    #[test]
+    fn butted_fills_underlap_only_under_the_later_one() {
+        use super::{stitch, Kind, Object, StitchParams};
+        let th = crate::threads::polyneon();
+        // Dwa prostokąty 10 × 10 mm stykające się na x = 10, szyte lewy → prawy.
+        let rect = |t: &crate::threads::Thread, ox: f32| {
+            let mut m = crate::fill::Mask::new(100, 100, 10.0);
+            m.data.fill(true);
+            m.ox = ox;
+            let mut o = Object::region("r".into(), t.clone(), 0.0, m).unwrap();
+            o.kind = Kind::Tatami;
+            o
+        };
+        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.0, underlay: crate::fill::Underlay::None };
+        let d = stitch(&mut vec![rect(&th[0], 0.0), rect(&th[1], 10.0)], p);
+        let xs = |b: usize| d.blocks[b].points.iter().map(|q| q.x).collect::<Vec<_>>();
+        let left_max = xs(0).into_iter().fold(f32::MIN, f32::max);
+        let right_min = xs(1).into_iter().fold(f32::MAX, f32::min);
+        assert!((left_max - 10.4).abs() < 0.15, "lewy wchodzi pod prawy: do x = {left_max}");
+        assert!((right_min - 10.0).abs() < 0.15, "prawy bez zmian: od x = {right_min}");
+        let left_min = xs(0).into_iter().fold(f32::MAX, f32::min);
+        assert!(left_min > -0.15, "lewy na wolnym brzegu bez zmian: od x = {left_min}");
     }
 
     #[test]

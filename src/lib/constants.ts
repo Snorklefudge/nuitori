@@ -39,15 +39,15 @@ export const HOOPS: { name: string; w: number; h: number; m: MachineId }[] = [
 ];
 // Materiał → parametry ściegów + flizelina (podpowiedź jak w Hatch „Auto Fabric”).
 export const PRESETS = [
-  { name: t("Koszulka (dzianina)"), spacing: 0.45, stitch_len: 4.0, pull_comp: 0.3, underlay: "medium" as const,
+  { name: t("Koszulka (dzianina)"), spacing: 0.25, stitch_len: 4.0, pull_comp: 0.3, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania (cutaway / no-show mesh), najlepiej termo. Nie używaj odrywanej — dzianina się rozciąga.") },
-  { name: t("Bluza / polo"), spacing: 0.42, stitch_len: 4.0, pull_comp: 0.25, underlay: "medium" as const,
+  { name: t("Bluza / polo"), spacing: 0.25, stitch_len: 4.0, pull_comp: 0.25, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania, średnia (ok. 75 g/m²). Na polar i grubą pętelkę dodaj na wierzch folię rozpuszczalną w wodzie.") },
-  { name: t("Tkanina (płótno, jeans)"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.15, underlay: "auto" as const,
+  { name: t("Tkanina (płótno, jeans)"), spacing: 0.25, stitch_len: 4.0, pull_comp: 0.15, underlay: "auto" as const,
     stabilizer: t("Flizelina odrywana (tearaway), średnia. Przy gęstym wzorze dwie warstwy.") },
-  { name: t("Ręcznik (frotte)"), spacing: 0.38, stitch_len: 4.0, pull_comp: 0.35, underlay: "heavy" as const,
+  { name: t("Ręcznik (frotte)"), spacing: 0.22, stitch_len: 4.0, pull_comp: 0.35, underlay: "heavy" as const,
     stabilizer: t("Pod spód flizelina odrywana, na wierzch folia rozpuszczalna w wodzie — pętelki nie przebijają ściegu. Ustaw mocny podkład.") },
-  { name: t("Skóra / winyl"), spacing: 0.6, stitch_len: 4.0, pull_comp: 0.1, underlay: "light" as const,
+  { name: t("Skóra / winyl"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.1, underlay: "light" as const,
     stabilizer: t("Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.") },
 ];
 export const KIND_LABELS = {

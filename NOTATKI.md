@@ -145,3 +145,21 @@ Mierzone CLI `nuitori --photo` (wypisuje stitches/trims/colors; HAFT_DBG=1 daje 
 - Warstwy: Ctrl+klik = dodaj/odejmij, Shift+klik = zakres. Zmiany w panelu Obiekt (nić, ścieg, kąt, podkład, odstęp, kompensacja, krycie) idą na wszystkie zaznaczone (`edit_object` z `more`).
 - Zgodność ze ściągą „Digitizing 101”: wypełnienie 4 mm we wszystkich presetach, preset ustawia poziom podkładu (`Params.underlay_level`), nowy preset Skóra / winyl (0,6 mm, lekki podkład), push comp 0,2 mm na otwartych końcach satyny (`satin_var`), kontrola krótkich ściegów od 0,5 mm. Domyślnie pull comp 0,25, podkład średni.
 - Poprawka: edycja wielu obiektów gubiła zaznaczenie po pierwszej odpowiedzi silnika (efekt na `out` zamiast liczby obiektów).
+
+## Sesja 2026-12-15: test na maszynie (doom, koszulka 280 g, cutaway 80 g)
+Haft finalny wyszedł „znacznie lepiej”. Co poprawiło:
+- **Domyślne jak Ink/Stitch:** odstęp rzędów 0,25 mm (było 0,45 → prześwity), ścieg 3 mm, pull comp 0, podkład co 3× odstęp prostopadle (było co 2 mm). Presety materiałów: 0,25 (ręcznik 0,22, skóra 0,4). Pole odstępu od 0,2.
+- **Przejścia wzdłuż krawędzi** zamiast obcięć wewnątrz kształtu (jak „underpath”): obcięcia 221 → 161.
+- **Tatami od skrajnego rzędu**, wężyk trzyma kierunek: koniec z szyciem „na dwa razy od połowy” (test `tatami_entered_mid_shape_is_sewn_in_one_pass`).
+- **Zakładka 0,4 mm** (`UNDERLAP` w objects.rs): wypełnienie wchodzi pod sąsiada szytego później — koniec szczelin między kolorami (test `butted_fills_underlap_only_under_the_later_one`).
+- Poprawki w samym `doom.nui` (nie w kodzie): pull comp 0,3 na dzianinę, białe obwódki oczu (satyna 0,5 mm) z pull comp 0, usunięty duplikat Fill 17 (kopia Fill 14) i 4 drobinki < 2 mm².
+
+### Pomysł: narzędzie „Popraw projekt” (do zrobienia)
+Automat, który robi to, co tu ręcznie skryptami w Pythonie:
+- duplikaty obiektów (ta sama maska/kształt, ten sam kolor) → usuń;
+- drobinki wypełnień < ~2 mm² → usuń albo dołącz do sąsiada (każda = rygle + obcięcie + puchate końcówki);
+- satyny < ~0,7 mm: kompensacja proporcjonalna do szerokości (wąska kolumna mniej ściąga; teraz 0,5 mm rośnie do ~1 mm) albo zamiana na potrójny ścieg prosty;
+- odstęp rzędów z ustawień materiału zamiast własnych nadpisań obiektów (np. stare 0,4);
+- zakryte części wypełnień (czarny tło w doom w 54 % pod zielonym) → opcjonalne wycinanie z zakładką;
+- raport: wkłucia, obcięcia, gęste miejsca (> 3 warstwy), ściegi < 0,3 mm, ostrzeżenie o flizelinie dla dzianiny.
+Forma: przycisk w panelu kontroli projektu (checks.rs już ma część ostrzeżeń) z listą „Napraw” / „Napraw wszystko”, każdą zmianę da się cofnąć (Ctrl+Z).

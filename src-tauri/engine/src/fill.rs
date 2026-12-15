@@ -48,6 +48,35 @@ impl Mask {
         self.data.iter().any(|&b| b)
     }
 
+    /// Dylatacja o `mm` (kwadratowe okno); maska powiększona o margines, żeby nic nie ucięło.
+    pub fn grown(&self, mm: f32) -> Mask {
+        let r = (mm * self.ppm).round() as usize;
+        if r == 0 {
+            return self.clone();
+        }
+        let (w, h) = (self.w + 2 * r, self.h + 2 * r);
+        let mut data = vec![false; w * h];
+        for y in 0..self.h {
+            for x in 0..self.w {
+                data[(y + r) * w + x + r] = self.data[y * self.w + x];
+            }
+        }
+        let pass = |src: &[bool], horizontal: bool| -> Vec<bool> {
+            let mut out = vec![false; src.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    out[y * w + x] = (0..=2 * r).any(|k| {
+                        let (sx, sy) = if horizontal { (x + k, y) } else { (x, y + k) };
+                        sx >= r && sy >= r && sx - r < w && sy - r < h && src[(sy - r) * w + sx - r]
+                    });
+                }
+            }
+            out
+        };
+        let hp = pass(&data, true);
+        Mask { w, h, ppm: self.ppm, ox: self.ox - r as f32 / self.ppm, oy: self.oy - r as f32 / self.ppm, data: pass(&hp, false) }
+    }
+
     /// Erozja o `mm` (kwadratowe okno).
     pub fn eroded(&self, mm: f32) -> Mask {
         let r = (mm * self.ppm).round() as isize;
@@ -382,9 +411,12 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         let here = path.pos();
         let h = here.unwrap_or((0.0, 0.0));
         let mut cands: Vec<(usize, usize, bool, f32)> = Vec::new();
+        // Blok zaczyna się na skrajnym rzędzie swojego fragmentu: start ze środka szyje kształt na dwa razy (połowa, powrót, druga połowa).
+        let overlaps = |nr: usize, seg: &Seg| rows.get(nr).is_some_and(|row| row.1.iter().any(|n| !n.used && n.a < seg.a.max(seg.b) && n.b > seg.a.min(seg.b)));
+        let any_edge = rows.iter().enumerate().any(|(r, row)| row.1.iter().any(|g| !g.used && !(overlaps(r.wrapping_sub(1), g) && overlaps(r + 1, g))));
         for (r, (_, segs)) in rows.iter().enumerate() {
             for (s, seg) in segs.iter().enumerate() {
-                if seg.used {
+                if seg.used || (any_edge && overlaps(r.wrapping_sub(1), seg) && overlaps(r + 1, seg)) {
                     continue;
                 }
                 for at_b in [false, true] {
@@ -401,6 +433,11 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         let best = cands.iter().take(40).take_while(|c| c.3 <= MAX_COVERED_TRAVEL).find(|c| reachable(c)).or(cands.first()).copied();
         let Some((mut r, mut s, mut from_b, _)) = best else { break };
         let (x, y) = end_xy(&rows, r, s, from_b);
+        // Kierunek wężyka: w stronę nieużytych sąsiadów, trzymany do końca bloku.
+        let mut dir_up = rows.get(r.wrapping_sub(1)).is_some_and(|row| {
+            let g = rows[r].1[s];
+            row.1.iter().any(|n| !n.used && n.a < g.a.max(g.b) && n.b > g.a.min(g.b))
+        });
         // Przejście po rzędach jeszcze niewyszytych (zakryją je) — zamiast obcięcia.
         match path.pos() {
             Some(here) if unsewn_path(&rows, sin, cos, here, (x, y)) || (p.hidden && in_mask(mask, here, (x, y))) => {
@@ -408,14 +445,10 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
                     path.stitch(px, py);
                 }
             }
-            // Wzdłuż brzegu, jeśli całą drogę schowa niewyszyty rząd albo obiekt szyty później (zwykle kontur).
+            // Wzdłuż brzegu, wewnątrz kształtu (jak „underpath” w Ink/Stitch): ta sama nić tuż przy krawędzi
+            // prawie nie widać, a obcięcie z ryglami widać zawsze.
             Some(here) if (x - here.0).hypot(y - here.1) > MAX_TRAVEL_STITCH => {
-                let hidden = |q: (f32, f32)| {
-                    unsewn_pt(&rows, sin, cos, q) || path.hidden.as_ref().is_some_and(|(c, i)| c.hidden_after(q.0, q.1, *i))
-                };
-                match edge_route(rings.get_or_insert_with(|| crate::regions::iso_lines(mask, &crate::regions::distance(mask), 0.5)), here, (x, y))
-                    .filter(|r| resample(r, 0.4).iter().skip(1).all(|&q| hidden(q)))
-                {
+                match edge_route(rings.get_or_insert_with(|| crate::regions::iso_lines(mask, &crate::regions::distance(mask), 0.5)), here, (x, y)) {
                     Some(route) => {
                         for &(px, py) in &resample(&route, 2.0)[1..] {
                             path.stitch(px, py);
@@ -442,9 +475,11 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
                         if da <= db { (nr, i, false, da) } else { (nr, i, true, db) }
                     })
                 })
-                .min_by(|x, y| x.3.total_cmp(&y.3));
+                .filter(|c| c.3 <= MAX_ROW_LINK)
+                .min_by(|x, y| ((x.0 < r) != dir_up).cmp(&((y.0 < r) != dir_up)).then(x.3.total_cmp(&y.3)));
             match cand {
-                Some((nr, i, nb, d)) if d <= MAX_ROW_LINK => {
+                Some((nr, i, nb, _)) => {
+                    dir_up = nr < r;
                     r = nr;
                     s = i;
                     from_b = nb;
@@ -531,7 +566,6 @@ fn in_mask(mask: &Mask, a: (f32, f32), b: (f32, f32)) -> bool {
     l <= MAX_COVERED_TRAVEL && (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.6 && (1.0 - t) * l >= 0.6).all(|t| mask.get_mm(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
 }
 
-/// Odcinek a→b (do MAX_COVERED_TRAVEL) leży na rzędach tatami, które jeszcze będą wyszyte (pół milimetra przy końcach może wystawać).
 /// Punkt na niewyszytym jeszcze rzędzie (przykryje go).
 fn unsewn_pt(rows: &[(f32, Vec<Seg>)], sin: f32, cos: f32, (x, y): (f32, f32)) -> bool {
     let (u, v) = (x * cos + y * sin, -x * sin + y * cos);
@@ -580,6 +614,7 @@ fn edge_route(rings: &[Vec<(f32, f32)>], a: (f32, f32), b: (f32, f32)) -> Option
     best.map(|b| b.1)
 }
 
+/// Odcinek a→b (do MAX_COVERED_TRAVEL) leży na rzędach tatami, które jeszcze będą wyszyte (pół milimetra przy końcach może wystawać).
 fn unsewn_path(rows: &[(f32, Vec<Seg>)], sin: f32, cos: f32, a: (f32, f32), b: (f32, f32)) -> bool {
     let l = (b.0 - a.0).hypot(b.1 - a.1);
     if l > MAX_COVERED_TRAVEL || rows.is_empty() {
@@ -587,11 +622,7 @@ fn unsewn_path(rows: &[(f32, Vec<Seg>)], sin: f32, cos: f32, a: (f32, f32), b: (
     }
     let n = (l / 0.3).ceil().max(1.0) as usize;
     (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.6 && (1.0 - t) * l >= 0.6).all(|t| {
-        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-        let (u, v) = (x * cos + y * sin, -x * sin + y * cos);
-        let i = rows.partition_point(|r| r.0 < v);
-        // najbliższy rząd nad i pod punktem: wystarczy, że jeden z nich przykryje to miejsce
-        [i.wrapping_sub(1), i].into_iter().filter_map(|j| rows.get(j)).filter(|r| (r.0 - v).abs() < 0.8).any(|r| r.1.iter().any(|sg| !sg.used && sg.a.min(sg.b) <= u && u <= sg.a.max(sg.b)))
+        unsewn_pt(rows, sin, cos, (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
     })
 }
 
@@ -901,6 +932,27 @@ mod satin_tests {
         let mut p = PathBuilder::default();
         f(&mut p);
         p.pts.iter().map(|q| (q.x, q.y)).collect()
+    }
+
+    #[test]
+    fn tatami_entered_mid_shape_is_sewn_in_one_pass() {
+        // 20 × 10 mm, rzędy poziome, igła stoi przy środku lewego boku.
+        let mut m = Mask::new(200, 100, 10.0);
+        m.data.fill(true);
+        let pts = stitches(|p| {
+            p.stitch(0.0, 5.0);
+            tatami(&m, FillParams { angle_deg: 0.0, spacing: 0.5, stitch_len: 3.0, ..Default::default() }, p);
+        });
+        // Kolejne rzędy (y) muszą iść w jedną stronę, bez powrotu na środek.
+        let mut ys: Vec<f32> = Vec::new();
+        for &(_, y) in &pts[1..] {
+            if ys.last().is_none_or(|&l| (l - y).abs() > 0.2) {
+                ys.push(y);
+            }
+        }
+        // Od pierwszego skrajnego rzędu dalej tylko sąsiednie rzędy (bez skoku z powrotem na środek).
+        let edge = ys.iter().position(|&y| y < 0.5 || y > 9.5).expect("brak skrajnego rzędu");
+        assert!(ys[edge..].windows(2).all(|w| (w[1] - w[0]).abs() < 0.6), "wężyk wraca na środek: {ys:?}");
     }
 
     #[test]
