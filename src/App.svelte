@@ -428,6 +428,18 @@
     });
   }
 
+  /// „Popraw projekt”: poprawki o podanych kodach (fixes.rs); obiekty mogą zniknąć, więc zaznaczenie znika.
+  function fixDesign(codes: string[]) {
+    if (!out || !codes.length) return;
+    const [st, tr] = [out.stitches, out.trims];
+    (selected = null), (selExtra = []);
+    enqueue("fix", async () => {
+      const r = await invoke<Output>("fix_design", { params: snap(), codes });
+      nextStatus = t("Poprawione · ściegi {0} → {1}, obcięcia {2} → {3}", st, r.stitches, tr, r.trims);
+      return r;
+    });
+  }
+
   /// Zaznaczone obiekty (aktywny + Shift) na inną warstwę haftu — trafiają na jej wierzch.
   function setLayer(layer: number, all = [selected, ...selExtra]) {
     const idx = all.filter((i): i is number => i != null && !!out?.objects[i] && out.objects[i].layer !== 0).sort((a, b) => a - b);
@@ -1357,7 +1369,7 @@
         {fitHoop} {setTool} {applyPreset} {edit} {setText} {toggleEditMode} {saveSettings}
         selectObj={(i) => { selected = i; tab = "obiekt"; }}
         xfStitches={(m) => selected != null && enqueue(`xfs:${performance.now()}`, () => invoke<Output>("transform_stitches", { params: snap(), index: selected, m }))}
-        {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace} {stitchesToShapes} {optimizeOrder} selectObjs={(idx) => idx.length && selectSet(idx.at(-1)!, idx.slice(0, -1))}
+        {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace} {stitchesToShapes} {optimizeOrder} {fixDesign} selectObjs={(idx) => idx.length && selectSet(idx.at(-1)!, idx.slice(0, -1))}
         bind:tab bind:hoopIdx bind:preset bind:params bind:settings />
     </aside>
   </main>

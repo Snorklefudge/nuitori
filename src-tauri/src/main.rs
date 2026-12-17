@@ -110,6 +110,8 @@ fn main() {
             api::layer_op,
             api::set_layer,
             api::optimize_order,
+            api::fix_plan,
+            api::fix_design,
             api::add_object,
             api::transform_object,
             api::set_vector,

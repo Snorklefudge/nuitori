@@ -706,7 +706,7 @@ fn seg_dist(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
     (a.0 + t * dx - p.0).hypot(a.1 + t * dy - p.1)
 }
 
-fn mask_bbox(m: &Mask) -> Option<(f32, f32, f32, f32)> {
+pub(crate) fn mask_bbox(m: &Mask) -> Option<(f32, f32, f32, f32)> {
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
     for y in 0..m.h {
         for x in 0..m.w {

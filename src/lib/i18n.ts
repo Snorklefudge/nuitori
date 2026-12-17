@@ -371,4 +371,15 @@ const EN = {
   "Liczba ściegów": "Stitch count", "Skóra / winyl": "Leather / vinyl", "Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.": "Tearaway stabilizer, no pins (they leave holes). Lighter density and no heavy underlay: every needle hole stays in the material.", "Zaimportowano {0}": "Imported {0}", "Góra listy = szyte na końcu": "Top of the list = sewn last", "Potem edycja punktów": "Then edit points",
   // ThreadPicker
   "Szukaj koloru lub numeru…": "Search color or number…",
+  // Popraw projekt
+  "Popraw projekt": "Fix design", "Napraw": "Fix", "Napraw wszystko": "Fix all", "Nic do poprawienia": "Nothing to fix",
+  "Duplikaty (ten sam kształt i nić)": "Duplicates (same shape and thread)", "szyte dwa razy — twarde, grube miejsce; usuwa późniejszą kopię": "sewn twice: a hard, thick spot; removes the later copy",
+  "Drobinki wypełnień (< 2 mm²)": "Tiny fills (< 2 mm²)", "każda to rygle, obcięcie i puchate końcówki; usuwa je": "each one costs tie stitches, a trim and fluffy thread ends; removes them",
+  "Zakryte części wypełnień": "Hidden parts of fills", "szyte pod innym kolorem — twardo i więcej ściegów; wycina je (zostaje zakładka 0,4 mm, pod paskami węższymi niż 2 mm podkład zostaje)": "sewn under another colour: stiff and more stitches; cuts them out (a 0.4 mm underlap stays, and the base stays under strips narrower than 2 mm)",
+  "Kompensacja na cienkich satynach (< 0,7 mm)": "Pull compensation on thin satins (< 0.7 mm)", "wąska kolumna prawie nie ściąga, a kompensacja ją podwaja; ustawia 0": "a narrow column barely pulls in, and compensation nearly doubles it; sets 0",
+  "Własny odstęp rzędów rzadszy niż materiał": "Own row spacing sparser than the fabric's", "zwykle stara wartość — prześwity; wraca do odstępu z materiału": "usually an old value, leaving gaps; goes back to the fabric's spacing",
+  "Zaznacz wszystkie z tej grupy": "Select all in this group", "Poprawia całą grupę (Ctrl+Z cofa)": "Fixes the whole group (Ctrl+Z undoes)",
+  "Wszystkie poprawki naraz — jeden krok cofania (Ctrl+Z)": "All fixes at once: one undo step (Ctrl+Z)",
+  "Obiekty warstwy Oryginał są pomijane (przeliczane z obrazu). Ściegi i obcięcia przed i po — na pasku stanu.": "Objects on the Original layer are skipped (they are recomputed from the image). Stitches and trims before and after show in the status bar.",
+  "Poprawione · ściegi {0} → {1}, obcięcia {2} → {3}": "Fixed · stitches {0} → {1}, trims {2} → {3}",
 };

@@ -163,3 +163,9 @@ Automat, który robi to, co tu ręcznie skryptami w Pythonie:
 - zakryte części wypełnień (czarny tło w doom w 54 % pod zielonym) → opcjonalne wycinanie z zakładką;
 - raport: wkłucia, obcięcia, gęste miejsca (> 3 warstwy), ściegi < 0,3 mm, ostrzeżenie o flizelinie dla dzianiny.
 Forma: przycisk w panelu kontroli projektu (checks.rs już ma część ostrzeżeń) z listą „Napraw” / „Napraw wszystko”, każdą zmianę da się cofnąć (Ctrl+Z).
+
+## Sesja 2026-12-17: „Popraw projekt”
+- Panel „Popraw projekt” w zakładce Kontrola (fixes.rs, komendy `fix_plan` / `fix_design`): duplikaty, drobinki < 2 mm², kompensacja 0 na satynach < 0,7 mm, własny odstęp rzadszy niż materiał, zakryte części wypełnień. Liczone na bieżąco (~0,1 s na doom), „Napraw” per grupa i „Napraw wszystko” = jeden krok Ctrl+Z. Warstwa Oryginał pomijana.
+- Na kopii doom sprzed poprawek znajduje to samo, co poprawiane ręcznie (Fill 17 = kopia Fill 14, drobinki, cienkie satyny).
+- Zakryte części: wycinane tylko, gdy obiekt szyty sam ma ≥ 5 % mniej ściegów i nie więcej obcięć. W doom tło po wycięciu: tyle samo ściegów, obcięcia 3 → 18 (tatami z dziurami dzieli rzędy) — więc nie proponuje. Do zrobienia: tatami lepiej omijające dziury (wtedy wycinanie zacznie się opłacać).
+- **Błąd naprawiony:** `Mask::grown` przesuwał wynik o promień w prawo/dół → zakładka 0,4 mm była 0,8 mm z prawej/dołu i 0 z lewej/góry. Teraz symetryczna (test `grown_is_centered`).

@@ -66,7 +66,7 @@ impl Mask {
             for y in 0..h {
                 for x in 0..w {
                     out[y * w + x] = (0..=2 * r).any(|k| {
-                        let (sx, sy) = if horizontal { (x + k, y) } else { (x, y + k) };
+                        let (sx, sy) = if horizontal { (x + k, y + r) } else { (x + r, y + k) };
                         sx >= r && sy >= r && sx - r < w && sy - r < h && src[(sy - r) * w + sx - r]
                     });
                 }

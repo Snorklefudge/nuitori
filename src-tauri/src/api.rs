@@ -1110,6 +1110,25 @@ pub async fn optimize_order(state: tauri::State<'_, AppState>, params: Params) -
     Ok(out)
 }
 
+/// „Popraw projekt”: co da się poprawić automatycznie (nic nie zmienia).
+#[tauri::command]
+pub async fn fix_plan(state: tauri::State<'_, AppState>, params: Params) -> Res<Vec<stitch_engine::fixes::Fix>> {
+    let core = lock(&state);
+    Ok(stitch_engine::fixes::plan(&core.objects, params.stitch()))
+}
+
+/// „Popraw projekt”: stosuje poprawki o podanych kodach (jeden krok cofania).
+#[tauri::command]
+pub async fn fix_design(state: tauri::State<'_, AppState>, params: Params, codes: Vec<String>) -> Res<Output> {
+    let mut core = lock(&state);
+    let done = stitch_engine::fixes::apply(&mut core.objects, &codes, params.stitch());
+    let out = recompute(&mut core, &params);
+    if !done.is_empty() {
+        core.commit("Fix design", &params);
+    }
+    Ok(out)
+}
+
 /// Przenosi obiekty na inną warstwę haftu (na jej wierzch, w dotychczasowej kolejności).
 /// Obiekty Oryginału zostają — są przeliczane z obrazu.
 #[tauri::command]

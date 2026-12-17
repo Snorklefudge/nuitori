@@ -9,17 +9,17 @@
   import Check from "./Check.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
   import FontPicker from "./FontPicker.svelte";
-  import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings, Underlay, Issue, RefInfo } from "./types.ts";
+  import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings, Underlay, Issue, Fix, RefInfo } from "./types.ts";
   import { HOOPS, PRESETS, KIND_LABELS, KIND_SHORT, CURRENCIES } from "./constants.ts";
   let { source, out, obj, hoop, heightMm, fits, usable, editMode, price, currency, curSym, money,
-    fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings, selectObj, xfStitches, refsSelected = [], setRefs, addRef, extra = 0, tracing = null, traceRef, endTrace, stitchesToShapes, optimizeOrder, selectObjs,
+    fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings, selectObj, xfStitches, refsSelected = [], setRefs, addRef, extra = 0, tracing = null, traceRef, endTrace, stitchesToShapes, optimizeOrder, fixDesign, selectObjs,
     tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), params = $bindable(), settings = $bindable() }: {
     source: Source | null; out: Output | null; obj: Obj | null | undefined; hoop: Hoop; heightMm: number; fits: boolean;
     usable: Thread[]; editMode: boolean; price: number; currency: string; curSym: string; money: (p: number) => string;
     fitHoop: () => void; setTool: (t: string) => void; applyPreset: (i: number) => void; edit: (patch: ObjPatch) => void;
     setText: (patch: Partial<TextSpec>) => void; toggleEditMode: () => void; saveSettings: () => void; selectObj: (i: number) => void; xfStitches: (m: number[]) => void; stitchesToShapes: () => void;
     extra?: number; refsSelected?: RefInfo[]; setRefs: (p: Record<string, unknown>[], remove?: number[]) => void; addRef: (fromSource?: boolean) => void;
-    tracing?: number | null; traceRef: (id: number) => void; endTrace: (apply: boolean) => void; optimizeOrder: () => void; selectObjs: (idx: number[]) => void;
+    tracing?: number | null; traceRef: (id: number) => void; endTrace: (apply: boolean) => void; optimizeOrder: () => void; fixDesign: (codes: string[]) => void; selectObjs: (idx: number[]) => void;
     tab: string; hoopIdx: number; preset: number; params: Params; settings: Settings;
   } = $props();
   // Uwagi kontroli wzoru: tytuł grupy, wskazówka (raz na grupę), wartość przy obiekcie.
@@ -36,6 +36,34 @@
     return [...g];
   });
   let openIssue: Record<string, boolean> = $state({});
+  // „Popraw projekt” (fixes.rs): liczone na bieżąco, gdy zakładka kontroli jest otwarta.
+  const FIXES: Record<Fix["code"], { title: string; hint: string; val: (v: number) => string }> = {
+    duplicate: { title: t("Duplikaty (ten sam kształt i nić)"), hint: t("szyte dwa razy — twarde, grube miejsce; usuwa późniejszą kopię"), val: () => "" },
+    tiny_fill: { title: t("Drobinki wypełnień (< 2 mm²)"), hint: t("każda to rygle, obcięcie i puchate końcówki; usuwa je"), val: (v) => `${v.toFixed(1)} mm²` },
+    hidden: { title: t("Zakryte części wypełnień"), hint: t("szyte pod innym kolorem — twardo i więcej ściegów; wycina je (zostaje zakładka 0,4 mm, pod paskami węższymi niż 2 mm podkład zostaje)"), val: (v) => `−${v.toFixed(0)} %` },
+    thin_satin_comp: { title: t("Kompensacja na cienkich satynach (< 0,7 mm)"), hint: t("wąska kolumna prawie nie ściąga, a kompensacja ją podwaja; ustawia 0"), val: (v) => `${v.toFixed(2)} mm` },
+    spacing_override: { title: t("Własny odstęp rzędów rzadszy niż materiał"), hint: t("zwykle stara wartość — prześwity; wraca do odstępu z materiału"), val: (v) => `${v.toFixed(2)} mm` },
+  };
+  let fixes: Fix[] = $state([]);
+  let fixSeq = 0;
+  $effect(() => {
+    if (tab !== "opt" || !out) return;
+    const p = $state.snapshot(params);
+    const seq = ++fixSeq;
+    const id = setTimeout(async () => {
+      try {
+        const f = await invoke<Fix[]>("fix_plan", { params: p });
+        if (seq === fixSeq) fixes = f;
+      } catch { /* bez wzoru */ }
+    }, 250);
+    return () => clearTimeout(id);
+  });
+  const fixGroups = $derived.by(() => {
+    const g = new Map<Fix["code"], Fix[]>();
+    for (const f of fixes) if (out?.objects[f.obj]) g.set(f.code, [...(g.get(f.code) ?? []), f]);
+    return [...g];
+  });
+  let openFix: Record<string, boolean> = $state({});
   const RUN_REPEATS = [
     { value: 1, label: t("Pojedynczy") },
     { value: 3, label: t("Potrójny (bean) — jak satyna ~0,6 mm"), short: t("Potrójny") },
@@ -243,6 +271,33 @@
           {/each}
           {#if fits && !out.issues?.length}<div class="dim">✓ {t("Bez uwag")}</div>{/if}
           <div class="dim small">{t("Sprawdzane na bieżąco po każdej zmianie.")}</div>
+        </Panel>
+        <Panel title={t("Popraw projekt")}>
+          {#each fixGroups as [code, list] (code)}
+            <div class="igroup">
+              <div class="ihead">
+                <button class="flat eye" onclick={() => (openFix[code] = !openFix[code])}><Icon name={openFix[code] ? "caret" : "chevron"} size={12} /></button>
+                <span class="issue grow">{FIXES[code].title} · {list.length}</span>
+                <button class="flat small" onclick={() => selectObjs(list.map((f) => f.obj))} title={t("Zaznacz wszystkie z tej grupy")}>{t("Zaznacz")}</button>
+                <button class="flat small" onclick={() => fixDesign([code])} title={t("Poprawia całą grupę (Ctrl+Z cofa)")}>{t("Napraw")}</button>
+              </div>
+              <div class="dim small">{FIXES[code].hint}</div>
+              {#if openFix[code]}
+                <div class="ilist">
+                  {#each list as f (f.obj)}
+                    <button class="flat iobj" onclick={() => selectObj(f.obj)}><span class="grow">{tb(out.objects[f.obj].name)}</span>
+                      <span class="dim">{code === "duplicate" ? `= ${tb(out.objects[f.value]?.name ?? "")}` : FIXES[code].val(f.value)}</span></button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
+          {#if fixGroups.length}
+            <button onclick={() => fixDesign(fixGroups.map(([c]) => c))} title={t("Wszystkie poprawki naraz — jeden krok cofania (Ctrl+Z)")}>{t("Napraw wszystko")}</button>
+          {:else}
+            <div class="dim">✓ {t("Nic do poprawienia")}</div>
+          {/if}
+          <div class="dim small">{t("Obiekty warstwy Oryginał są pomijane (przeliczane z obrazu). Ściegi i obcięcia przed i po — na pasku stanu.")}</div>
         </Panel>
         <Panel title={t("Zmiany nici")}>
           <div class="kv"><span class="dim">{t("Zmiany nici")}</span><span>{Math.max(0, out.colors - 1)}</span></div>

@@ -86,3 +86,5 @@ export interface EditObj { index: number; vector: Vector }
 
 /** Kontrola wzoru: code → tekst w PropsPanel; obj = indeks obiektu (null = cały wzór); value w mm albo liczba. */
 export type Issue = { code: "wide_satin" | "thin_satin" | "narrow_fill" | "small_text" | "short_stitches"; obj: number | null; value: number };
+/** „Popraw projekt” (fixes.rs): proponowana zmiana obiektu `obj`; value: mm, mm² albo % (duplicate: indeks oryginału). */
+export type Fix = { code: "duplicate" | "tiny_fill" | "hidden" | "thin_satin_comp" | "spacing_override"; obj: number; value: number };
