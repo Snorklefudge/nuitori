@@ -335,3 +335,38 @@ mod real {
         eprintln!("ściegi {} → {}, obcięcia {} → {}, kolory {} → {}", before.stitches, after.stitches, before.trims, after.trims, before.colors, after.colors);
     }
 }
+
+/// Ile środka obrysów (satyny/ściegi proste) leży nad wcześniej szytym wypełnieniem (z zakładką):
+/// `NUI=… cargo test --release outline_cover -- --ignored --nocapture`.
+#[cfg(test)]
+mod outline_probe {
+    use crate::objects::{Geom, Kind};
+    #[test]
+    #[ignore]
+    fn outline_cover() {
+        let path = std::env::var("NUI").expect("NUI");
+        let p: crate::project::Project = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let objs: Vec<_> = p.objects.into_iter().filter_map(|o| o.into_object().unwrap()).collect();
+        let t0 = std::time::Instant::now();
+        let ul = crate::objects::underlaps(&objs);
+        eprintln!("underlaps {:?}", t0.elapsed());
+        let (mut n, mut raw, mut grown) = (0, 0, 0);
+        for (j, l) in objs.iter().enumerate() {
+            let (Geom::Line { pts, .. }, Kind::Satin | Kind::Running) = (&l.geom, l.kind) else { continue };
+            for q in crate::fill::resample(pts, 0.5) {
+                n += 1;
+                let fills = objs[..j].iter().enumerate().filter(|(_, o)| o.shown() && matches!(o.kind, Kind::Auto | Kind::Tatami | Kind::Contour | Kind::Gradient | Kind::Fur));
+                let mut r = false;
+                let mut g = false;
+                for (i, o) in fills {
+                    let Geom::Region(m) = &o.geom else { continue };
+                    r |= m.get_mm(q.0, q.1);
+                    g |= ul[i].as_ref().unwrap_or(m).get_mm(q.0, q.1);
+                }
+                raw += r as usize;
+                grown += g as usize;
+            }
+        }
+        eprintln!("punkty obrysów {n}: nad wypełnieniem {:.0} % (bez zakładki {:.0} %)", grown as f32 * 100.0 / n as f32, raw as f32 * 100.0 / n as f32);
+    }
+}
