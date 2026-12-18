@@ -37,7 +37,7 @@
 
   let params = $state<Params>({
     width_mm: 90, colors: 5, remove_bg: false, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.0,
-    spacing: 0.25, stitch_len: 3.0, pull_comp: 0, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0, full_frame: false,
+    spacing: 0.4, stitch_len: 4.0, pull_comp: 0.35, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0, full_frame: false,
   });
   let hoopIdx = $state(2);
   let preset = $state(0);

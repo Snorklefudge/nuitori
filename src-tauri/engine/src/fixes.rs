@@ -335,3 +335,55 @@ mod real {
         eprintln!("ściegi {} → {}, obcięcia {} → {}, kolory {} → {}", before.stitches, after.stitches, before.trims, after.trims, before.colors, after.colors);
     }
 }
+
+/// Gęstość pliku maszyny: `FILES="a.pes;b.dst" cargo test --release density_probe -- --ignored --nocapture`.
+/// Średni odstęp ≈ pokryta powierzchnia / długość nici (wypełnienie co s mm ma 1/s mm nici na mm²).
+#[cfg(test)]
+mod density_probe {
+    #[test]
+    #[ignore]
+    fn density_probe() {
+        for f in std::env::var("FILES").unwrap().split(';') {
+            let ext = f.rsplit('.').next().unwrap().to_lowercase();
+            let d = crate::formats::read_machine(&std::fs::read(f).unwrap(), &ext).unwrap();
+            let cell = 0.5f32;
+            let mut cov = std::collections::HashSet::new();
+            let (mut len, mut n) = (0f32, 0usize);
+            for b in &d.blocks {
+                for w in b.points.windows(2) {
+                    if w[1].kind != crate::design::Move::Stitch || w[0].kind != crate::design::Move::Stitch { continue; }
+                    n += 1;
+                    let l = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+                    if l > 12.0 { continue; }
+                    len += l;
+                    let k = (l / 0.1).ceil().max(1.0) as usize;
+                    for i in 0..=k {
+                        let t = i as f32 / k as f32;
+                        let (x, y) = (w[0].x + t * (w[1].x - w[0].x), w[0].y + t * (w[1].y - w[0].y));
+                        cov.insert(((x / cell).floor() as i32, (y / cell).floor() as i32));
+                    }
+                }
+            }
+            let area = cov.len() as f32 * cell * cell;
+            let mut h = [0usize; 6];
+            for b in &d.blocks {
+                for w in b.points.windows(2).filter(|w| w[0].kind == crate::design::Move::Stitch && w[1].kind == crate::design::Move::Stitch) {
+                    let l = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+                    h[[0.5, 1.0, 1.5, 2.5, 3.5, f32::MAX].iter().position(|&e| l < e).unwrap()] += 1;
+                }
+            }
+            let mut long = std::collections::BTreeMap::new();
+            for b in &d.blocks {
+                for w in b.points.windows(2).filter(|w| w[0].kind == crate::design::Move::Stitch && w[1].kind == crate::design::Move::Stitch) {
+                    let l = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+                    if l >= 2.5 && l < 9.0 { *long.entry((l * 2.0) as i32).or_insert(0usize) += 1; }
+                }
+            }
+            eprintln!("  długie (co 0,5 mm): {:?}", long.iter().map(|(k, v)| (*k as f32 / 2.0, *v)).collect::<Vec<_>>());
+            eprintln!("  <0,5 {} | 0,5–1 {} | 1–1,5 {} | 1,5–2,5 {} | 2,5–3,5 {} | >3,5 {}", h[0], h[1], h[2], h[3], h[4], h[5]);
+            let s = d.stats();
+            eprintln!("{}: {:.0}×{:.0} mm, ściegi {}, pokryte {:.0} mm², {:.1} ściegu/mm², średni odstęp ≈ {:.2} mm, śr. ścieg {:.2} mm",
+                f.rsplit(['/', '\\']).next().unwrap(), s.width_mm, s.height_mm, n, area, n as f32 / area, area / len, len / n as f32);
+        }
+    }
+}
