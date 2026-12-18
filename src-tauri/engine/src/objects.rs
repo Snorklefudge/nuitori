@@ -812,10 +812,9 @@ fn satin_on_fill(objects: &[Object]) -> Vec<bool> {
 /// (ściąganie nici) i widać między nimi materiał, więc niższe wchodzi trochę pod wyższe.
 pub const UNDERLAP: f32 = 0.4;
 
-/// Dla każdego wypełnienia: obszar powiększony o UNDERLAP tylko tam, gdzie zakryje go obszar albo linia
-/// (satyna, ścieg prosty) szyte później — po ściągnięciu nici wypełnienie zostaje pod obrysem zamiast
-/// odsłonić materiał, a spod linii nie wystaje (None = bez zmian). Wierzchni obiekt zostaje z ostrym brzegiem.
-pub(crate) fn underlaps(objects: &[Object]) -> Vec<Option<Mask>> {
+/// Dla każdego wypełnienia: obszar powiększony o UNDERLAP tylko tam, gdzie zakryje go obszar szyty później
+/// (None = bez zmian). Wierzchni obiekt zostaje z ostrym brzegiem.
+fn underlaps(objects: &[Object]) -> Vec<Option<Mask>> {
     let fill = |o: &Object| o.shown() && o.parts.is_empty() && matches!(o.kind, Kind::Auto | Kind::Tatami | Kind::Contour | Kind::Gradient | Kind::Fur);
     let near = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 - UNDERLAP <= b.2 && b.0 <= a.2 + UNDERLAP && a.1 - UNDERLAP <= b.3 && b.1 <= a.3 + UNDERLAP;
     objects.iter().enumerate().map(|(i, o)| {
@@ -823,36 +822,14 @@ pub(crate) fn underlaps(objects: &[Object]) -> Vec<Option<Mask>> {
         if !fill(o) {
             return None;
         }
-        let later_objs: Vec<&Object> = objects[i + 1..].iter()
+        let later: Vec<&Mask> = objects[i + 1..].iter()
             .filter(|l| l.shown() && l.kind != Kind::Applique && near(o.bbox, l.bbox))
+            .filter_map(|l| match &l.geom { Geom::Region(lm) => Some(lm), _ => None })
             .collect();
-        let later: Vec<&Mask> = later_objs.iter().filter_map(|l| match &l.geom { Geom::Region(lm) => Some(lm), _ => None }).collect();
-        // Linie: (punkty, połowa szerokości); ścieg prosty liczony jako 0,3 mm.
-        let lines: Vec<(&[(f32, f32)], f32)> = later_objs.iter().filter(|l| l.parts.is_empty()).filter_map(|l| match (&l.geom, l.kind) {
-            (Geom::Line { pts, width }, Kind::Satin) => Some((pts.as_slice(), width / 2.0)),
-            (Geom::Line { pts, .. }, Kind::Running) => Some((pts.as_slice(), 0.15)),
-            _ => None,
-        }).collect();
-        if later.is_empty() && lines.is_empty() {
+        if later.is_empty() {
             return None;
         }
         let mut g = m.grown(UNDERLAP);
-        // Linie narysowane w siatce `g` (tylko odcinki w jej zasięgu).
-        let mut lm = vec![false; if lines.is_empty() { 0 } else { g.w * g.h }];
-        for (pts, h) in &lines {
-            for w in pts.windows(2) {
-                let (x0, x1) = (((w[0].0.min(w[1].0) - h - g.ox) * g.ppm).floor().max(0.0) as usize, ((w[0].0.max(w[1].0) + h - g.ox) * g.ppm).ceil().max(0.0) as usize);
-                let (y0, y1) = (((w[0].1.min(w[1].1) - h - g.oy) * g.ppm).floor().max(0.0) as usize, ((w[0].1.max(w[1].1) + h - g.oy) * g.ppm).ceil().max(0.0) as usize);
-                for y in y0..y1.min(g.h) {
-                    for x in x0..x1.min(g.w) {
-                        let p = (g.ox + (x as f32 + 0.5) / g.ppm, g.oy + (y as f32 + 0.5) / g.ppm);
-                        if seg_dist(w[0], w[1], p) <= *h {
-                            lm[y * g.w + x] = true;
-                        }
-                    }
-                }
-            }
-        }
         let mut changed = false;
         for y in 0..g.h {
             for x in 0..g.w {
@@ -864,7 +841,7 @@ pub(crate) fn underlaps(objects: &[Object]) -> Vec<Option<Mask>> {
                 if m.get_mm(px, py) {
                     continue;
                 }
-                if lm.get(k) == Some(&true) || later.iter().any(|l| l.get_mm(px, py)) {
+                if later.iter().any(|l| l.get_mm(px, py)) {
                     changed = true;
                 } else {
                     g.data[k] = false;
@@ -1432,27 +1409,6 @@ mod vector_tests {
         let on_fill = span(&mut vec![fill, sat()]);
         assert!((alone - 4.0).abs() < 0.05, "sama: {alone}");
         assert!((on_fill - 3.6).abs() < 0.05, "na fillu: {on_fill}");
-    }
-
-    /// Wypełnienie kończy się na brzegu obrysu (satyna 1 mm szyta później): wchodzi pod linię, ale nie wystaje za nią.
-    #[test]
-    fn fill_goes_under_a_later_outline_but_not_past_it() {
-        let t = crate::threads::polyneon();
-        let mut m = crate::fill::Mask::new(200, 200, 10.0);
-        for y in 0..200 {
-            for x in 0..100 {
-                m.data[y * 200 + x] = true; // 0–10 mm
-            }
-        }
-        let mut f = super::Object::region("f".into(), t[0].clone(), 0.0, m).unwrap();
-        f.kind = super::Kind::Tatami;
-        // Satyna 1 mm wzdłuż x = 10,5 (od 10 do 11 mm) — przylega do brzegu wypełnienia.
-        let mut s = super::Object::line("s".into(), t[1].clone(), vec![(10.5, 0.0), (10.5, 20.0)], 1.0).unwrap();
-        s.kind = super::Kind::Satin;
-        let u = super::underlaps(&[f, s]);
-        let g = u[0].as_ref().expect("zakładka pod obrysem");
-        assert!(g.get_mm(10.15, 10.0) && g.get_mm(10.35, 10.0));
-        assert!(!g.get_mm(10.6, 10.0));
     }
 
     #[test]
