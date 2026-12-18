@@ -12,6 +12,7 @@ pub mod photo;
 pub mod project;
 pub mod regions;
 pub mod render;
+pub mod sampler;
 pub mod select;
 pub mod shapes;
 pub mod threads;

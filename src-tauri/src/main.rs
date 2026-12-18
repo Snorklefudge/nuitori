@@ -7,7 +7,7 @@ use stitch_engine::design::{ColorBlock, Design};
 use stitch_engine::fill::{tatami, FillParams, Mask, PathBuilder};
 
 const CLI_STITCH: objects::StitchParams =
-    objects::StitchParams { spacing: 0.25, stitch_len: 3.0, pull_comp: 0.0, underlay: stitch_engine::fill::Underlay::Auto };
+    objects::StitchParams { spacing: 0.4, stitch_len: 4.0, pull_comp: 0.35, underlay: stitch_engine::fill::Underlay::Auto };
 
 /// Zapis pliku maszyny (format wg rozszerzenia: pes, dst, jef, exp) + podglądu PNG (tryby bez okna, do testów).
 fn export(objs: &mut [objects::Object], out: &str) {
@@ -51,6 +51,11 @@ fn export(objs: &mut [objects::Object], out: &str) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        // nuitori --sampler próbnik.pes  (próbnik gęstości / kompensacji / satyn na koszulkę)
+        [_, "--sampler", out] => {
+            export(&mut stitch_engine::sampler::sampler(), out);
+            return;
+        }
         [_, "--test", out] => {
             std::fs::write(out, pes::write_pes(&test_design(), "TEST")).expect("zapis pliku");
             render::render(&test_design(), Some([255, 255, 255]), 20.0).0.save(format!("{out}.png")).unwrap();
