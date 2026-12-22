@@ -229,6 +229,25 @@ function targets(s: State, w: number, h: number) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.tex[2], 0);
 }
 
+/// Realistyczny obrazek całego wzoru (PNG w base64) z marginesem 5 mm. `fabric` = kolor tła, null = przezroczyste.
+/// null = brak WebGL2 (wtedy rysuje silnik po staremu).
+export function realisticPng(blocks: Block[], fabric: string | null, pull: number): string | null {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const b of blocks) for (const r of b.runs) for (let i = 0; i < r.length; i += 2) {
+    (x0 = Math.min(x0, r[i])), (x1 = Math.max(x1, r[i]));
+    (y0 = Math.min(y0, r[i + 1])), (y1 = Math.max(y1, r[i + 1]));
+  }
+  if (x0 > x1) return null;
+  const M = 5, w = x1 - x0 + 2 * M, h = y1 - y0 + 2 * M;
+  const k = Math.min(20, 4000 / Math.max(w, h)); // 20 px/mm ≈ 500 dpi, najwyżej 4000 px
+  const c = document.createElement("canvas");
+  (c.width = Math.round(w * k)), (c.height = Math.round(h * k));
+  const ctx = c.getContext("2d")!;
+  if (fabric) (ctx.fillStyle = fabric), ctx.fillRect(0, 0, c.width, c.height);
+  if (!paintRealistic(ctx, blocks, k, (M - x0) * k, (M - y0) * k, { pull })) return null;
+  return c.toDataURL("image/png").split(",")[1];
+}
+
 let meshKey: { blocks: Block[]; hidden: string; pull: number } | null = null;
 
 /// Rysuje ściegi na ctx (piksele urządzenia). k = px urządzenia na mm, (ox, oy) = położenie (0, 0) mm w px urządzenia.

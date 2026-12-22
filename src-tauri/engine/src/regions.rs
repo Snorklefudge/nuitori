@@ -163,72 +163,103 @@ pub fn edge_run(mask: &Mask, inset: f32, path: &mut PathBuilder) {
     }
 }
 
+/// Przejście wewnątrz własnego kształtu ściegami zamiast obcięcia: po miejscach jeszcze nieszytych (zakryją je następne linie),
+/// po gotowych tylko kawałek. Gdy się nie da, igła zostaje na miejscu i decyduje `PathBuilder::go`.
+fn travel(mask: &Mask, dist: &[f32], covered: &Mask, to: (f32, f32), path: &mut PathBuilder) {
+    let Some(here) = path.pos().filter(|h| dist2(*h, to) > crate::fill::MAX_TRAVEL_STITCH.powi(2)) else { return };
+    let way = crate::route::route(here, to, |x, y| {
+        if !mask.get_mm(x, y) {
+            return 0.0;
+        }
+        let k = ((y - mask.oy) * mask.ppm) as usize * mask.w + ((x - mask.ox) * mask.ppm) as usize;
+        match dist[k] {
+            d if d < 0.4 => 2.5,
+            _ if !covered.data[k] => 1.0,
+            d if d <= 0.9 => 2.0,
+            _ => crate::route::VISIBLE,
+        }
+    });
+    for (x, y) in way.iter().flat_map(|w| resample(w, 2.0).into_iter().skip(1)) {
+        path.stitch(x, y);
+    }
+}
+
 pub fn contour(mask: &Mask, spacing: f32, len: f32, path: &mut PathBuilder) {
     let dist = distance(mask);
     let max = dist.iter().copied().fold(0.0, f32::max);
     // Krótszy ścieg, żeby nie ścinać zakrętów warstwic.
     let len = len.min(1.8);
     let mut covered = Mask { data: vec![false; mask.data.len()], ..mask.clone() };
-    let mut level = spacing / 2.0;
-    while level < max {
-        let mut lines: Vec<Vec<(f32, f32)>> =
-            iso_lines(mask, &dist, level).into_iter().filter(|l| poly_len(l) > 1.0).collect();
-        // Najbliższa linia najpierw; zamknięte pętle zaczynamy w punkcie najbliższym igle.
-        while !lines.is_empty() {
-            let here = path.pos().unwrap_or((0.0, 0.0));
-            let (i, k) = lines
-                .iter()
-                .enumerate()
-                .flat_map(|(i, l)| {
-                    let closed = dist2(l[0], *l.last().unwrap()) < 0.01;
-                    let ks: Vec<usize> = if closed { (0..l.len()).collect() } else { vec![0, l.len() - 1] };
-                    ks.into_iter().map(move |k| (i, k, l[k]))
-                })
-                .min_by(|a, b| dist2(a.2, here).total_cmp(&dist2(b.2, here)))
-                .map(|(i, k, _)| (i, k))
-                .unwrap();
-            let mut l = lines.swap_remove(i);
-            if dist2(l[0], *l.last().unwrap()) < 0.01 {
-                l.pop();
-                let k = k.min(l.len() - 1);
-                l.rotate_left(k);
-                l.push(l[0]);
-            } else if k != 0 {
-                l.reverse();
-            }
-            let pts = resample(&l, len);
-            path.go(pts[0].0, pts[0].1);
-            for &(x, y) in &pts[1..] {
-                path.stitch(x, y);
-            }
-            for w in pts.windows(2) {
-                stamp(&mut covered, w[0], w[1], spacing * 0.6);
-            }
+    let mut lines: Vec<(usize, Vec<(f32, f32)>)> = std::iter::successors(Some(spacing / 2.0), |l| Some(l + spacing)).take_while(|l| *l < max).enumerate()
+        .flat_map(|(n, level)| iso_lines(mask, &dist, level).into_iter().filter(|l| poly_len(l) > 1.0).map(move |l| (n, l)))
+        .collect();
+    // Najbliższa nieszyta linia, niezależnie od poziomu: odnoga kształtu szyta do końca, dopiero potem następna
+    // (poziom po poziomie igła skakała między odnogami przy każdej warstwicy). Start od brzegu, zamknięte pętle od punktu przy igle.
+    let mut first = true;
+    while !lines.is_empty() {
+        let here = path.pos().unwrap_or((0.0, 0.0));
+        let near = |l: &[(f32, f32)]| {
+            let closed = dist2(l[0], l[l.len() - 1]) < 0.01;
+            let step = if closed { 1 } else { l.len() - 1 };
+            (0..l.len()).step_by(step).map(|k| (dist2(l[k], here), k)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
+        };
+        // Przy podobnej odległości najpierw linia bliżej brzegu, żeby nie zostawiać jej na powrót.
+        let (_, _, i, k) = lines.iter().enumerate().filter(|(_, l)| !first || l.0 == lines[0].0)
+            .map(|(i, (n, l))| { let (d, k) = near(l); ((d.sqrt() / 0.1) as u32, *n, i, k) })
+            .min().unwrap();
+        let mut l = lines.remove(i).1;
+        if dist2(l[0], *l.last().unwrap()) < 0.01 {
+            l.pop();
+            let k = k.min(l.len() - 1);
+            l.rotate_left(k);
+            l.push(l[0]);
+        } else if k != 0 {
+            l.reverse();
         }
-        level += spacing;
+        let pts = resample(&l, len);
+        if !std::mem::take(&mut first) {
+            travel(mask, &dist, &covered, pts[0], path);
+        }
+        path.go(pts[0].0, pts[0].1);
+        for &(x, y) in &pts[1..] {
+            path.stitch(x, y);
+        }
+        for w in pts.windows(2) {
+            stamp(&mut covered, w[0], w[1], spacing * 0.6);
+        }
     }
     // Dopełnienie: szpary na „grzbietach”, gdzie spotykają się warstwice z przeciwnych stron.
     let gaps = Mask { data: mask.data.iter().zip(&covered.data).map(|(&m, &c)| m && !c).collect(), ..mask.clone() };
     let r = (0.4 * mask.ppm).ceil() as isize;
-    for comp in components(&gaps) {
-        if (comp.data.iter().filter(|&&b| b).count() as f32) / (comp.ppm * comp.ppm) < 0.15 {
-            continue;
+    let mut comps: Vec<Mask> = components(&gaps).into_iter()
+        .filter(|c| c.data.iter().filter(|&&b| b).count() as f32 / (c.ppm * c.ppm) >= 0.15).collect();
+    while !comps.is_empty() {
+        let here = path.pos().unwrap_or((0.0, 0.0));
+        let mid = |c: &Mask| (c.ox + c.w as f32 / c.ppm / 2.0, c.oy + c.h as f32 / c.ppm / 2.0);
+        let i = (0..comps.len()).min_by(|&a, &b| dist2(mid(&comps[a]), here).total_cmp(&dist2(mid(&comps[b]), here))).unwrap();
+        let comp = comps.swap_remove(i);
+        // Do najbliższego punktu szpary; dalej prowadzi już tatami.
+        let to = (0..comp.data.len()).filter(|&k| comp.data[k])
+            .map(|k| (comp.ox + ((k % comp.w) as f32 + 0.5) / comp.ppm, comp.oy + ((k / comp.w) as f32 + 0.5) / comp.ppm))
+            .min_by(|a, b| dist2(*a, here).total_cmp(&dist2(*b, here)));
+        if let Some(to) = to {
+            travel(mask, &dist, &covered, to, path);
         }
         // Szparę poszerzamy o 0.4 mm (w obrębie kształtu), żeby rzędy tatami miały długość.
-        let mut fill = Mask { data: vec![false; mask.data.len()], ..mask.clone() };
+        // Maska tylko wielkości szpary: szpar bywają tysiące.
         let (ox, oy) = (((comp.ox - mask.ox) * mask.ppm).round() as isize, ((comp.oy - mask.oy) * mask.ppm).round() as isize);
+        let (x0, y0) = ((ox - r).max(0), (oy - r).max(0));
+        let (x1, y1) = ((ox + comp.w as isize + r).min(mask.w as isize), (oy + comp.h as isize + r).min(mask.h as isize));
+        let mut fill = Mask::new((x1 - x0) as usize, (y1 - y0) as usize, mask.ppm);
+        (fill.ox, fill.oy) = (mask.ox + x0 as f32 / mask.ppm, mask.oy + y0 as f32 / mask.ppm);
         for y in 0..comp.h as isize {
             for x in 0..comp.w as isize {
-                if !comp.data[(y * comp.w as isize + x) as usize] {
+                if !comp.data[y as usize * comp.w + x as usize] {
                     continue;
                 }
-                for dy in -r..=r {
-                    for dx in -r..=r {
-                        let (fx, fy) = (ox + x + dx, oy + y + dy);
-                        if fx >= 0 && fy >= 0 && (fx as usize) < mask.w && (fy as usize) < mask.h {
-                            let i = fy as usize * mask.w + fx as usize;
-                            fill.data[i] |= mask.data[i];
-                        }
+                for fy in (oy + y - r).max(y0)..(oy + y + r + 1).min(y1) {
+                    for fx in (ox + x - r).max(x0)..(ox + x + r + 1).min(x1) {
+                        fill.data[(fy - y0) as usize * fill.w + (fx - x0) as usize] |= mask.data[fy as usize * mask.w + fx as usize];
                     }
                 }
             }

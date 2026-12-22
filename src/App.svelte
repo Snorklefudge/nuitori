@@ -9,6 +9,7 @@
   import ContextMenu from "./lib/ContextMenu.svelte";
   import * as X from "./lib/transform.ts";
   import Modal from "./lib/Modal.svelte";
+  import { realisticPng } from "./lib/realistic.ts";
   import { booleanOp, closedShape, type BoolOp } from "./lib/boolean.ts";
   import SnapMenu from "./lib/SnapMenu.svelte";
   import { SNAP_DEFAULT, type SnapCfg } from "./lib/snap.ts";
@@ -253,7 +254,7 @@
   }
 
   // ---- plik ----
-  async function open(path: string | null = null, blank = false, imp = false) {
+  async function open(path: string | null = null, blank = false, imp = false, rec = false) {
     if (!imp && !(await confirmDiscard())) return;
     // Obraz rastrowy do otwartego projektu = nowy obiekt-obraz w aktywnej warstwie.
     if (imp && source && (!path || /\.(png|jpe?g|bmp|webp|gif)$/i.test(path))) return addRef(false, path);
@@ -278,7 +279,8 @@
       return;
     }
     try {
-      const info = await invoke<Source | null>(blank ? "new_file" : "open_file", blank ? {} : { path, import: imp, fit: [hoop.w - 4, hoop.h - 4] });
+      const info = await (rec ? invoke<Source | null>("recover", { path, open: true })
+        : invoke<Source | null>(blank ? "new_file" : "open_file", blank ? {} : { path, import: imp, fit: [hoop.w - 4, hoop.h - 4] }));
       if (!info) return;
       if (imp && source) {
         // SVG do otwartego projektu: nowy Oryginał, warstwy haftu zostają.
@@ -300,7 +302,7 @@
       selected = null;
       view = "stitches";
       const pr = info.project;
-      projectFile = pr?.file ?? null;
+      projectFile = pr?.file || null;
       if (pr) {
         Object.assign(params, pr.params);
         const u = pr.ui ?? {};
@@ -309,7 +311,7 @@
         if (u.fabric) fabric = u.fabric;
         if (u.wandTol != null) wandTol = u.wandTol;
         selImage = pr.overlay;
-        status = t("Otwarto projekt {0}", pr.file);
+        status = rec ? t("Odzyskano projekt. Zapisz go (Ctrl+S).") : t("Otwarto projekt {0}", pr.file);
         refImgs = {};
         // Starszy tryb „obraz jako podkład”: zamiana na obiekt-podkład.
         if (pr.params.image_ref && !info.blank && !(pr as any).refs?.length) addRef(true);
@@ -343,10 +345,12 @@
     params.width_mm = Math.floor(Math.min(hoop.w - 4, (hoop.h - 4) / aspect));
   }
 
+  const projectUi = () => ({ hoopIdx, preset, fabric, wandTol });
+
   // Projekt .nui — w kolejce, żeby zapisać stan po wszystkich oczekujących zmianach.
   function saveProject(saveAs, path?: string) {
     if (!source) return;
-    const ui = { hoopIdx, preset, fabric, wandTol };
+    const ui = projectUi();
     enqueue(`project:${Math.random()}`, async () => {
       try {
         const name = await invoke<string | null>("save_project", { params: snap(), ui, saveAs, path });
@@ -370,7 +374,13 @@
   async function saveNow(kind): Promise<null> {
     try {
       const rgb = [1, 3, 5].map((i) => parseInt(fabric.slice(i, i + 2), 16));
-      const path = await invoke<string | null>("save", { kind, fabric: rgb, price: out ? money(price) : null });
+      const texts = kind !== "template" ? null : { up: t("GÓRA"), scale: t("Drukuj w skali 100%: ta kreska ma mieć dokładnie 50 mm."), steps: [
+        t("1. Wytnij po ramce i zrób dziurkę w kółku. 2. Przyłóż do materiału, zaznacz środek i oba końce pionowej kreski."),
+        t("3. Na maszynie ustaw wskaźnik igły na środek, potem sprawdź kreskę. Jeśli schodzi z kreski, obróć wzór."),
+      ] };
+      // Obrazek jak w widoku realistycznym (ta sama połowa kompensacji); „png_clear” bez tła, do sklepu i na koszulkę.
+      const image = out && kind.startsWith("png") ? realisticPng(out.blocks, kind === "png" ? fabric : null, params.pull_comp / 2) : null;
+      const path = await invoke<string | null>("save", { path: (window as any).__nuiSaveTo, image, kind, fabric: rgb, price: out ? money(price) : null, texts });
       if (path) status = t("Zapisano {0}", path);
     } catch (e) {
       status = t("Błąd zapisu: ") + e;
@@ -438,11 +448,11 @@
   /// Kolejność szycia pod mniej zmian nici; indeksy obiektów się zmieniają, więc zaznaczenie znika.
   function optimizeOrder() {
     if (!out) return;
-    const before = Math.max(0, out.colors - 1);
+    const [before, trims] = [Math.max(0, out.colors - 1), out.trims];
     (selected = null), (selExtra = []);
     enqueue("optimize", async () => {
       const r = await invoke<Output>("optimize_order", { params: snap() });
-      nextStatus = t("Zmiany nici: {0} → {1}", before, Math.max(0, r.colors - 1));
+      nextStatus = t("Zmiany nici: {0} → {1}, obcięcia: {2} → {3}", before, Math.max(0, r.colors - 1), trims, r.trims);
       return r;
     });
   }
@@ -758,7 +768,25 @@
       while (running || queue.length) await new Promise((ok) => setTimeout(ok, 50));
       return r?.(!(await invoke<boolean>("is_dirty")));
     }
+    if (choice === "discard") await invoke("discard_recovery");
     r?.(choice === "discard");
+  }
+
+  // ---- autozapis: co minutę kopia niezapisanego projektu, po awarii pytanie o odzyskanie ----
+  let recovered: { path: string; name: string; minutes: number }[] = $state([]);
+  async function autosave() {
+    // Zmiany w toku: ten zapis przepada, następny za minutę.
+    if (!source || running || queue.length) return;
+    try {
+      await invoke("autosave", { params: snap(), ui: projectUi() });
+    } catch (e) {
+      status = t("Błąd autozapisu: ") + e;
+    }
+  }
+  async function answerRecovery(r: { path: string }, take: boolean) {
+    recovered = take ? [] : recovered.filter((x) => x !== r);
+    if (take) await open(r.path, false, false, true);
+    else await invoke("recover", { path: r.path, open: false }).catch((e) => (status = String(e)));
   }
 
   /// Obiekt przeciągnięty lewym przyciskiem (Object Mode).
@@ -1189,7 +1217,10 @@
       if (!s.ui.supported && n >= 3 && (n - 3) % 5 === 0) setTimeout(() => (showSupport = true), 1500);
       const f = await invoke<string | null>("startup_file");
       if (f) open(f);
+      recovered = await invoke("recoveries");
     })();
+    const saver = setInterval(autosave, 60_000);
+    (window as any).__nuiAutosave = autosave;
     // Upuszczony projekt otwiera się; obraz / SVG na otwarty projekt trafia do niego jako Oryginał.
     const un = getCurrentWebview().onDragDropEvent((e) => {
       if (e.payload.type !== "drop" || !e.payload.paths?.length) return;
@@ -1203,6 +1234,7 @@
       if (await confirmDiscard()) win.destroy();
     });
     return () => {
+      clearInterval(saver);
       un.then((f) => f());
       unClose.then((f) => f());
     };
@@ -1426,6 +1458,19 @@
 
 
 
+
+{#if recovered.length}
+  <Modal title={t("Odzyskiwanie projektu")} onclose={() => (recovered = [])} width={460}>
+    <div>{t("Program nie zamknął się poprawnie. Zostały kopie niezapisanych projektów:")}</div>
+    {#each recovered as r (r.path)}
+      <div class="row-inline" style="margin-top:8px">
+        <span style="flex:1">{r.name || t("Projekt bez nazwy")} <span class="dim">· {r.minutes < 90 ? t("{0} min temu", r.minutes) : t("{0} godz. temu", Math.round(r.minutes / 60))}</span></span>
+        <button class="primary" onclick={() => answerRecovery(r, true)}>{t("Odzyskaj")}</button>
+        <button class="flat" onclick={() => answerRecovery(r, false)}>{t("Usuń kopię")}</button>
+      </div>
+    {/each}
+  </Modal>
+{/if}
 
 {#if askSave}
   <Modal title={t("Niezapisane zmiany")} onclose={() => answerSave("cancel")} width={420}>

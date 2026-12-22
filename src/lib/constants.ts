@@ -61,14 +61,24 @@ export const KIND_LABELS = {
   gradient: t("Gradient (cieniowanie)"),
   fur: t("Sierść (postrzępione)"),
   cross: t("Kratka (lekkie tło)"),
+  motif: t("Wzorki (serca, łuski, gwiazdy…)"),
   satin: t("Satyna"),
   running: t("Ścieg prosty"),
   stitches: t("Gotowe ściegi (z pliku maszyny)"),
   applique: t("Aplikacja (naszywany materiał)"),
 };
+/// Faktura pełnego wypełnienia (układ wkłuć) i motywy wzorków.
+export const PATTERNS = [
+  { value: "plain", label: t("Gładka") }, { value: "brick", label: t("Cegiełki") }, { value: "zigzag", label: t("Jodełka") },
+  { value: "wave", label: t("Fale") }, { value: "diamond", label: t("Romby") },
+];
+export const MOTIFS = [
+  { value: "scales", label: t("Łuski") }, { value: "diamonds", label: t("Romby") }, { value: "waves", label: t("Fale") },
+  { value: "hearts", label: t("Serca") }, { value: "stars", label: t("Gwiazdy") },
+];
 /// Krótkie nazwy na przycisku listy (pełne w rozwinięciu i w podpowiedzi).
 export const KIND_SHORT = {
-  auto: t("Auto"), tatami: t("Tatami"), contour: t("Konturowe"), gradient: t("Gradient"), fur: t("Sierść"), cross: t("Kratka"),
+  auto: t("Auto"), tatami: t("Tatami"), contour: t("Konturowe"), gradient: t("Gradient"), fur: t("Sierść"), cross: t("Kratka"), motif: t("Wzorki"),
   satin: t("Satyna"), running: t("Ścieg prosty"), stitches: t("Z pliku"), applique: t("Aplikacja"),
 };
 export const CARD_MM = [85.6, 53.98];

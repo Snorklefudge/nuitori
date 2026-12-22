@@ -10,7 +10,7 @@
   import ThreadPicker from "./ThreadPicker.svelte";
   import FontPicker from "./FontPicker.svelte";
   import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings, Underlay, Issue, Fix, RefInfo } from "./types.ts";
-  import { HOOPS, PRESETS, KIND_LABELS, KIND_SHORT, CURRENCIES } from "./constants.ts";
+  import { HOOPS, PRESETS, KIND_LABELS, KIND_SHORT, PATTERNS, MOTIFS, CURRENCIES } from "./constants.ts";
   let { source, out, obj, hoop, heightMm, fits, usable, editMode, price, currency, curSym, money,
     fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings, selectObj, xfStitches, refsSelected = [], setRefs, addRef, extra = 0, tracing = null, traceRef, endTrace, stitchesToShapes, optimizeOrder, fixDesign, selectObjs,
     tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), params = $bindable(), settings = $bindable() }: {
@@ -181,7 +181,7 @@
           {/snippet}
           <div class="pair">
             <ThreadPicker thread={obj.thread} threads={usable} onchange={(code) => edit({ thread_code: code })} />
-            <Dropdown value={obj.kind} options={obj.kinds.map((k) => ({ value: k, label: KIND_LABELS[k], short: KIND_SHORT[k] }))} onchange={(k) => edit({ kind: k })} />
+            <Dropdown value={obj.kind} options={obj.kinds.map((k) => ({ value: k, label: KIND_LABELS[k], short: KIND_SHORT[k] }))} onchange={(k) => edit(k === "motif" ? { kind: k, angle: 0 } : { kind: k })} />
             {#if help}<span class="info" title={help}>ⓘ</span>{/if}
           </div>
           {#if obj.vector?.text}
@@ -232,6 +232,24 @@
               </div>
             {/if}
           {/if}
+          {#if obj.kind === "motif"}
+            <div class="field"><span class="dim">{t("Wzorek")}</span>
+              <Dropdown value={obj.opts.motif ?? "scales"} options={MOTIFS} onchange={(v: string) => edit({ motif: v })} /></div>
+            <NumField label={t("Wielkość wzorka")} value={obj.opts.motif_size ?? 6} min={3} max={30} step={0.5} decimals={1} unit=" mm" onchange={(v) => edit({ motif_size: v })} />
+          {/if}
+          {#if obj.width == null && (obj.kind === "tatami" || obj.kind === "gradient")}
+            <div class="field" title={t("Układ wkłuć na powierzchni. Krycie bez zmian; romby mają ok. 20% więcej ściegów.")}><span class="dim">{t("Faktura")}</span>
+              <Dropdown value={obj.opts.pattern ?? "plain"} options={PATTERNS} onchange={(v: string) => edit({ pattern: v })} /></div>
+          {/if}
+          {#if obj.width == null && (obj.kind === "tatami" || obj.kind === "gradient" || obj.kind === "fur")}
+            <div class="row-inline fullrow" title={t("Rzędy idą łukiem zamiast prosto. Mocniejszy łuk = krótsze ściegi, więc jest ich więcej.")}>
+              <NumField label={t("Wygięcie rzędów")} value={obj.opts.bend ?? 0} min={-100} max={100} step={5} unit=" %" onchange={(v) => edit({ bend: v })} />
+              {#if obj.opts.bend}<button class="flat" title={t("Proste rzędy")} onclick={() => edit({ bend: 0 })}>↺</button>{/if}
+            </div>
+            {#if obj.opts.bend}
+              <NumField label={t("Liczba łuków")} value={obj.opts.waves || 1} min={1} max={12} step={1} onchange={(v) => edit({ waves: v })} />
+            {/if}
+          {/if}
           {#if obj.kind === "running" && obj.width != null}
             <div class="field"><span class="dim">{t("Grubość")}</span>
               <Dropdown value={obj.opts.repeats ?? 1} options={RUN_REPEATS} onchange={(v: number) => edit({ repeats: v })} /></div>
@@ -241,7 +259,7 @@
               <span class="info" title={t("Krótszy ścieg lepiej trzyma się łuków i drobnych detali; poniżej ~1,5 mm nić może się rwać.")}>ⓘ</span>
             </div>
           {/if}
-          {#if obj.kind !== "running" && obj.kind !== "cross" && obj.kind !== "stitches" && obj.kind !== "applique"}
+          {#if obj.kind !== "running" && obj.kind !== "cross" && obj.kind !== "motif" && obj.kind !== "stitches" && obj.kind !== "applique"}
             <div class="field"><span class="dim">{t("Podkład")}</span>
               <Dropdown value={obj.opts.underlay} options={UNDERLAYS} onchange={(v: Underlay) => edit({ underlay: v })} /></div>
             {#if obj.width == null && obj.kind !== "auto" && (obj.kind !== "satin" || obj.vector?.text)}
@@ -324,7 +342,7 @@
         </Panel>
         <Panel title={t("Zmiany nici")}>
           <div class="kv"><span class="dim">{t("Zmiany nici")}</span><span>{Math.max(0, out.colors - 1)}</span></div>
-          <button onclick={optimizeOrder} disabled={out.colors < 3} title={t("Zbiera obiekty tej samej nici; nachodzące na siebie zostają w swojej kolejności, warstwy też")}>{t("Mniej zmian nici")}</button>
+          <button onclick={optimizeOrder} disabled={out.colors < 1} title={t("Zbiera obiekty tej samej nici i szyje po kolei najbliższe; nachodzące na siebie zostają w swojej kolejności, warstwy też")}>{t("Mniej zmian nici i obcięć")}</button>
         </Panel>
         {#if out.threads?.length}
           <Panel title={t("Kolejność nici")}>

@@ -153,6 +153,9 @@ pub struct Core {
     hpos: usize,
     /// Zmiany od ostatniego zapisu / otwarcia (ostrzeżenie przy zamykaniu).
     dirty: bool,
+    /// Blokada kopii zapasowej tego uruchomienia i stan (czas, pozycja w historii), który już w niej jest.
+    recovery_lock: Option<std::fs::File>,
+    autosaved: Option<(Instant, usize)>,
     /// Skopiowane obiekty (Ctrl+C).
     clipboard: Vec<Object>,
     /// O ile przesunięte są obiekty Oryginału (środek obrazu w środku tamborka + przesunięcie obrazu).
@@ -222,6 +225,8 @@ impl AppState {
             history: vec![],
             hpos: 0,
             dirty: false,
+            recovery_lock: None,
+            autosaved: None,
             clipboard: vec![],
             img_shift: (0.0, 0.0),
             refs: Vec::new(),
@@ -419,6 +424,12 @@ pub struct ObjPatch {
     repeats: Option<u8>,
     /// Ścieg prosty: długość ściegu, ≤ 0 = domyślna.
     run_len: Option<f32>,
+    /// Faktura, wygięcie rzędów (−100..100 %) i liczba łuków; motyw i jego wielkość (mm).
+    pattern: Option<stitch_engine::fill::Pattern>,
+    bend: Option<f32>,
+    waves: Option<u8>,
+    motif: Option<stitch_engine::motif::Motif>,
+    motif_size: Option<f32>,
 }
 
 fn png_url(img: &RgbaImage) -> String {
@@ -825,7 +836,7 @@ fn load_project(core: &mut Core, path: PathBuf) -> Res<SourceInfo> {
 #[tauri::command]
 pub async fn save_project(state: tauri::State<'_, AppState>, params: Params, ui: serde_json::Value, save_as: bool, path: Option<String>) -> Res<Option<String>> {
     let mut core = lock(&state);
-    let src = core.source.as_ref().ok_or("brak projektu do zapisania")?;
+    core.source.as_ref().ok_or("brak projektu do zapisania")?;
     // `path` podaje tylko automatyzacja (testy, przykładowe projekty); interfejs pyta oknem.
     let path = match path.map(PathBuf::from).or_else(|| core.project_path.clone().filter(|_| !save_as)) {
         Some(p) => p,
@@ -834,6 +845,16 @@ pub async fn save_project(state: tauri::State<'_, AppState>, params: Params, ui:
             None => return Ok(None),
         },
     };
+    write_project(&core, params, ui, &path)?;
+    let name = file_name(&path);
+    core.project_path = Some(path);
+    core.dirty = false;
+    core.drop_recovery();
+    Ok(Some(name))
+}
+
+fn write_project(core: &Core, params: Params, ui: serde_json::Value, path: &std::path::Path) -> Res<()> {
+    let src = core.source.as_ref().ok_or("brak projektu do zapisania")?;
     let pr = Project {
         format: project::FORMAT.into(),
         version: project::VERSION,
@@ -850,11 +871,121 @@ pub async fn save_project(state: tauri::State<'_, AppState>, params: Params, ui:
     // Najpierw plik tymczasowy, potem podmiana — przerwany zapis nie niszczy poprzedniej wersji.
     let tmp = path.with_extension("nui.tmp");
     std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    let name = file_name(&path);
-    core.project_path = Some(path);
-    core.dirty = false;
-    Ok(Some(name))
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+// ---------- autozapis ----------
+
+/// Kopie niezapisanych projektów. Każde uruchomienie programu ma swój plik `<pid>.nui` i trzyma blokadę `<pid>.lock`:
+/// plik, którego blokadę da się założyć, zostawił program zamknięty awaryjnie.
+fn recovery_dir() -> PathBuf {
+    config_path().with_file_name("recovery")
+}
+
+impl Core {
+    fn recovery_file(&self) -> PathBuf {
+        recovery_dir().join(format!("{}.{}", std::process::id(), project::EXT))
+    }
+
+    /// Projekt zapisany, zamknięty albo porzucony świadomie: kopia niepotrzebna.
+    fn drop_recovery(&mut self) {
+        if self.recovery_lock.take().is_some() {
+            let _ = std::fs::remove_file(self.recovery_file());
+            let _ = std::fs::remove_file(self.recovery_file().with_extension("lock"));
+        }
+        self.autosaved = None;
+    }
+
+    fn lock_recovery(&mut self) -> Res<()> {
+        if self.recovery_lock.is_none() {
+            std::fs::create_dir_all(recovery_dir()).map_err(|e| e.to_string())?;
+            let f = std::fs::File::create(self.recovery_file().with_extension("lock")).map_err(|e| e.to_string())?;
+            f.try_lock().map_err(|e| e.to_string())?;
+            self.recovery_lock = Some(f);
+        }
+        Ok(())
+    }
+}
+
+/// Kopia niezapisanego projektu, jeśli od ostatniej coś się zmieniło. true = zapisano.
+#[tauri::command]
+pub async fn autosave(state: tauri::State<'_, AppState>, params: Params, mut ui: serde_json::Value) -> Res<bool> {
+    let mut core = lock(&state);
+    let now = core.history.get(core.hpos).map(|h| (h.at, core.hpos));
+    if !core.dirty || core.tracing || core.source.is_none() || now.is_none() || core.autosaved == now {
+        return Ok(false);
+    }
+    core.lock_recovery()?;
+    if let (Some(p), Some(o)) = (&core.project_path, ui.as_object_mut()) {
+        o.insert("recoveredFrom".into(), p.to_string_lossy().into());
+    }
+    write_project(&core, params, ui, &core.recovery_file())?;
+    core.autosaved = now;
+    Ok(true)
+}
+
+#[derive(Serialize)]
+pub struct Recovery {
+    path: String,
+    name: String,
+    /// Ile minut temu powstała kopia.
+    minutes: u64,
+}
+
+/// Kopie zostawione przez programy, które zamknęły się awaryjnie (najnowsza pierwsza).
+#[tauri::command]
+pub async fn recoveries() -> Vec<Recovery> {
+    let Ok(dir) = std::fs::read_dir(recovery_dir()) else { return vec![] };
+    let mut v: Vec<Recovery> = dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == project::EXT)).filter(|p| {
+        // Brak pliku blokady też oznacza, że właściciela nie ma.
+        std::fs::File::open(p.with_extension("lock")).map_or(true, |f| f.try_lock().is_ok())
+    }).filter_map(|p| {
+        let pr: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+        let from = pr["ui"]["recoveredFrom"].as_str().map(|s| file_name(std::path::Path::new(s)));
+        let minutes = std::fs::metadata(&p).ok()?.modified().ok()?.elapsed().map_or(0, |d| d.as_secs() / 60);
+        Some(Recovery { name: from.unwrap_or_default(), minutes, path: p.to_string_lossy().into() })
+    }).collect();
+    v.sort_by_key(|r| r.minutes);
+    v
+}
+
+/// Otwiera kopię jako niezapisany projekt (Ctrl+S zapisze do pierwotnego pliku) albo ją usuwa.
+#[tauri::command]
+pub async fn recover(state: tauri::State<'_, AppState>, path: String, open: bool) -> Res<Option<SourceInfo>> {
+    let path = PathBuf::from(path);
+    if path.parent() != Some(&recovery_dir()) {
+        return Err("to nie jest kopia zapasowa programu".into());
+    }
+    let old_lock = path.with_extension("lock");
+    let info = if open {
+        let mut core = lock(&state);
+        let mut info = load_project(&mut core, path.clone())?;
+        let from = info.project.as_ref().and_then(|p| p.ui["recoveredFrom"].as_str()).map(PathBuf::from);
+        if let Some(p) = &mut info.project {
+            p.file = from.as_deref().map(file_name).unwrap_or_default();
+        }
+        core.project_path = from;
+        core.dirty = true;
+        // Kopia przechodzi na własność tego uruchomienia: kolejna awaria też jej nie zgubi.
+        core.lock_recovery()?;
+        std::fs::rename(&path, core.recovery_file()).map_err(|e| e.to_string())?;
+        if old_lock == core.recovery_file().with_extension("lock") {
+            return Ok(Some(info));
+        }
+        Some(info)
+    } else {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        None
+    };
+    let _ = std::fs::remove_file(old_lock);
+    Ok(info)
+}
+
+/// Porzucone zmiany („Nie zapisuj”): bez pytania o odzyskanie przy następnym starcie.
+#[tauri::command]
+pub async fn discard_recovery(state: tauri::State<'_, AppState>) -> Res<()> {
+    lock(&state).drop_recovery();
+    Ok(())
 }
 
 /// Proporcje motywu h/w przy danych ustawieniach tła (do „Dopasuj do tamborka”).
@@ -999,6 +1130,21 @@ fn apply_patch(o: &mut Object, patch: &ObjPatch, thread: Option<Thread>) {
     }
     if let Some(v) = patch.run_len.filter(|v| v.is_finite()) {
         o.opts.run_len = (v > 0.0).then_some(v.clamp(0.8, 6.0));
+    }
+    if let Some(v) = patch.pattern {
+        o.opts.pattern = v;
+    }
+    if let Some(v) = patch.bend.filter(|v| v.is_finite()) {
+        o.opts.bend = v.clamp(-100.0, 100.0);
+    }
+    if let Some(v) = patch.waves {
+        o.opts.waves = v.clamp(1, 12);
+    }
+    if let Some(v) = patch.motif {
+        o.opts.motif = v;
+    }
+    if let Some(v) = patch.motif_size.filter(|v| v.is_finite()) {
+        o.opts.motif_size = (v > 0.0).then_some(v.clamp(3.0, 30.0));
     }
     if let Some(w) = patch.width {
         if let Some(v) = o.vector.as_mut().filter(|v| v.rail.is_none()) {
@@ -2096,7 +2242,8 @@ fn save_dialog(name: &str, ext: &str) -> Option<PathBuf> {
 /// Zapis: kind = "pes" | "machine" (PES/DST/JEF/EXP do wyboru w oknie) | "png" | "card" | "cutout" (oryginał po edycji, PNG z przezroczystością). Zwraca ścieżkę albo None, gdy anulowano.
 #[tauri::command]
 /// `price`: cena sformatowana w interfejsie (waluta z ustawień) — do karty haftu.
-pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 3], price: Option<String>) -> Res<Option<String>> {
+/// `texts`: napisy szablonu 1:1 w języku programu. `image`: PNG (base64) narysowany przez widok realistyczny.
+pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 3], price: Option<String>, texts: Option<stitch_engine::template::Texts>, image: Option<String>, path: Option<String>) -> Res<Option<String>> {
     let core = lock(&state);
     let stem = stem(&core);
     if kind == "cutout" {
@@ -2129,12 +2276,19 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
     let (name, ext) = match kind.as_str() {
         "pes" => (stem.clone(), "pes"),
         "png" => (format!("{stem}_podglad"), "png"),
+        "png_clear" => (format!("{stem}_bez_tla"), "png"),
+        "template" => (format!("{stem}_szablon"), "pdf"),
         _ => (format!("{stem}_karta"), "txt"),
     };
-    let Some(path) = save_dialog(&name, ext) else { return Ok(None) };
+    // `path` podają tylko testy; interfejs pyta oknem.
+    let Some(path) = path.map(PathBuf::from).or_else(|| save_dialog(&name, ext)) else { return Ok(None) };
     match kind.as_str() {
         "pes" => std::fs::write(&path, stitch_engine::pes::write_pes(&core.design, &stem)).map_err(|e| e.to_string())?,
-        "png" => render::render(&core.design, Some(fabric), 12.0).0.save(&path).map_err(|e| e.to_string())?,
+        "template" => std::fs::write(&path, stitch_engine::template::pdf(&core.design, &stem, &texts.unwrap_or_default())).map_err(|e| e.to_string())?,
+        "png" | "png_clear" => match image {
+            Some(b) => std::fs::write(&path, project::unb64(&b)?).map_err(|e| e.to_string())?,
+            None => render::render(&core.design, (kind == "png").then_some(fabric), 12.0).0.save(&path).map_err(|e| e.to_string())?,
+        },
         _ => {
             let s = core.design.stats();
             let price = price.unwrap_or_else(|| format!("{:.2}", core.config.base_price + s.stitches as f32 / 1000.0 * core.config.rate_per_1000));

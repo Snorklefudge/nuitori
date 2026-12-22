@@ -208,14 +208,23 @@ Cienka czarna koszulka, cutaway 80 g + cieńsza tearaway pod spodem, nici zielon
 
 ### Plan po 0.6.1 (ustalony 22.12): łączenie konturów → nowe wypełnienia → przebudowa UI w stylu Blendera
 - Gęstość satyny: zrobione (po 0.6.1): „Odstęp satyny” w materiale i na obiekcie, `satin_spacing` 0,12–0,5 mm, domyślnie 0,20 = 0,40 w Wilcomie, wynik domyślny bez zmian; test okna `satin.mjs`. Bez trybu „auto wg szerokości”: kupione pliki (Kunai, Oni) mają stałe 0,38–0,40 mm przy 1–7 mm szerokości, Samurai 0,30–0,32.
-- Automatyczne łączenie konturów (branching w Wilcomie, auto-route w Ink/Stitch): Kunai LG ma 35 obcięć na 28 tys. ściegów i całą czerń jednym ciągiem, doom ok. 170 na 24 tys.
+- Łączenie konturów: zrobione 22.12 (niezacommitowane). `route.rs` = najtańsza droga (Dijkstra/A*, siatka 0,3 mm, do 40 mm) wnętrzem obiektu, pod późniejszymi obiektami i satynami (`Cover`, ciemna nić nie idzie pod dużo jaśniejszą) i dookoła dziur w tatami; goły materiał najwyżej 1,5 mm (`MAX_BARE`), także przy przejściu do nowego obiektu (`PathBuilder.fresh`; dawniej 3 mm widocznej nici). Otwarte linie szyte od bliższego końca (`flip`), „Mniej zmian nici i obcięć” wybiera najbliższy obiekt i nigdy nie zwiększa liczby zmian nici. Obcięcia: doom 176 → 154 (z przyciskiem 137), kotek 74 → 64 (52), doom-test 81 → 79 (72), badge 13. Sprawdzone i odrzucone: przejście po poprzednim kształcie tej samej nici (zysk 1–3 obcięcia). Pomiar: test `trim_probe` w `fixes.rs`, testy okna `optimize.mjs`.
+- Wypełnienia: zrobione 22.12 (niezacommitowane). Faktura (`Pattern`: gładka, cegiełki, jodełka, fale, romby), wygięcie rzędów (`bend` −100..100 %, `waves`, układ `Frame` w `tatami`; ścieg skracany do krzywizny) i rodzaj „Wzorki” (`motif.rs`: łuski, romby, fale, serca, gwiazdy + cienki obrys). Nieszyte jeszcze na maszynie. Test okna `fills.mjs`, podgląd wszystkich: test `fill_showcase`.
+- Szablon 1:1 (Plik → PDF, `template.rs`): krzyżyk w środku wzoru (= środek w pliku maszyny), ramka do wycięcia, strzałka góry, kreska kontrolna 50 mm; A4 pion/poziom, większe wzory na kilku kartkach. Nie wydrukowany jeszcze na prawdziwej drukarce.
+- Autozapis (22.12, niezacommitowane): co minutę kopia niezapisanego projektu w `%APPDATA%/nuitori/recovery/<pid>.nui`, blokada `<pid>.lock` (kilka uruchomień naraz nie widzi swoich kopii); po awarii okno „Odzyskiwanie projektu”. Test `recovery.mjs` zabija proces naprawdę.
+- Eksport realistycznego PNG (z kolorem materiału i bez tła, do 4000 px) z renderera WebGL; bez WebGL2 rysuje silnik po staremu. Test `exports.mjs` zapisuje PNG, PDF szablonu i PES do plików.
+- Kontur: odnogi szyte po kolei i przejścia wewnątrz kształtu (`travel` w `regions.rs`): 7051 → 660 obcięć na 292 losowych kształtach, krycie bez strat; szpary łatane na małej masce (5,1 → 0,3 s przy 90 × 75 mm).
+- Testy losowe `fuzz.rs` (60 projektów przy każdym `cargo test`, dłużej: `fuzz_long`, jeden przypadek: `fuzz_one`, krycie i obcięcia każdego wypełnienia: `fill_cover`). Znalazły: kształt za mały na ścieg zostawiał w pliku pusty kolor (maszyna prosiła o nić bez powodu) — naprawione w `drop_idle`.
+- Import SVG z wieloma warstwami daje bardzo dużo zmian nici (`pawciodrums.svg` 70, `drums.svg` 37) — podpowiadać „Mniej zmian nici” zaraz po imporcie?
+- Wi-Fi: NV880E przyjmuje pliki z PC przez darmowy Design Database Transfer Brothera (Windows, wysyła PES / DST). Wilcom 2026 wysyła sam, protokół nieopisany publicznie; otwartej biblioteki nie znalazłem.
+- UI: makieta do akceptacji `out/ui-propozycja.png` (podpisane zakładki, materiał/tamborek/rozmiar w pasku, „Zaawansowane” zwinięte).
 - UI: podpisane zakładki, materiał i tamborek zawsze widoczne, „Szerokość 90 mm” przy wzorze 49 mm (mylące), jedna jednostka gęstości (0,40 jak w innych programach?).
 - Kunai: w PES zapisana nazwa źródła „.EMB” = Wilcom (EmbroideryStudio albo Hatch); MED i SM to pomniejszony LG (te same odcinki), dlatego SM jest za gęsty.
 
 ### Pomysły na funkcje (kolejność = polecana)
-1. Autozapis i odzyskiwanie po awarii (dziś nie ma żadnego).
-2. Eksport realistycznego PNG (mockup dla klienta) z nowego renderera; obecny „Podgląd haftu PNG” rysuje backend po staremu.
-3. Tatami lepiej omijające dziury: mniej obcięć, zacznie się opłacać wycinanie zakrytych części.
+1. Autozapis: zrobiony.
+2. Realistyczny PNG: zrobiony.
+3. Wycinanie zakrytych części wypełnień (tatami omija już dziury bez obcięć).
 4. Eksport VP3 (Husqvarna / Pfaff).
 5. Rozpoznawanie satyny / wypełnień wprost z pliku ściegów (dziś przez obraz).
 6. Import SVG: clipPath i zagnieżdżone grupy.

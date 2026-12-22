@@ -1,6 +1,6 @@
 // Drives the Nuitori webview through the Chrome DevTools Protocol (no OS mouse/keyboard).
 import { execFileSync, execSync } from "node:child_process";
-import { writeFileSync, readFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
+import { writeFileSync, readFileSync, mkdirSync, existsSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,8 @@ export async function launch(file) {
   const env = join(OUT, "env");
   mkdirSync(join(env, "roaming"), { recursive: true });
   mkdirSync(join(env, "local"), { recursive: true });
+  // Kopie po zabitych testach (autozapis) zasłoniłyby okno pytaniem o odzyskanie.
+  if (!process.env.NUI_KEEP_RECOVERY) rmSync(join(env, "roaming", "nuitori", "recovery"), { recursive: true, force: true });
   // Kreator startowy pominięty (testy zaczynają od pustego programu jak dotąd).
   const cfg = join(env, "roaming", "nuitori", "config.json");
   mkdirSync(dirname(cfg), { recursive: true });

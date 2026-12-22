@@ -58,8 +58,10 @@
         null,
         item(t("Eksport {0} (maszyna)", fmt.toUpperCase()), "F5", () => save(fmt), !out?.stitches),
         item(t("Eksport do innej maszyny (DST, JEF, EXP)…"), "", () => save("machine"), !out?.stitches),
-        item(t("Podgląd haftu PNG"), "", () => save("png"), !out?.stitches),
+        item(t("Realistyczny obrazek (PNG)"), "", () => save("png"), !out?.stitches),
+        item(t("Realistyczny obrazek bez tła (PNG)"), "", () => save("png_clear"), !out?.stitches),
         item(t("Eksport oryginału PNG bez tła"), "", () => save("cutout"), noRaster),
+        item(t("Szablon 1:1 do wydruku (PDF)"), "", () => save("template"), !out?.stitches),
         item(t("Karta haftu (TXT)"), "", () => save("card"), !out?.stitches),
       ] as it}
         {#if it}

@@ -310,11 +310,13 @@ mod tests {
         let mut o = Object::region("A".into(), t.clone(), 30.0, m.clone()).unwrap();
         o.kind = Kind::Contour;
         o.visible = false;
+        o.opts = crate::objects::StitchOpts { pattern: crate::fill::Pattern::Brick, bend: -40.0, waves: 3, motif: crate::motif::Motif::Hearts, motif_size: Some(9.0), ..Default::default() };
         let json = serde_json::to_string(&ObjData::from(&o)).unwrap();
         let back = serde_json::from_str::<ObjData>(&json).unwrap().into_object().unwrap().unwrap();
         let Geom::Region(m2) = &back.geom else { panic!() };
         assert_eq!(m2.data, m.data);
         assert_eq!((m2.ox, m2.oy, m2.ppm), (3.0, 4.0, 5.0));
+        assert_eq!(back.opts, o.opts);
         assert_eq!((back.kind, back.visible, back.angle, back.thread.code.as_str()), (Kind::Contour, false, 30.0, "1234"));
     }
 }

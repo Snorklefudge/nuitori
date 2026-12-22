@@ -396,3 +396,56 @@ mod density_probe {
         }
     }
 }
+
+/// Skąd biorą się obcięcia: `FILES="a.nui;b.nui" cargo test --release trim_probe -- --ignored --nocapture`.
+#[cfg(test)]
+mod trim_probe {
+    use crate::design::Move;
+    #[test]
+    #[ignore]
+    fn trim_probe() {
+        for f in std::env::var("FILES").unwrap().split(';') {
+            let p: crate::project::Project = serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap();
+            let mut objs: Vec<_> = p.objects.into_iter().filter_map(|o| o.into_object().unwrap()).collect();
+            for (i, name) in ["jak w pliku", "Mniej zmian nici"].into_iter().enumerate() {
+            if i == 1 {
+                let order = crate::objects::color_order(&objs);
+                let mut old: Vec<_> = objs.into_iter().map(Some).collect();
+                objs = order.into_iter().map(|k| old[k].take().unwrap()).collect();
+            }
+            let t0 = std::time::Instant::now();
+            let d = crate::objects::stitch(&mut objs, p.params.stitch());
+            if let Ok(dir) = std::env::var("OUTDIR") {
+                let stem = std::path::Path::new(f).file_stem().unwrap().to_string_lossy();
+                std::fs::write(format!("{dir}/{stem}-{i}.pes"), crate::pes::write_pes(&d, "TEST")).unwrap();
+            }
+            eprintln!("{name}, {:?}", t0.elapsed());
+            let mut kinds = std::collections::BTreeMap::<String, (usize, Vec<f32>)>::new();
+            for (b, marks) in d.blocks.iter().zip(&d.marks) {
+                for i in 1..b.points.len() {
+                    if b.points[i].kind != Move::TrimJump {
+                        continue;
+                    }
+                    let at = |i: usize| marks.iter().rev().find(|m| m.0 <= i).map_or(0, |m| m.1.max(0) as usize);
+                    // Rygiel przed obcięciem leży już za znacznikiem nowego obiektu.
+                    let (o0, o1) = (at(i.saturating_sub(9)), at(i));
+                    let (q0, q1) = (b.points[i - 1], b.points[i]);
+                    let k = |o: usize| format!("{:?}{}", objs[o].kind, if objs[o].parts.is_empty() { "" } else { "(napis)" });
+                    let key = if o0 == o1 { format!("w środku {}", k(o0)) } else { format!("{} -> {}", k(o0), k(o1)) };
+                    let e = kinds.entry(key).or_default();
+                    e.0 += 1;
+                    e.1.push((q1.x - q0.x).hypot(q1.y - q0.y));
+                }
+            }
+            let s = d.stats();
+            eprintln!("{f}: obiekty {} ściegi {} obcięcia {} bloki {}", objs.len(), s.stitches, s.trims, d.blocks.len());
+            let mut v: Vec<_> = kinds.into_iter().collect();
+            v.sort_by_key(|x| std::cmp::Reverse(x.1 .0));
+            for (k, (n, mut l)) in v {
+                l.sort_by(f32::total_cmp);
+                eprintln!("  {n:4}  {k}  odległość mediana {:.1} mm, do 10 mm: {}", l[l.len() / 2], l.iter().filter(|&&x| x <= 10.0).count());
+            }
+            }
+        }
+    }
+}

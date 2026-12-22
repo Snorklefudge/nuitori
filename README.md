@@ -44,7 +44,11 @@ appliqué. Per object: underlay, row spacing, pull compensation, stitch length.
 ### Checks and optimisation
 - Live design check: satin too wide or too narrow, fill too narrow, text too small, objects with many very
   short stitches. Each group has a **Select** button; too-narrow satins can become triple stitch in one click.
-- **Fewer thread changes**: groups objects of the same thread without changing what overlaps what.
+- **Fill textures and motifs**: brick, chevron, wave and diamond textures, bent rows, and light motif fills (scales, hearts, stars…).
+- **Autosave**: unsaved work is copied every minute and offered back after a crash.
+- **Realistic picture export** (PNG), on the fabric colour or with a transparent background.
+- **1:1 placement template**: a printable PDF with a crosshair, a cutting frame and a 50 mm scale check.
+- **Fewer changes and trims**: groups objects of the same thread and sews the nearest one next, without changing what overlaps what.
 - Satin lying on a fill automatically gets less pull compensation and a lighter underlay.
 - Density map, stitch simulator (Space), thread order, sewing time and price estimate.
 

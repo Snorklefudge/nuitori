@@ -105,6 +105,77 @@ impl Mask {
     }
 }
 
+/// Faktura pełnego wypełnienia: gdzie wypadają wkłucia. Krycie bez zmian.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pattern {
+    /// Rozsunięte co rząd — gładka powierzchnia.
+    #[default]
+    Plain,
+    Brick,
+    Zigzag,
+    Wave,
+    Diamond,
+}
+
+impl Pattern {
+    /// Siatka wkłuć rzędu: okres i przesunięcia (jedno albo dwa) wzdłuż rzędu.
+    fn grid(self, row: usize, v: f32, len: f32) -> (f32, Vec<f32>) {
+        // Piła trójkątna 0..1..0 o okresie 2.
+        let tri = |t: f32| 1.0 - (t.rem_euclid(2.0) - 1.0).abs();
+        match self {
+            Pattern::Plain => (len, vec![(row % STAGGERS) as f32 * len / STAGGERS as f32]),
+            Pattern::Brick => (len, vec![(v / (len * 0.5)).floor().rem_euclid(2.0) * len * 0.5]),
+            Pattern::Zigzag => (len, vec![tri(v / len) * len]),
+            Pattern::Wave => (len, vec![(v / (len * 2.5) * std::f32::consts::TAU).sin() * len * 0.4]),
+            Pattern::Diamond => {
+                // Dwie przecinające się linie; przy przecięciu jedno wkłucie zamiast dwóch obok siebie.
+                let p = len * 1.25;
+                let t = tri(v / (p * 0.5)) * p * 0.5;
+                if t < 0.5 {
+                    (p, vec![0.0])
+                } else if t > p * 0.5 - 0.5 {
+                    (p, vec![p * 0.5])
+                } else {
+                    (p, vec![t, p - t])
+                }
+            }
+        }
+    }
+}
+
+/// Największe nachylenie wygiętych rzędów (tangens): mocniejsze za bardzo zagęszcza boki łuku.
+const MAX_BEND: f32 = 0.7;
+/// Najciaśniejszy łuk rzędu (mm) i ile ścieg może odejść od łuku (mm) — inaczej sąsiednie rzędy się rozchodzą.
+const MIN_RADIUS: f32 = 4.5;
+const MAX_SAG: f32 = 0.05;
+
+/// Układ rzędów: u wzdłuż, v w poprzek; rzędy mogą być wygięte w łuk albo fale (v przesunięte o sinus).
+#[derive(Clone, Copy)]
+struct Frame {
+    sin: f32,
+    cos: f32,
+    amp: f32,
+    k: f32,
+    u0: f32,
+}
+
+impl Frame {
+    fn shift(&self, u: f32) -> f32 {
+        self.amp * (self.k * (u - self.u0)).sin()
+    }
+
+    fn xy(&self, u: f32, v: f32) -> (f32, f32) {
+        let v = v + self.shift(u);
+        (u * self.cos - v * self.sin, u * self.sin + v * self.cos)
+    }
+
+    fn uv(&self, x: f32, y: f32) -> (f32, f32) {
+        let u = x * self.cos + y * self.sin;
+        (u, -x * self.sin + y * self.cos - self.shift(u))
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct FillParams {
     pub angle_deg: f32,
@@ -122,6 +193,10 @@ pub struct FillParams {
     pub ragged: f32,
     /// Losowość długości ściegu 0..1 (sierść).
     pub len_jitter: f32,
+    pub pattern: Pattern,
+    /// Wygięcie rzędów −1..1 (0 = proste) i liczba łuków na szerokość kształtu (0 = 1).
+    pub bend: f32,
+    pub waves: u8,
     /// Podkład: przejścia mogą iść gdziekolwiek wewnątrz kształtu (i tak zakryje je warstwa wierzchnia).
     pub hidden: bool,
 }
@@ -142,7 +217,7 @@ impl Rng {
 }
 
 /// Odległość, do której przechodzimy ściegiem zamiast obcinać nić.
-const MAX_TRAVEL_STITCH: f32 = 3.0;
+pub(crate) const MAX_TRAVEL_STITCH: f32 = 3.0;
 /// Koniec rzędu i początek następnego bliżej niż to (mm): jedno wspólne wkłucie zamiast mikrościegu wzdłuż brzegu.
 /// Tak zawracają rzędy w plikach komercyjnych; ściegi < 0,5 mm rwą nić i dziurawią materiał.
 const MIN_LINK: f32 = 0.6;
@@ -177,6 +252,10 @@ pub struct PathBuilder {
     pub hidden: Option<(Arc<Cover>, i32)>,
     /// (indeks punktu, numer obiektu): gdzie w `pts` zaczyna się kolejny obiekt.
     pub marks: Vec<(usize, i32)>,
+    /// Igła dopiero idzie do nowego obiektu: odsłonięta nić między kształtami to najwyżej MAX_BARE mm.
+    pub fresh: bool,
+    /// Otwarta linia szyta od drugiego końca (bliżej poprzedniego i następnego obiektu).
+    pub flip: bool,
     /// Odstęp przejść satyny (mm) dla szytego obiektu; None = SATIN_SPACING.
     pub satin_spacing: Option<f32>,
     /// Po obcięciu: rygiel wejściowy wstawiany przy pierwszym ściegu, wzdłuż niego (pod nim).
@@ -191,13 +270,15 @@ pub struct Cover {
     pub w: usize,
     pub h: usize,
     pub top: Vec<i32>,
+    /// Jasność nici obiektów (0–255) — ciemne przejście prześwituje przez jaśniejszą nić.
+    pub luma: Vec<f32>,
 }
 
 impl Cover {
     pub fn new(bbox: (f32, f32, f32, f32), cell: f32) -> Self {
         let w = ((bbox.2 - bbox.0) / cell).ceil().max(1.0) as usize + 1;
         let h = ((bbox.3 - bbox.1) / cell).ceil().max(1.0) as usize + 1;
-        Cover { ox: bbox.0, oy: bbox.1, cell, w, h, top: vec![-1; w * h] }
+        Cover { ox: bbox.0, oy: bbox.1, cell, w, h, top: vec![-1; w * h], luma: Vec::new() }
     }
 
     /// Obszar `m` (zwężony o `inset` mm) zakryty przez obiekt `idx`.
@@ -214,10 +295,38 @@ impl Cover {
         }
     }
 
+    /// Wnętrze pierścieni (pas satyny) co najmniej `inset` mm od brzegu, zakryte przez obiekt `idx`.
+    pub fn add_rings(&mut self, rings: &[Vec<[f32; 2]>], inset: f32, idx: i32) {
+        let b = rings.iter().flatten().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, p| (b.0.min(p[0]), b.1.min(p[1]), b.2.max(p[0]), b.3.max(p[1])));
+        let span = |lo: f32, hi: f32, o: f32, n: usize| (((lo - o) / self.cell).max(0.0) as usize)..(((hi - o) / self.cell + 1.0).max(0.0) as usize).min(n);
+        for cy in span(b.1, b.3, self.oy, self.h) {
+            let y = self.oy + (cy as f32 + 0.5) * self.cell;
+            let rows = [y - inset, y, y + inset].map(|y| crossings(rings, y));
+            for cx in span(b.0, b.2, self.ox, self.w) {
+                let x = self.ox + (cx as f32 + 0.5) * self.cell;
+                if rows.iter().all(|xs| xs.chunks_exact(2).any(|s| s[0] + inset <= x && x <= s[1] - inset)) {
+                    let t = &mut self.top[cy * self.w + cx];
+                    *t = (*t).max(idx);
+                }
+            }
+        }
+    }
+
+    /// Najwyższy obiekt w punkcie (-1 = nic).
+    fn top_at(&self, x: f32, y: f32) -> i32 {
+        let (cx, cy) = (((x - self.ox) / self.cell).floor(), ((y - self.oy) / self.cell).floor());
+        if cx >= 0.0 && cy >= 0.0 && (cx as usize) < self.w && (cy as usize) < self.h { self.top[cy as usize * self.w + cx as usize] } else { -1 }
+    }
+
     /// Czy punkt leży pod obiektem szytym po `idx`.
     pub fn hidden_after(&self, x: f32, y: f32, idx: i32) -> bool {
-        let (cx, cy) = (((x - self.ox) / self.cell).floor(), ((y - self.oy) / self.cell).floor());
-        cx >= 0.0 && cy >= 0.0 && (cx as usize) < self.w && (cy as usize) < self.h && self.top[cy as usize * self.w + cx as usize] > idx
+        self.top_at(x, y) > idx
+    }
+
+    /// Czy nić obiektu `top` ukryje przejście nicią obiektu `idx` (nie jest dużo jaśniejsza).
+    fn opaque(&self, top: i32, idx: i32) -> bool {
+        let l = |i: i32| self.luma.get(i as usize).copied().unwrap_or(0.0);
+        top > idx && l(top) <= l(idx) + 50.0
     }
 
     /// Odcisk pokrycia przez późniejsze obiekty w prostokącie (do klucza pamięci ściegów).
@@ -225,14 +334,25 @@ impl Cover {
         use std::hash::{Hash, Hasher};
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         let c = |v: f32, o: f32, n: usize| (((v - o) / self.cell).floor().max(0.0) as usize).min(n - 1);
-        let (x0, x1, y0, y1) = (c(b.0 - 5.0, self.ox, self.w), c(b.2 + 5.0, self.ox, self.w), c(b.1 - 5.0, self.oy, self.h), c(b.3 + 5.0, self.oy, self.h));
+        let (x0, x1, y0, y1) = (c(b.0 - 10.0, self.ox, self.w), c(b.2 + 10.0, self.ox, self.w), c(b.1 - 10.0, self.oy, self.h), c(b.3 + 10.0, self.oy, self.h));
         for cy in y0..=y1 {
             for cx in x0..=x1 {
-                (self.top[cy * self.w + cx] > idx).hash(&mut hs);
+                let t = self.top[cy * self.w + cx];
+                (t > idx, self.opaque(t, idx)).hash(&mut hs);
             }
         }
         hs.finish()
     }
+}
+
+/// Przecięcia pierścieni z poziomą linią `y`, rosnąco (kolejne pary = wnętrze, parzyste–nieparzyste).
+pub(crate) fn crossings(rings: &[Vec<[f32; 2]>], y: f32) -> Vec<f32> {
+    let mut xs: Vec<f32> = rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+        .filter(|(p, q)| (p[1] > y) != (q[1] > y))
+        .map(|(p, q)| p[0] + (y - p[1]) / (q[1] - p[1]) * (q[0] - p[0]))
+        .collect();
+    xs.sort_by(f32::total_cmp);
+    xs
 }
 
 /// Najdłuższe przejście ściegami wewnątrz obrysu (mm).
@@ -322,23 +442,46 @@ impl PathBuilder {
     }
 
     fn go_inner(&mut self, x: f32, y: f32) {
+        let fresh = std::mem::take(&mut self.fresh);
+        let direct = if fresh { crate::route::MAX_BARE } else { MAX_TRAVEL_STITCH };
         match self.cur {
-            Some((cx, cy)) if (x - cx).hypot(y - cy) <= MAX_TRAVEL_STITCH => self.stitch(x, y),
-            Some((cx, cy)) if self.covered((cx, cy), (x, y)) => {
+            Some((cx, cy)) if (x - cx).hypot(y - cy) <= direct => self.stitch(x, y),
+            Some((cx, cy)) if !fresh && self.covered((cx, cy), (x, y)) => {
                 for &(px, py) in &resample(&[(cx, cy), (x, y)], 2.0)[1..] {
                     self.stitch(px, py);
                 }
             }
-            Some(_) => {
-                self.lock();
-                self.push(x, y, Move::TrimJump);
-                self.tie_in = true;
-            }
+            Some(c) => match self.hidden_route(c, (x, y)) {
+                Some(r) => {
+                    for &(px, py) in &resample(&r, 2.0)[1..] {
+                        self.stitch(px, py);
+                    }
+                    self.stitch(x, y);
+                }
+                None => {
+                    self.lock();
+                    self.push(x, y, Move::TrimJump);
+                    self.tie_in = true;
+                }
+            },
             None => {
                 self.push(x, y, Move::TrimJump);
                 self.tie_in = true;
             }
         }
+    }
+
+    /// Droga a→b z omijaniem przeszkód: wnętrzem szytego obiektu albo pod późniejszymi.
+    fn hidden_route(&self, a: (f32, f32), b: (f32, f32)) -> Option<Vec<(f32, f32)>> {
+        if self.cover.is_none() && self.hidden.is_none() {
+            return None;
+        }
+        let own = self.cover.as_ref().map(|r| crate::route::raster(r, a, b));
+        crate::route::route(a, b, |x, y| match own.as_ref().map_or(0, |o| o(x, y)) {
+            2 => 1.0,
+            1 => 2.0,
+            _ => if self.hidden.as_ref().is_some_and(|(c, i)| c.opaque(c.top_at(x, y), *i)) { 1.2 } else { 0.0 },
+        })
     }
 
     /// Odcinek a→b wewnątrz `cover`; początek (do MAX_TRAVEL_STITCH, jak zwykłe przejście) i pół milimetra przy końcu mogą wystawać.
@@ -363,10 +506,8 @@ impl PathBuilder {
     }
 }
 
-pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
+pub fn tatami(mask: &Mask, mut p: FillParams, path: &mut PathBuilder) {
     let (sin, cos) = p.angle_deg.to_radians().sin_cos();
-    // Układ obrócony: u wzdłuż rzędu, v w poprzek.
-    let to_xy = |u: f32, v: f32| (u * cos - v * sin, u * sin + v * cos);
     let (x0, y0) = (mask.ox, mask.oy);
     let (x1, y1) = (x0 + mask.w as f32 / mask.ppm, y0 + mask.h as f32 / mask.ppm);
     let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
@@ -374,31 +515,41 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         corners.iter().map(|&(x, y)| (x * cos + y * sin, -x * sin + y * cos)).collect();
     let umin = uv.iter().map(|c| c.0).fold(f32::MAX, f32::min);
     let umax = uv.iter().map(|c| c.0).fold(f32::MIN, f32::max);
-    let vmin = uv.iter().map(|c| c.1).fold(f32::MAX, f32::min);
-    let vmax = uv.iter().map(|c| c.1).fold(f32::MIN, f32::max);
+    // Punkty kształtu; z nich rozpiętość wzdłuż rzędów (łuk ma objąć cały kształt).
+    let filled = || (0..mask.w * mask.h).filter(|&i| mask.data[i])
+        .map(|i| (x0 + ((i % mask.w) as f32 + 0.5) / mask.ppm, y0 + ((i / mask.w) as f32 + 0.5) / mask.ppm));
+    let mut frame = Frame { sin, cos, amp: 0.0, k: 0.0, u0: 0.0 };
+    if p.bend != 0.0 {
+        let (a, b) = filled().map(|(x, y)| frame.uv(x, y).0).fold((f32::MAX, f32::MIN), |r, u| (r.0.min(u), r.1.max(u)));
+        let k = std::f32::consts::PI * p.waves.max(1) as f32 / (b - a).max(1.0);
+        // Dużo fal na małym kształcie: płytsze, żeby promień nie spadł poniżej MIN_RADIUS.
+        let slope = (MAX_BEND * p.bend.clamp(-1.0, 1.0)).clamp(-1.0 / (MIN_RADIUS * k), 1.0 / (MIN_RADIUS * k));
+        frame = Frame { amp: slope / k, k, u0: a, ..frame };
+        p.stitch_len = p.stitch_len.min((8.0 * MAX_SAG / (slope.abs() * k)).sqrt());
+    }
+    // Pochylone odcinki łuku są gęstsze niż szczyt: szczyt odrobinę rzadszy, boki odrobinę gęstsze.
+    let spacing = p.spacing * (1.0 + (frame.amp * frame.k).powi(2)).powf(0.125);
+    let to_xy = |u: f32, v: f32| frame.xy(u, v);
+    let vmin = uv.iter().map(|c| c.1).fold(f32::MAX, f32::min) - frame.amp.abs();
+    let vmax = uv.iter().map(|c| c.1).fold(f32::MIN, f32::max) + frame.amp.abs();
     let step = 0.5 / mask.ppm;
     let mut rng = Rng::new((mask.w * 31 + mask.h) as u64 ^ p.angle_deg.to_bits() as u64);
 
     // Zakres v samego kształtu (dla gradientu gęstości).
     let (mut smin, mut smax) = (f32::MAX, f32::MIN);
-    for y in 0..mask.h {
-        for x in 0..mask.w {
-            if mask.data[y * mask.w + x] {
-                let (px, py) = (x0 + (x as f32 + 0.5) / mask.ppm, y0 + (y as f32 + 0.5) / mask.ppm);
-                let v = -px * sin + py * cos;
-                (smin, smax) = (smin.min(v), smax.max(v));
-            }
-        }
+    for (x, y) in filled() {
+        let v = frame.uv(x, y).1;
+        (smin, smax) = (smin.min(v), smax.max(v));
     }
-    let spacing_end = if p.spacing_end > 0.0 { p.spacing_end } else { p.spacing };
+    let spacing_end = if p.spacing_end > 0.0 { p.spacing_end } else { spacing };
     let spacing_at = |v: f32| {
         let t = if smax > smin { ((v - smin) / (smax - smin)).clamp(0.0, 1.0) } else { 0.0 };
-        p.spacing + (spacing_end - p.spacing) * t
+        spacing + (spacing_end - spacing) * t
     };
 
     // 1. Odcinki wewnątrz maski w każdym rzędzie.
     let mut rows: Vec<(f32, Vec<Seg>)> = Vec::new();
-    let mut v = vmin.max(smin - p.spacing) + p.spacing / 2.0;
+    let mut v = vmin.max(smin - spacing) + spacing / 2.0;
     while v < vmax {
         let mut segs = Vec::new();
         let mut start: Option<f32> = None;
@@ -456,6 +607,7 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
 
     // 2. Łączenie w bloki wężykiem.
     let mut rings: Option<Vec<Vec<(f32, f32)>>> = None; // brzeg (liczony dopiero, gdy potrzebny)
+    let mut depth: Option<Vec<f32>> = None; // odległość od brzegu
     let end_xy = |rows: &[(f32, Vec<Seg>)], r: usize, s: usize, at_b: bool| {
         let seg = rows[r].1[s];
         to_xy(if at_b { seg.b } else { seg.a }, rows[r].0)
@@ -483,7 +635,7 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         cands.sort_by(|a, b| a.3.total_cmp(&b.3));
         let reachable = |c: &(usize, usize, bool, f32)| {
             let t = end_xy(&rows, c.0, c.1, c.2);
-            c.3 <= MAX_TRAVEL_STITCH || here.is_some_and(|h| unsewn_path(&rows, sin, cos, h, t) || (p.hidden && in_mask(mask, h, t)))
+            c.3 <= MAX_TRAVEL_STITCH || here.is_some_and(|h| unsewn_path(&rows, frame, h, t) || (p.hidden && in_mask(mask, h, t)))
         };
         let best = cands.iter().take(40).take_while(|c| c.3 <= MAX_COVERED_TRAVEL).find(|c| reachable(c)).or(cands.first()).copied();
         let Some((mut r, mut s, mut from_b, _)) = best else { break };
@@ -506,7 +658,7 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         let (x, y) = to_xy(if from_b { first.b } else { first.a }, rows[r].0);
         // Przejście po rzędach jeszcze niewyszytych (zakryją je) — zamiast obcięcia.
         match path.pos() {
-            Some(here) if unsewn_path(&rows, sin, cos, here, (x, y)) || (p.hidden && in_mask(mask, here, (x, y))) => {
+            Some(here) if unsewn_path(&rows, frame, here, (x, y)) || (p.hidden && in_mask(mask, here, (x, y))) => {
                 for &(px, py) in &resample(&[here, (x, y)], 2.0)[1..] {
                     path.stitch(px, py);
                 }
@@ -514,7 +666,22 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
             // Wzdłuż brzegu, wewnątrz kształtu (jak „underpath” w Ink/Stitch): ta sama nić tuż przy krawędzi
             // prawie nie widać, a obcięcie z ryglami widać zawsze.
             Some(here) if (x - here.0).hypot(y - here.1) > MAX_TRAVEL_STITCH => {
-                match edge_route(rings.get_or_insert_with(|| crate::regions::iso_lines(mask, &crate::regions::distance(mask), 0.5)), here, (x, y)) {
+                let depth = depth.get_or_insert_with(|| crate::regions::distance(mask));
+                // Najlepiej dookoła przeszkód po niewyszytych rzędach, potem przy brzegu, na gotowych rzędach tylko kawałek.
+                let hidden = crate::route::route(here, (x, y), |x, y| {
+                    if !mask.get_mm(x, y) {
+                        return 0.0;
+                    }
+                    let d = depth[((y - mask.oy) * mask.ppm) as usize * mask.w + ((x - mask.ox) * mask.ppm) as usize];
+                    match p.hidden || unsewn_pt(&rows, frame, (x, y)) {
+                        // Tuż przy brzegu nić mogłaby wyjrzeć (tam sięga też cofnięcie startu).
+                        _ if d < p.push_comp.max(0.4) => 2.5,
+                        true => 1.0,
+                        false if d <= 0.9 => 2.0,
+                        false => crate::route::VISIBLE,
+                    }
+                });
+                match hidden.or_else(|| edge_route(rings.get_or_insert_with(|| crate::regions::iso_lines(mask, depth, 0.5)), here, (x, y))) {
                     Some(route) => {
                         for &(px, py) in &resample(&route, 2.0)[1..] {
                             path.stitch(px, py);
@@ -535,14 +702,14 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
             let shared = turning && path.pos().is_some_and(|q| dist(q, start) < MIN_LINK);
             if shared {
                 let end = path.pos().unwrap();
-                let (ue, dir) = (end.0 * cos + end.1 * sin, if b > a { 1.0 } else { -1.0 });
+                let (ue, dir) = (frame.uv(end.0, end.1).0, if b > a { 1.0 } else { -1.0 });
                 if (ue - a) * dir > 0.0 {
                     path.move_last(start);
                 }
             } else {
                 path.stitch(start.0, start.1);
             }
-            run_row(path, &to_xy, rows[r].0, a, b, r, p.stitch_len, p.len_jitter, &mut rng);
+            run_row(path, &to_xy, rows[r].0, a, b, r, &p, &mut rng);
             turning = true;
             // Sąsiedni rząd (wyżej lub niżej): nieużyty odcinek nakładający się, najbliższy końcówce.
             let (lo, hi) = (seg.a.min(seg.b), seg.a.max(seg.b));
@@ -578,10 +745,10 @@ fn run_row(
     a: f32,
     b: f32,
     row: usize,
-    len: f32,
-    jitter: f32,
+    p: &FillParams,
     rng: &mut Rng,
 ) {
+    let (len, jitter) = (p.stitch_len, p.len_jitter);
     let dir = if b > a { 1.0 } else { -1.0 };
     if jitter > 0.0 {
         // Losowe długości: nieregularna faktura (sierść).
@@ -595,19 +762,15 @@ fn run_row(
         path.stitch(x, y);
         return;
     }
-    let phase = (row % STAGGERS) as f32 * len / STAGGERS as f32;
+    let (period, phases) = p.pattern.grid(row, v, len);
     let margin = len * 0.3;
-    // Kolejne punkty siatki k*len + phase między a i b.
-    let mut k = ((a - phase) / len).floor() as i32;
-    loop {
-        let u = k as f32 * len + phase;
-        k += dir as i32;
-        if (u - a) * dir < margin {
-            continue;
-        }
-        if (b - u) * dir < margin {
-            break;
-        }
+    // Punkty siatki k*period + phase między a i b.
+    let (lo, hi) = (a.min(b), a.max(b));
+    let mut us: Vec<f32> = phases.iter().flat_map(|&phase| {
+        (((lo - phase) / period).floor() as i32..=((hi - phase) / period).ceil() as i32).map(move |k| k as f32 * period + phase)
+    }).filter(|u| u - lo >= margin && hi - u >= margin).collect();
+    us.sort_by(|x, y| (x * dir).total_cmp(&(y * dir)));
+    for u in us {
         let (x, y) = to_xy(u, v);
         path.stitch(x, y);
     }
@@ -617,6 +780,7 @@ fn run_row(
 
 /// Punkty łamanej co `step` mm (po długości).
 pub fn resample(poly: &[(f32, f32)], step: f32) -> Vec<(f32, f32)> {
+    let step = step.max(0.05); // krok 0 = pętla bez końca
     let mut out = vec![poly[0]];
     let mut carry = 0.0;
     for w in poly.windows(2) {
@@ -645,15 +809,15 @@ pub(crate) fn in_mask(mask: &Mask, a: (f32, f32), b: (f32, f32)) -> bool {
 }
 
 /// Punkt na niewyszytym jeszcze rzędzie (przykryje go).
-fn unsewn_pt(rows: &[(f32, Vec<Seg>)], sin: f32, cos: f32, (x, y): (f32, f32)) -> bool {
-    let (u, v) = (x * cos + y * sin, -x * sin + y * cos);
+fn unsewn_pt(rows: &[(f32, Vec<Seg>)], frame: Frame, (x, y): (f32, f32)) -> bool {
+    let (u, v) = frame.uv(x, y);
     let i = rows.partition_point(|r| r.0 < v);
     [i.wrapping_sub(1), i].into_iter().filter_map(|j| rows.get(j)).filter(|r| (r.0 - v).abs() < 0.8)
         .any(|r| r.1.iter().any(|sg| !sg.used && sg.a.min(sg.b) <= u && u <= sg.a.max(sg.b)))
 }
 
 /// Droga z `a` do `b` po brzegu kształtu (pierścień, na którym oba punkty leżą najbliżej, krótszą stroną).
-fn edge_route(rings: &[Vec<(f32, f32)>], a: (f32, f32), b: (f32, f32)) -> Option<Vec<(f32, f32)>> {
+pub(crate) fn edge_route(rings: &[Vec<(f32, f32)>], a: (f32, f32), b: (f32, f32)) -> Option<Vec<(f32, f32)>> {
     const NEAR: f32 = 1.5;
     const MAX_LEN: f32 = 80.0;
     let nearest = |r: &[(f32, f32)], p: (f32, f32)| {
@@ -693,14 +857,14 @@ fn edge_route(rings: &[Vec<(f32, f32)>], a: (f32, f32), b: (f32, f32)) -> Option
 }
 
 /// Odcinek a→b (do MAX_COVERED_TRAVEL) leży na rzędach tatami, które jeszcze będą wyszyte (pół milimetra przy końcach może wystawać).
-fn unsewn_path(rows: &[(f32, Vec<Seg>)], sin: f32, cos: f32, a: (f32, f32), b: (f32, f32)) -> bool {
+fn unsewn_path(rows: &[(f32, Vec<Seg>)], frame: Frame, a: (f32, f32), b: (f32, f32)) -> bool {
     let l = (b.0 - a.0).hypot(b.1 - a.1);
     if l > MAX_COVERED_TRAVEL || rows.is_empty() {
         return false;
     }
     let n = (l / 0.3).ceil().max(1.0) as usize;
     (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.6 && (1.0 - t) * l >= 0.6).all(|t| {
-        unsewn_pt(rows, sin, cos, (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+        unsewn_pt(rows, frame, (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
     })
 }
 
