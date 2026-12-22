@@ -16,12 +16,12 @@
   --float: #303030e8;
   --text: #e6e6e6;
   --text-dim: #a6a6a6;
-  --accent: #4772b3;
-  --accent-hover: #5680c2;
-  --accent-line: #3a5f99;
+  --accent: #b83232; /* czerwień z logo (#c83030), ciut ciemniejsza pod biały tekst */
+  --accent-hover: #cc4040;
+  --accent-line: #8f2727;
   --select: #ffa033;
   --row-alt: #2b2b2b;
-  --row-sel: #334d80;
+  --row-sel: #565656;
   --danger: #e05555;
   --radius: 4px;
   color-scheme: dark;

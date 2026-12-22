@@ -36,7 +36,12 @@ export const HOOPS: { name: string; w: number; h: number; m: MachineId }[] = [
   { name: "130 × 180 mm", w: 130, h: 180, m: "other" },
   { name: "200 × 200 mm", w: 200, h: 200, m: "other" },
   { name: "200 × 300 mm", w: 200, h: 300, m: "other" },
+  { name: "150 × 150 mm", w: 150, h: 150, m: "brother" }, // w zestawie z NV880E
 ];
+/** Tamborki maszyny od najmniejszego; `keep` zostaje na liście, nawet gdy jest od innej maszyny. */
+export const hoopsFor = (machine: string, keep = -1) =>
+  HOOPS.map((h, i) => ({ value: i, label: h.name, short: `${h.w} × ${h.h}`, m: h.m, area: h.w * h.h }))
+    .filter((h) => h.m === machine || h.value === keep).sort((a, b) => a.area - b.area);
 // Materiał → parametry ściegów + flizelina (podpowiedź jak w Hatch „Auto Fabric”).
 // Odstęp = między SĄSIEDNIMI rzędami (jak w Ink/Stitch, domyślnie 0,25). Wilcom / Hatch / Bernina podają odstęp między rzędami
 // w tę samą stronę, czyli dwa razy większy: ich standard 0,40 mm to tutaj 0,20 mm. Zmierzone pliki komercyjne: 0,17–0,28.
@@ -51,7 +56,7 @@ export const PRESETS = [
     stabilizer: t("Flizelina odrywana (tearaway), średnia. Przy gęstym wzorze dwie warstwy.") },
   { name: t("Ręcznik (frotte)"), spacing: 0.18, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0, underlay: "heavy" as const,
     stabilizer: t("Pod spód flizelina odrywana, na wierzch folia rozpuszczalna w wodzie — pętelki nie przebijają ściegu. Ustaw mocny podkład.") },
-  { name: t("Skóra / winyl"), spacing: 0.25, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.1, push_comp: 0, underlay: "light" as const,
+  { name: t("Skóra / winyl"), holes: true, spacing: 0.25, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.1, push_comp: 0, underlay: "light" as const,
     stabilizer: t("Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.") },
 ];
 export const KIND_LABELS = {

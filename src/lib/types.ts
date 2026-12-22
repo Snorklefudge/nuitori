@@ -49,12 +49,12 @@ export interface RefInfo { id: number; name: string; x: number; y: number; w: nu
 
 export interface Output {
   objects: Obj[]; layers: Layer[]; blocks: Block[]; threads: Thread[]; flat: FlatShape[];
-  aspect: number; stitches: number; trims: number; colors: number; width_mm: number; height_mm: number; minutes: number;
+  aspect: number; stitches: number; trims: number; colors: number; width_mm: number; height_mm: number; origin: [number, number]; minutes: number;
   issues: Issue[]; refs: RefInfo[];
 }
 
 export interface ProjectInfo { file: string; params: Params; ui: ProjectUi | null; overlay: string | null }
-export interface ProjectUi { hoopIdx?: number; preset?: number; fabric?: string; wandTol?: number; refOpacity?: number }
+export interface ProjectUi { hoopIdx?: number; preset?: number; fabric?: string; wandTol?: number; baste?: boolean; refOpacity?: number }
 
 export interface Source { name: string; is_svg: boolean; image: string; bg_rgb: RGB; bg_plain?: boolean; blank: boolean; project: ProjectInfo | null }
 

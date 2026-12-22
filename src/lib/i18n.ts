@@ -385,6 +385,9 @@ const EN = {
   "Przesuń {0}": "Move {0}", "Obróć {0}°": "Rotate {0}°", "Szerokość ×{0}": "Width ×{0}", "Skaluj ×{0}": "Scale ×{0}",
   // PropsPanel (zwarty panel obiektu)
   Konturowe: "Contour", Sierść: "Fur", Kratka: "Cross-hatch", "Z pliku": "From file", Aplikacja: "Appliqué",
+  "Fastryga dookoła wzoru": "Basting box around the design", "Fastryga się nie zmieści. Wybierz większy tamborek albo zmniejsz wzór.": "The basting box does not fit. Choose a larger hoop or make the design smaller.",
+  "Na tym materiale po fastrydze zostaną dziurki.": "Basting leaves holes in this material.",
+  "Luźny prostokąt szyty przed haftem, trzyma materiał i flizelinę. Po hafcie rozetnij go od spodu i wyciągnij.": "A loose box sewn before the design. It holds the fabric and stabilizer together. Afterwards cut it from the back and pull it out.",
   "Liczba ściegów": "Stitch count", "Skóra / winyl": "Leather / vinyl", "Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.": "Tearaway stabilizer, no pins (they leave holes). Lighter density and no heavy underlay: every needle hole stays in the material.", "Zaimportowano {0}": "Imported {0}", "Góra listy = szyte na końcu": "Top of the list = sewn last", "Potem edycja punktów": "Then edit points",
   // ThreadPicker
   "Szukaj koloru lub numeru…": "Search color or number…",

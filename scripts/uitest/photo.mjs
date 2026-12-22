@@ -1,49 +1,53 @@
+// Zdjęcie: otwarte jako podkład, konwersja na haft (widoki, obok siebie), potem ukrywanie obiektu, wypalenie i cofanie.
 import { fileURLToPath } from "node:url";
 const HERE_ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/[\/]$/, "");
 import { launch, sleep, KEYS, OUT } from "./cdp.mjs";
-const S = OUT;
-const log = (...a) => console.log(...a);
+let fails = 0;
+const check = (name, ok, info = "") => {
+  if (!ok) fails++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${info !== "" ? " — " + info : ""}`);
+};
 const p = await launch(HERE_ROOT + "/samples/test_maszyna.pes.png");
-const txt = (sel) => p.eval(`(document.querySelector(${JSON.stringify(sel)})?.innerText ?? "").split(String.fromCharCode(10)).filter(Boolean).join(" | ")`);
 const k = (n, mods = 0) => p.key(...KEYS[n], mods);
 const nobj = () => p.eval(`document.querySelectorAll(".outliner .row:not(.lrow)").length`);
+const stitches = () => p.eval(`+((document.querySelector("footer.status").innerText.match(/([\\d,.\\s]+) stitches/) ?? [])[1] ?? "0").replace(/\\D/g, "")`);
+const mode = (m) => p.clickEl(`.vmodes button[title^="${m}"]`);
+const until = async (f, ms = 15000) => { for (let t = 0; t < ms && !(await f()); t += 250) await sleep(250); };
 try {
-  await sleep(3000);
-  log("photo:", await txt("footer.status"));
-  log("objects:", await nobj());
-  await p.shot(S + "/e1.png");
-  await p.clickEl('.vmodes button[title^="Colors"]'); await sleep(400); await p.shot(S + "/e2.png");
-  await p.clickEl('.vmodes button[title^="Original"]'); await sleep(400); await p.shot(S + "/e3.png");
-  await p.clickEl('.vmodes button[title^="Stitches"]');
-  // split
-  await p.clickEl('.vhead button[title^="Original next"]').catch(async () => p.clickEl('.vhead .seg button:nth-child(2)'));
-  await sleep(600); await p.shot(S + "/e4.png");
-  log("split viewports:", await p.eval(`document.querySelectorAll(".vp").length`));
-  await p.clickEl('.vhead .seg button:nth-child(2)');
-  // density
-  await p.clickEl('.vhead .seg button:nth-child(1)'); await sleep(600);
-  log("density btn:", await p.eval(`document.querySelector(".vhead .seg button").innerText`));
-  await p.shot(S + "/e5.png");
-  await p.clickEl('.vhead .seg button:nth-child(1)');
-  // select first object row in outliner, hide, unhide, duplicate via bake, delete
+  await until(async () => (await nobj()) === 1);
+  check("photo opens as one reference", (await nobj()) === 1 && (await stitches()) === 0);
   await p.clickEl(".outliner .row:not(.lrow)");
   await sleep(300);
-  log("sel:", (await txt(".pcontent")).slice(0, 120));
-  await p.click(548, 300); // focus viewport area (no object maybe)
+  if (!(await p.at("button", "Convert to embroidery"))) await p.clickEl(".sbtab", "Item");
+  await p.clickEl("button", "Convert to embroidery");
+  await until(async () => (await stitches()) > 0);
+  check("conversion preview has stitches", (await stitches()) > 0, await stitches());
+  for (const m of ["Colors", "Original", "Stitches"]) await mode(m), await sleep(400);
+  await p.clickEl('.vhead button[title^="Original beside"]');
+  await sleep(600);
+  check("side by side: two viewports", (await p.eval(`document.querySelectorAll(".vp").length`)) === 2);
+  await p.clickEl('.vhead button[title^="Original beside"]');
+  await p.clickEl(".pcontent button.primary", "Apply");
+  await until(async () => (await nobj()) > 1);
+  await sleep(500);
+  const [n, s] = [await nobj(), await stitches()];
+  check("applied: new objects", n > 1 && s > 0, `${n} rows, ${s} stitches`);
   await p.clickEl(".outliner .row:not(.lrow)");
   await p.move(548, 466);
   await k("h"); await sleep(1500);
-  log("after H stitches:", await txt("footer.status"));
+  check("H hides the object", (await stitches()) < s, await stitches());
   await k("h", 1 /*alt*/); await sleep(1500);
-  log("after Alt+H:", await txt("footer.status"));
-  // bake
-  await p.clickEl("button.mbtn", "Edit");
-  await p.clickEl("button.mitem", "Bake");
-  await sleep(2500);
-  log("after bake objects:", await nobj(), await p.status());
-  // undo twice / redo
-  await k("z", 2); await sleep(1500); log("undo:", await nobj(), await p.status());
-  await k("z", 2 | 8); await sleep(1500); log("redo:", await nobj(), await p.status());
-  await p.shot(S + "/e6.png");
-} catch (e) { log("FAIL", e.message); await p.shot(S + "/fail.png"); }
-finally { log("LOGS:\n" + p.logs.join("\n")); p.close(); }
+  check("Alt+H shows it again", (await stitches()) === s, await stitches());
+  await k("z", 2); await sleep(1500);
+  check("undo", (await stitches()) < s, await stitches());
+  await k("z", 2 | 8); await sleep(1500);
+  check("redo", (await stitches()) === s, await stitches());
+} catch (e) {
+  fails++;
+  console.log("FAIL", e.message);
+  await p.shot(OUT + "/photo-fail.png");
+} finally {
+  console.log(p.logs.length ? "LOGS:\n" + p.logs.join("\n") : "no page errors");
+  console.log(fails ? `${fails} FAILED` : "ALL OK");
+  p.close();
+}

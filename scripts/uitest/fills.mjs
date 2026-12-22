@@ -8,11 +8,10 @@ let fails = 0;
 const check = (name, ok, info = "") => { if (!ok) fails++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${info ? " — " + info : ""}`); };
 const total = () => p.eval(`+document.querySelector("footer.status").innerText.match(/([\\d,]+) stitches/)[1].replace(/,/g, "")`);
 const has = (label) => p.eval(`[...document.querySelectorAll(".pcontent .label, .pcontent .dim")].some(e => e.textContent.trim() === ${JSON.stringify(label)})`);
-// Lista rozwijana, której przycisk pokazuje `from`.
+// Kafelek `to` w grupie, w której zaznaczony jest `from`.
 const pick = async (from, to) => {
-  await p.eval(`[...document.querySelectorAll(".pcontent button.btn")].find(b => b.innerText.trim() === ${JSON.stringify(from)}).click()`);
-  await sleep(250);
-  await p.eval(`[...document.querySelectorAll("button.item")].find(b => b.innerText.trim().startsWith(${JSON.stringify(to)})).click()`);
+  await p.eval(`[...document.querySelectorAll(".pcontent .tiles")].find(g => g.querySelector(".tile.on")?.innerText.trim() === ${JSON.stringify(from)})
+    .querySelectorAll(".tile").forEach(b => b.innerText.trim() === ${JSON.stringify(to)} && b.click())`);
   await sleep(1800);
 };
 const set = async (label, v) => {
@@ -30,7 +29,8 @@ try {
   await p.eval(`document.querySelectorAll(".props .tabs button")[3].click()`);
   await p.click(520, 600); // brzuch kota: duże wypełnienie
   await sleep(600);
-  check("tatami object selected", await p.eval(`[...document.querySelectorAll(".pcontent button.btn")].some(b => b.innerText.trim() === "Tatami")`));
+  check("every tile has a picture", await p.eval(`[...document.querySelectorAll(".pcontent .tile svg")].length > 8 && [...document.querySelectorAll(".pcontent .tile svg")].every(s => s.children.length > 0)`));
+  check("tatami object selected", await p.eval(`document.querySelector(".pcontent .tile.on")?.innerText.trim() === "Tatami"`));
   const n0 = await total();
   check("texture and bend shown", (await has("Texture")) && (await has("Row bend")) && !(await has("Number of arcs")));
   await pick("Smooth", "Diamonds");

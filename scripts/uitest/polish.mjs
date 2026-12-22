@@ -81,7 +81,7 @@ try {
   p._down = false; await p.mouse("mouseReleased", rxy[0] + 30, rxy[1]);
   await sleep(2500);
   check("live preview draws with Text tool", s1 !== s0);
-  check("no backend calls during drag", during === 0, String(during));
+  check("full preview: stitches recomputed during drag", during > 0, String(during));
   const rot1 = await num("Rotation", "Z");
   check("rotation applied on release", Math.abs(rot1) > 5, String(rot1));
 

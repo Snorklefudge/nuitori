@@ -43,6 +43,7 @@
   });
   let hoopIdx = $state(2);
   let preset = $state(0);
+  let baste = $state(false); // fastryga dookoła wzoru w pliku maszyny
   let fabric = $state("#ffffff");
   let source = $state<Source | null>(null);
   let projectFile = $state<string | null>(null); // nazwa otwartego/zapisanego pliku .nui
@@ -178,6 +179,9 @@
   const curSym = $derived(CURRENCIES.find((c) => c[0] === currency)?.[1] ?? currency);
   const money = (p: number) => new Intl.NumberFormat(locale, { style: "currency", currency }).format(p);
   const hoop = $derived(HOOPS[hoopIdx]);
+  // Fastryga 5 mm od wzoru, w ciasnym tamborku bliżej; poniżej 2 mm wchodziłaby pod haft, więc jej nie ma.
+  const basteRoom = $derived(out?.stitches ? Math.min(5, (hoop.w - out.width_mm) / 2, (hoop.h - out.height_mm) / 2) : 0);
+  const basteMm = $derived(baste && basteRoom >= 2 ? basteRoom : 0);
   const noRaster = $derived(!source || source.is_svg || source.blank || params.image_ref); // brak zdjęcia do edycji (podkład: nie konwertujemy)
   const heightMm = $derived(params.width_mm * aspect);
   // Obraz jako podkład: półprzezroczysty pod haftem, w miejscu i rozmiarze wzoru (mm).
@@ -304,6 +308,7 @@
       view = "stitches";
       const pr = info.project;
       projectFile = pr?.file || null;
+      baste = !!pr?.ui?.baste;
       if (pr) {
         Object.assign(params, pr.params);
         const u = pr.ui ?? {};
@@ -346,7 +351,7 @@
     params.width_mm = Math.floor(Math.min(hoop.w - 4, (hoop.h - 4) / aspect));
   }
 
-  const projectUi = () => ({ hoopIdx, preset, fabric, wandTol });
+  const projectUi = () => ({ hoopIdx, preset, fabric, wandTol, baste });
 
   // Projekt .nui — w kolejce, żeby zapisać stan po wszystkich oczekujących zmianach.
   function saveProject(saveAs, path?: string) {
@@ -381,7 +386,7 @@
       ] };
       // Obrazek jak w widoku realistycznym (ta sama połowa kompensacji); „png_clear” bez tła, do sklepu i na koszulkę.
       const image = out && kind.startsWith("png") ? realisticPng(out.blocks, kind === "png" ? fabric : null, params.pull_comp / 2) : null;
-      const path = await invoke<string | null>("save", { path: (window as any).__nuiSaveTo, image, kind, fabric: rgb, price: out ? money(price) : null, texts });
+      const path = await invoke<string | null>("save", { path: (window as any).__nuiSaveTo, image, kind, baste: basteMm, fabric: rgb, price: out ? money(price) : null, texts });
       if (path) status = kind === "wifi" ? t("Zapisano {0}. W Design Database Transfer wybierz ten folder i kliknij Transfer.", path) : t("Zapisano {0}", path);
     } catch (e) {
       status = t("Błąd zapisu: ") + e;
@@ -1389,7 +1394,7 @@
             brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} />
           <div class="splitbar"></div>
         {/if}
-        <Viewport bind:this={vp} {out} view={split && view === "original" ? "stitches" : view} {hoop} {fabric}
+        <Viewport bind:this={vp} {out} baste={basteMm} view={split && view === "original" ? "stitches" : view} {hoop} {fabric}
           sourceImage={source?.image} refs={refViews} {selected} {oneToOne} onpick={pick} onsample={sample} {drawWidth} ondraw={addObject}
           shape={fillShape} {shapeOpts} snap={snapCfg} {selExtra} ontext={addText} {density} blank={!!source?.blank} onmove={moveObject} onmoveimage={moveImage} {refSel} onrefscale={refScale} ongroup={groupApply} onboxselect={boxSelect}
           {editObj} {editMode} onvector={setVector} onedit={(st) => (ed = st)} oncontext={rmbMenu}
@@ -1428,7 +1433,7 @@
         selectObj={(i) => { selected = i; tab = "obiekt"; }}
         xfStitches={(m) => selected != null && enqueue(`xfs:${performance.now()}`, () => invoke<Output>("transform_stitches", { params: snap(), index: selected, m }))}
         {refsSelected} {setRefs} {addRef} {tracing} {traceRef} {endTrace} {stitchesToShapes} {optimizeOrder} {fixDesign} selectObjs={(idx) => idx.length && selectSet(idx.at(-1)!, idx.slice(0, -1))}
-        bind:tab bind:hoopIdx bind:preset bind:params bind:settings />
+        bind:tab bind:hoopIdx bind:preset bind:baste basteFits={!out?.stitches || basteRoom >= 2} bind:params bind:settings />
     </aside>
   </main>
 

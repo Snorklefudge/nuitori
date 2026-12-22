@@ -25,7 +25,7 @@ try {
   await sleep(1500);
   const r0 = await rows();
   log(JSON.stringify(r0));
-  check("layer above Original", r0.indexOf("Layer 1") < r0.indexOf("Original"));
+  check("empty project: one layer, no Original", r0[0] === "Layer 1" && !r0.includes("Original"));
   check("last drawn on top", r0.indexOf("Fill 2") < r0.indexOf("Fill 1"));
   await p.clickEl(".outliner .row", "Fill 1");
   await sleep(300);

@@ -125,7 +125,7 @@ try {
   const s9 = await st();
   check("typed 22.5° kept", near(s9.rot, 22.5, 0.01), String(s9.rot));
 
-  // Podgląd na żywo: przeciąganie pola obrotu nie wysyła nic do backendu, puszczenie — jeden zapis.
+  // Podgląd na żywo (pełny): ściegi liczone w trakcie przeciągania, ale całość to jeden krok cofania.
   await p.eval(`window.__pumpLog = []`);
   const rxy = await p.eval(`(() => { const e = document.querySelectorAll(".sb .num")[2]; const r = e.getBoundingClientRect(); return [r.x + 30, r.y + r.height / 2]; })()`);
   await p.mouse("mouseMoved", ...rxy); p._down = true; await p.mouse("mousePressed", ...rxy);
@@ -135,10 +135,12 @@ try {
   await p.shot(OUT + "/live.png");
   p._down = false; await p.mouse("mouseReleased", rxy[0] + 40, rxy[1]);
   await sleep(1500);
-  const after = await p.eval(`window.__pumpLog.filter(e => e[0] === "vec").length`);
-  check("live drag: no backend calls while dragging", during === 0, String(during));
-  check("live drag: one commit on release", after === 1, String(after));
+  check("live drag: stitches recomputed while dragging", during > 0, String(during));
   check("live drag: value applied", near((await st()).rot, fieldDuring, 0.05), `${(await st()).rot} vs ${fieldDuring}`);
+  await p.move(548, 466);
+  await p.key(...KEYS.z, 2);
+  await sleep(1500);
+  check("live drag: one undo step", near((await st()).rot, 22.5, 0.01), String((await st()).rot));
   await p.shot(OUT + "/rotscale.png");
 } catch (e) {
   fails++;

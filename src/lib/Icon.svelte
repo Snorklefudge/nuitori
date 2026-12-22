@@ -1,6 +1,7 @@
 <script lang="ts">
   // Ikony w stylu Blendera: pełne kształty na siatce 16×16 (ostre przy 16 px), drugi ton półprzezroczysty.
   // Warstwy: f = wypełnienie, o = wypełnienie 45%, s = linia 1.5, t = linia 1.
+  import { TOOL_ICONS } from "./toolIcons.ts";
   let { name, size = 16 }: { name: string; size?: number } = $props();
   type L = [string, string];
   const I: Record<string, L[]> = {
@@ -85,6 +86,9 @@
   };
 </script>
 
+{#if size >= 18 && TOOL_ICONS[name]}
+  <svg width={size} height={size} viewBox="0 0 22 22" style="flex:none" fill="none" stroke-linecap="round" stroke-linejoin="round">{@html TOOL_ICONS[name]}</svg>
+{:else}
 <svg width={size} height={size} viewBox="0 0 16 16" style="flex:none" fill="currentColor" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
   {#each I[name] ?? [] as [k, d]}
     {#if k === "f"}<path {d} stroke="none" fill-rule="evenodd" />
@@ -92,3 +96,4 @@
     {:else}<path {d} fill="none" stroke-width={k === "s" ? 1.5 : 1} />{/if}
   {/each}
 </svg>
+{/if}

@@ -12,7 +12,7 @@ pub enum Move {
     TrimJump,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pt {
     pub x: f32,
     pub y: f32,
@@ -71,6 +71,32 @@ impl Design {
         }
     }
 
+    /// Fastryga: prostokąt `margin` mm od wzoru z luźnych ściegów do 5 mm, szyty pierwszą nicią przed haftem.
+    /// Bez ściegów zabezpieczających, żeby dało się go wypruć.
+    pub fn basted(&self, margin: f32) -> Design {
+        let mut d = self.clone();
+        let Some((l, t, r, b)) = d.bounds().filter(|_| margin > 0.0) else { return d };
+        let (l, t, r, b) = (l - margin, t - margin, r + margin, b + margin);
+        let mut pts = vec![Pt { x: l, y: t, kind: Move::Jump }, Pt { x: l, y: t, kind: Move::Stitch }];
+        for (x, y) in [(r, t), (r, b), (l, b), (l, t)] {
+            let from = pts[pts.len() - 1];
+            let n = ((x - from.x).hypot(y - from.y) / 5.0).ceil().max(1.0);
+            pts.extend((1..=n as usize).map(|i| i as f32 / n).map(|k| Pt { x: from.x + (x - from.x) * k, y: from.y + (y - from.y) * k, kind: Move::Stitch }));
+        }
+        pts.push(pts[2]); // zakładka na jeden ścieg, żeby róg się nie rozszedł
+        let Some(first) = d.blocks.iter_mut().find(|b| !b.points.is_empty()) else { return d };
+        if first.points[0].kind == Move::Stitch {
+            pts.push(first.points[0]);
+        }
+        let n = pts.len();
+        first.points.splice(0..0, pts);
+        // Obcięcie między fastrygą a haftem: ostatni dołożony skok albo pierwszy ruch wzoru.
+        let cut = if first.points[n].kind == Move::Stitch { n - 1 } else { n };
+        first.points[cut].kind = Move::TrimJump;
+        d.marks.clear(); // numery punktów się przesunęły; kopia idzie tylko do pliku
+        d
+    }
+
     pub fn stats(&self) -> Stats {
         let stitches = self
             .blocks
@@ -93,5 +119,36 @@ impl Design {
             + colors.saturating_sub(1) as f32 * MIN_PER_COLOR_CHANGE
             + trims as f32 * MIN_PER_TRIM;
         Stats { stitches, trims, colors, width_mm: w, height_mm: h, minutes }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fastryga: 5 mm od wzoru, ściegi do 5 mm, potem obcięcie; ściegi wzoru bez zmian, także po zapisie do plików maszyn.
+    #[test]
+    fn basting_box() {
+        let thread = crate::threads::polyneon()[0].clone();
+        for start in [Move::Jump, Move::Stitch] {
+            let pt = |x, y, kind| Pt { x, y, kind };
+            let points = vec![pt(-10.0, -20.0, start), pt(-10.0, -20.0, Move::Stitch), pt(10.0, 20.0, Move::Stitch), pt(8.0, 20.0, Move::Stitch)];
+            let d = Design { blocks: vec![ColorBlock { thread: thread.clone(), points: points.clone() }], marks: vec![] };
+            let f = d.basted(5.0);
+            assert_eq!(f.bounds(), Some((-15.0, -25.0, 15.0, 25.0)));
+            assert_eq!((f.blocks.len(), f.stats().trims), (1, 1));
+            let p = &f.blocks[0].points;
+            let cut = p.iter().position(|q| q.kind == Move::TrimJump).unwrap();
+            assert!(p[1..cut].windows(2).all(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y) <= 5.001));
+            assert!(p[1..cut].iter().all(|q| q.kind == Move::Stitch && (q.x.abs() == 15.0 || q.y.abs() == 25.0)));
+            assert_eq!(p[p.len() - 3..], points[1..]);
+            assert_eq!((p[cut].x, p[cut].y), (-10.0, -20.0));
+            for ext in ["pes", "dst", "jef", "exp"] {
+                let back = crate::formats::read_machine(&crate::formats::write_machine(&f, ext, "T").unwrap(), ext).unwrap();
+                let (l, t, r, b) = back.bounds().unwrap();
+                assert!((r - l - 30.0).abs() < 0.25 && (b - t - 50.0).abs() < 0.25, "{ext}: {l} {t} {r} {b}");
+            }
+            assert_eq!(d.basted(0.0).blocks[0].points, points);
+        }
     }
 }

@@ -381,6 +381,8 @@ pub struct Output {
     colors: usize,
     width_mm: f32,
     height_mm: f32,
+    /// Lewy górny róg haftu (mm).
+    origin: (f32, f32),
     minutes: f32,
     /// Kontrola wzoru: miejsca, które wyjdą źle na maszynie.
     issues: Vec<stitch_engine::checks::Issue>,
@@ -614,6 +616,7 @@ fn output(core: &Core, p: &Params) -> Output {
         colors: s.colors,
         width_mm: s.width_mm,
         height_mm: s.height_mm,
+        origin: core.design.bounds().map_or((0.0, 0.0), |b| (b.0, b.1)),
         minutes: s.minutes,
         issues: stitch_engine::checks::check(&core.objects, &core.design),
         refs: core.refs.iter().map(|r| RefInfo { id: r.id, name: r.name.clone(), x: r.x, y: r.y, w: r.w, h: r.w * r.aspect, rot: r.rot, opacity: r.opacity, visible: r.visible, locked: r.locked, layer: r.layer, top: r.top }).collect(),
@@ -2242,10 +2245,13 @@ fn save_dialog(name: &str, ext: &str) -> Option<PathBuf> {
 /// Zapis: kind = "pes" | "machine" (PES/DST/JEF/EXP do wyboru w oknie) | "png" | "card" | "cutout" (oryginał po edycji, PNG z przezroczystością). Zwraca ścieżkę albo None, gdy anulowano.
 #[tauri::command]
 /// `price`: cena sformatowana w interfejsie (waluta z ustawień) — do karty haftu.
+/// `baste`: odstęp fastrygi od wzoru w mm (0 = bez).
 /// `texts`: napisy szablonu 1:1 w języku programu. `image`: PNG (base64) narysowany przez widok realistyczny.
-pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 3], price: Option<String>, texts: Option<stitch_engine::template::Texts>, image: Option<String>, path: Option<String>) -> Res<Option<String>> {
+pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 3], price: Option<String>, texts: Option<stitch_engine::template::Texts>, image: Option<String>, path: Option<String>, baste: Option<f32>) -> Res<Option<String>> {
     let core = lock(&state);
     let stem = stem(&core);
+    // Fastryga tylko w plikach dla maszyny; obrazek, karta i szablon pokazują sam haft.
+    let sewn = core.design.basted(baste.unwrap_or(0.0));
     if kind == "cutout" {
         let src = core.source.as_ref().filter(|s| s.svg.is_none()).ok_or("brak zdjęcia")?;
         let Some(path) = save_dialog(&format!("{stem}_bez_tla"), "png") else { return Ok(None) };
@@ -2262,14 +2268,14 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
         }
         let Some(path) = dlg.save_file() else { return Ok(None) };
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let data = formats::write_machine(&core.design, ext, &stem).ok_or("wybierz format PES, DST, JEF albo EXP")?;
+        let data = formats::write_machine(&sewn, ext, &stem).ok_or("wybierz format PES, DST, JEF albo EXP")?;
         std::fs::write(&path, data).map_err(|e| e.to_string())?;
         return Ok(Some(path.display().to_string()));
     }
     // Format wybranej maszyny (ustawienia / kreator): od razu właściwe rozszerzenie.
     if matches!(kind.as_str(), "dst" | "jef" | "exp") {
         let Some(path) = save_dialog(&stem, &kind) else { return Ok(None) };
-        let data = formats::write_machine(&core.design, &kind, &stem).ok_or("nieznany format")?;
+        let data = formats::write_machine(&sewn, &kind, &stem).ok_or("nieznany format")?;
         std::fs::write(&path, data).map_err(|e| e.to_string())?;
         return Ok(Some(path.display().to_string()));
     }
@@ -2279,7 +2285,7 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
         let dir = path.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Documents").join("Nuitori"));
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let file = dir.join(format!("{stem}.pes"));
-        std::fs::write(&file, stitch_engine::pes::write_pes(&core.design, &stem)).map_err(|e| e.to_string())?;
+        std::fs::write(&file, stitch_engine::pes::write_pes(&sewn, &stem)).map_err(|e| e.to_string())?;
         if !test {
             open_transfer()?;
         }
@@ -2295,7 +2301,7 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
     // `path` podają tylko testy; interfejs pyta oknem.
     let Some(path) = path.map(PathBuf::from).or_else(|| save_dialog(&name, ext)) else { return Ok(None) };
     match kind.as_str() {
-        "pes" => std::fs::write(&path, stitch_engine::pes::write_pes(&core.design, &stem)).map_err(|e| e.to_string())?,
+        "pes" => std::fs::write(&path, stitch_engine::pes::write_pes(&sewn, &stem)).map_err(|e| e.to_string())?,
         "template" => std::fs::write(&path, stitch_engine::template::pdf(&core.design, &stem, &texts.unwrap_or_default())).map_err(|e| e.to_string())?,
         "png" | "png_clear" => match image {
             Some(b) => std::fs::write(&path, project::unb64(&b)?).map_err(|e| e.to_string())?,

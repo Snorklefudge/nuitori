@@ -6,13 +6,13 @@
   import Dropdown from "./Dropdown.svelte";
   import Check from "./Check.svelte";
   import Icon from "./Icon.svelte";
-  import { ACTIONS, pretty, MACHINES, HOOPS, KEY_PRESETS, presetKeymap } from "./constants.ts";
+  import { ACTIONS, pretty, MACHINES, HOOPS, hoopsFor, KEY_PRESETS, presetKeymap } from "./constants.ts";
   import type { Settings } from "./types.ts";
   let { saveSettings, openThreads, settings = $bindable(), hoopIdx = $bindable(), capture = $bindable(), showPrefs = $bindable(), status = $bindable() }: {
     saveSettings: () => void; openThreads: () => void; settings: Settings; hoopIdx: number; capture: string | null; showPrefs: boolean; status: string;
   } = $props();
   const machine = $derived(MACHINES.find((x) => x.id === (settings.ui.machine ?? "brother")) ?? MACHINES[0]);
-  const hoops = $derived(HOOPS.map((h, i) => ({ value: i, label: h.name, m: h.m })).filter((h) => h.m === machine.id));
+  const hoops = $derived(hoopsFor(machine.id));
   function setMachine(id: string) {
     settings.ui.machine = id;
     const own = HOOPS.map((h, i) => ({ ...h, i })).filter((h) => h.m === id);

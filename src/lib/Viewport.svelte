@@ -58,10 +58,11 @@
     selExtra = [], // pozostałe zaznaczone obiekty (Shift+klik); `selected` = aktywny
     shapeOpts = { sides: 6, points: 5, inner: 45 }, // bryły: boki wielokąta, ramiona gwiazdy, wcięcie (%)
     onrefscale, // (id, cx, cy, w) – podkład przeskalowany za róg
+    baste = 0, // odstęp fastrygi od wzoru (mm), 0 = bez
     wire = false, // obrysy i punkty wszystkich obiektów
     pull = 0.3, // kompensacja ściągania (mm): tyle materiał ściągnie, widok realistyczny pokazuje kształt po uszyciu
   }: {
-    out: Output | null; view: string; hoop: Hoop; fabric: string; sourceImage?: string | null; selected?: number | null;
+    baste?: number; out: Output | null; view: string; hoop: Hoop; fabric: string; sourceImage?: string | null; selected?: number | null;
     oneToOne: number; onpick?: (x: number, y: number, add?: boolean) => void; onsample?: (fx: number, fy: number) => void;
     tool?: string; selImage?: string | null; onwand?: (fx: number, fy: number, mode: string) => void;
     onlasso?: (pts: Frac[], mode: string) => void; brush?: number; onbrush?: (pts: Frac[]) => void; drawWidth?: number;
@@ -276,7 +277,7 @@
 
   $effect(() => {
     // Zależności rysowania.
-    void [w, h, scale, center, view, fabric, selected, srcImg, selImg, hoop, dc, edOn, editMode, density, sim, refs, refSel, snap, selExtra, wire, pull];
+    void [w, h, scale, center, view, fabric, selected, srcImg, selImg, hoop, dc, edOn, editMode, density, sim, refs, refSel, snap, selExtra, wire, pull, baste];
     draw();
   });
 
@@ -676,6 +677,25 @@
         }
       }
       ctx.restore();
+    }
+
+    // Fastryga pierwszą nicią: te same ściegi do 5 mm co w `Design::basted`; ciemna obwódka, żeby biała nić była widoczna.
+    if (baste && out?.blocks.length) {
+      const [bw, bh] = [out.width_mm + 2 * baste, out.height_mm + 2 * baste];
+      const [bx, by] = [tx + (out.origin[0] - baste) * scale, ty + (out.origin[1] - baste) * scale];
+      for (const [style, lw] of [["#0007", 0.4 * scale + 1.5], [`rgb(${out.blocks[0].rgb})`, Math.max(1.2, 0.4 * scale)]] as const) {
+        ctx.strokeStyle = style;
+        ctx.lineWidth = lw;
+        for (const [x0, y0, x1, y1, len] of [[0, 0, bw, 0, bw], [bw, 0, bw, bh, bh], [bw, bh, 0, bh, bw], [0, bh, 0, 0, bh]]) {
+          const st = (len / Math.ceil(len / 5)) * scale;
+          ctx.setLineDash([st * 0.82, st * 0.18]);
+          ctx.beginPath();
+          ctx.moveTo(bx + x0 * scale, by + y0 * scale);
+          ctx.lineTo(bx + x1 * scale, by + y1 * scale);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
     }
 
     // Edycja krzywej zaznaczonego obiektu.

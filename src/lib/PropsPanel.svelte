@@ -6,21 +6,22 @@
   import NumField from "./NumField.svelte";
   import Panel from "./Panel.svelte";
   import Dropdown from "./Dropdown.svelte";
+  import Tiles from "./Tiles.svelte";
   import Check from "./Check.svelte";
   import ThreadPicker from "./ThreadPicker.svelte";
   import FontPicker from "./FontPicker.svelte";
   import type { Source, Output, Obj, Hoop, Thread, ObjPatch, TextSpec, Params, Settings, Underlay, Issue, Fix, RefInfo } from "./types.ts";
-  import { HOOPS, PRESETS, KIND_LABELS, KIND_SHORT, PATTERNS, MOTIFS, CURRENCIES } from "./constants.ts";
+  import { hoopsFor, PRESETS, KIND_LABELS, KIND_SHORT, PATTERNS, MOTIFS, CURRENCIES } from "./constants.ts";
   let { source, out, obj, hoop, heightMm, fits, usable, editMode, price, currency, curSym, money,
     fitHoop, setTool, applyPreset, edit, setText, toggleEditMode, saveSettings, selectObj, xfStitches, refsSelected = [], setRefs, addRef, extra = 0, tracing = null, traceRef, endTrace, stitchesToShapes, optimizeOrder, fixDesign, selectObjs,
-    tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), params = $bindable(), settings = $bindable() }: {
+    tab = $bindable(), hoopIdx = $bindable(), preset = $bindable(), baste = $bindable(), basteFits, params = $bindable(), settings = $bindable() }: {
     source: Source | null; out: Output | null; obj: Obj | null | undefined; hoop: Hoop; heightMm: number; fits: boolean;
     usable: Thread[]; editMode: boolean; price: number; currency: string; curSym: string; money: (p: number) => string;
     fitHoop: () => void; setTool: (t: string) => void; applyPreset: (i: number) => void; edit: (patch: ObjPatch) => void;
     setText: (patch: Partial<TextSpec>) => void; toggleEditMode: () => void; saveSettings: () => void; selectObj: (i: number) => void; xfStitches: (m: number[]) => void; stitchesToShapes: () => void;
     extra?: number; refsSelected?: RefInfo[]; setRefs: (p: Record<string, unknown>[], remove?: number[]) => void; addRef: (fromSource?: boolean) => void;
     tracing?: number | null; traceRef: (id: number) => void; endTrace: (apply: boolean) => void; optimizeOrder: () => void; fixDesign: (codes: string[]) => void; selectObjs: (idx: number[]) => void;
-    tab: string; hoopIdx: number; preset: number; params: Params; settings: Settings;
+    tab: string; hoopIdx: number; preset: number; baste: boolean; basteFits: boolean; params: Params; settings: Settings;
   } = $props();
   // Uwagi kontroli wzoru: tytuł grupy, wskazówka (raz na grupę), wartość przy obiekcie.
   const ISSUES: Record<Issue["code"], { title: string; hint: string; val: (v: number) => string }> = {
@@ -106,7 +107,7 @@
     {#if tab === "wzor"}
       <Panel title={t("Tamborek")}>
         <!-- Tamborki wybranej maszyny (kreator startowy) + aktualny, jeśli z innej listy. -->
-        <Dropdown bind:value={hoopIdx} options={HOOPS.map((h, i) => ({ value: i, label: h.name, m: h.m })).filter((h) => h.m === (settings.ui?.machine ?? "brother") || h.value === hoopIdx)} />
+        <Dropdown bind:value={hoopIdx} options={hoopsFor(settings.ui?.machine ?? "brother", hoopIdx)} />
       </Panel>
       <Panel title={t("Rozmiar wzoru")}>
         {#if out?.stitches}
@@ -165,6 +166,10 @@
           <div class="warn">{t("Rzadko — materiał będzie prześwitywał. Standard dla tego materiału: {0} mm.", PRESETS[preset].spacing.toFixed(2))}
             <button class="flat" onclick={() => applyPreset(preset)}>{t("Ustaw standard")}</button></div>
         {/if}
+        <Check bind:checked={baste} label={t("Fastryga dookoła wzoru")} />
+        {#if baste && !basteFits}<div class="warn">{t("Fastryga się nie zmieści. Wybierz większy tamborek albo zmniejsz wzór.")}</div>
+        {:else if baste && PRESETS[preset]?.holes}<div class="warn">{t("Na tym materiale po fastrydze zostaną dziurki.")}</div>
+        {:else if baste}<div class="dim small">{t("Luźny prostokąt szyty przed haftem, trzyma materiał i flizelinę. Po hafcie rozetnij go od spodu i wyciągnij.")}</div>{/if}
       </Panel>
       {@render advanced(t("gęstość, podkład…"), false)}
       {#if settings.ui?.advanced}
@@ -200,11 +205,13 @@
               <button class="flat hbtn" class:on={editMode} title={editMode ? t("Zakończ edycję punktów") : t("Edytuj punkty (Tab)")} onclick={toggleEditMode}><Icon name="pen" size={14} /></button>
             {/if}
           {/snippet}
-          <div class="pair">
+          <div class="thread">
             <ThreadPicker thread={obj.thread} threads={usable} onchange={(code) => edit({ thread_code: code })} />
-            <Dropdown value={obj.kind} options={obj.kinds.map((k) => ({ value: k, label: KIND_LABELS[k], short: KIND_SHORT[k] }))} onchange={(k) => edit(k === "motif" ? { kind: k, angle: 0 } : { kind: k })} />
             {#if help}<span class="info" title={help}>ⓘ</span>{/if}
           </div>
+          {#if obj.kinds.length > 1}
+            <Tiles value={obj.kind} options={obj.kinds.map((k) => ({ value: k, label: KIND_LABELS[k], short: KIND_SHORT[k] }))} onchange={(k) => edit(k === "motif" ? { kind: k, angle: 0 } : { kind: k })} />
+          {/if}
           {#if obj.vector?.text}
             {@const ts = obj.vector.text}
             {@const digi = ts.font.startsWith("✿ ")}
@@ -246,13 +253,13 @@
             <NumField label={t("Szerokość")} value={obj.width!} min={0.8} max={8} step={0.1} decimals={1} unit=" mm" onchange={(v) => edit({ width: v })} />
           {/if}
           {#if obj.kind === "motif"}
-            <div class="field"><span class="dim">{t("Wzorek")}</span>
-              <Dropdown value={obj.opts.motif ?? "scales"} options={MOTIFS} onchange={(v: string) => edit({ motif: v })} /></div>
+            <div class="dim">{t("Wzorek")}</div>
+            <Tiles cols={5} value={obj.opts.motif ?? "scales"} options={MOTIFS} onchange={(v) => edit({ motif: v })} />
             <NumField label={t("Wielkość wzorka")} value={obj.opts.motif_size ?? 6} min={3} max={30} step={0.5} decimals={1} unit=" mm" onchange={(v) => edit({ motif_size: v })} />
           {/if}
           {#if obj.width == null && (obj.kind === "tatami" || obj.kind === "gradient")}
-            <div class="field" title={t("Układ wkłuć na powierzchni. Krycie bez zmian; romby mają ok. 20% więcej ściegów.")}><span class="dim">{t("Faktura")}</span>
-              <Dropdown value={obj.opts.pattern ?? "plain"} options={PATTERNS} onchange={(v: string) => edit({ pattern: v })} /></div>
+            <div class="dim" title={t("Układ wkłuć na powierzchni. Krycie bez zmian; romby mają ok. 20% więcej ściegów.")}>{t("Faktura")}</div>
+            <Tiles cols={5} value={obj.opts.pattern ?? "plain"} options={PATTERNS} onchange={(v) => edit({ pattern: v })} />
           {/if}
           {#if obj.kind === "running" && obj.width != null}
             <div class="field"><span class="dim">{t("Grubość")}</span>
@@ -411,12 +418,6 @@
 
 <style>
   /* Nić i rodzaj ściegu w jednym wierszu; ⓘ = pomoc w podpowiedzi zamiast akapitu. */
-  .pair {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-    gap: 4px;
-    align-items: center;
-  }
   .info {
     color: var(--text-dim);
     cursor: help;
@@ -434,6 +435,7 @@
   .adv .tri { display: flex; transition: transform 0.1s; }
   .adv .tri.open { transform: rotate(90deg); }
   .adv .what { margin-left: auto; font-size: 11.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
+  .thread { display: grid; grid-auto-flow: column; grid-template-columns: minmax(0, 1fr); gap: 4px; align-items: center; }
   .adv .what.own { color: #f0a14a; }
   .hbtn {
     width: 22px;
@@ -441,7 +443,7 @@
     padding: 0;
   }
   .hbtn.on {
-    background: var(--accent, #4772b3);
+    background: var(--accent);
   }
   .fullrow > :global(:first-child) { flex: 1; }
   .issue { display: block; text-align: left; font-size: 12px; color: #e8a94a; padding: 3px 0; white-space: normal; height: auto; }

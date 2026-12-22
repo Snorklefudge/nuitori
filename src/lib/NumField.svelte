@@ -199,7 +199,7 @@
   .fill {
     position: absolute;
     inset: 0 auto 0 0;
-    background: var(--accent);
+    background: #737373;
     pointer-events: none;
   }
   .label,

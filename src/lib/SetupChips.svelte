@@ -3,7 +3,7 @@
   import { t } from "./i18n.ts";
   import Icon from "./Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
-  import { HOOPS, PRESETS } from "./constants.ts";
+  import { hoopsFor, PRESETS } from "./constants.ts";
   import type { Output } from "./types.ts";
   let { out, fits, machine, applyPreset, preset = $bindable(), hoopIdx = $bindable() }: {
     out: Output | null; fits: boolean; machine: string; applyPreset: (i: number) => void; preset: number; hoopIdx: number;
@@ -14,7 +14,7 @@
   <div class="chip" title={t("Materiał: ustawia gęstość, kompensację i podkład")}><Icon name="shirt" size={13} />
     <Dropdown bind:value={preset} options={PRESETS.map((p, i) => ({ value: i, label: p.name }))} onchange={applyPreset} /></div>
   <div class="chip" title={t("Tamborek")}><Icon name="hoop" size={13} />
-    <Dropdown bind:value={hoopIdx} options={HOOPS.map((h, i) => ({ value: i, label: h.name, short: `${h.w} × ${h.h}`, m: h.m })).filter((h) => h.m === machine || h.value === hoopIdx)} /></div>
+    <Dropdown bind:value={hoopIdx} options={hoopsFor(machine, hoopIdx)} /></div>
   {#if out?.stitches}
     <span class="size" class:bad={!fits} title={fits ? t("Rozmiar haftu po uszyciu") : t("Wzór nie mieści się w tamborku")}>{out.width_mm.toFixed(0)} × {out.height_mm.toFixed(0)} mm</span>
   {/if}
