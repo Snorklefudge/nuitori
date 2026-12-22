@@ -1,6 +1,6 @@
 import type { Output } from "./types.ts";
 // ---- za gęste miejsca: nić (mm) i wkłucia na 1 mm² ----
-// Wypełnienie 0,45 mm ≈ 2,5 mm nici / mm²; satyna (0,4 mm szczyt–szczyt) z podkładem ≈ 5,5–7.
+// Wypełnienie 0,22 mm ≈ 4,5 mm nici / mm² (z podkładem ≈ 5,7); satyna (0,4 mm szczyt–szczyt) z podkładem ≈ 5,5–7.
 // Ostrzeżenie dopiero powyżej tego — satyna na satynie / na kilku warstwach wypełnienia. Wkłucia: krawędzie wąskiej satyny ≈ 5–6.
 const COVER_WARN = 8.5, COVER_BAD = 12, PEN_WARN = 10, PEN_BAD = 15;
 export function computeDensity(out: Output) {

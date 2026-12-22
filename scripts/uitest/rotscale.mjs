@@ -45,7 +45,7 @@ try {
   await sleep(2500);
   await p.clickEl('.vmodes button[title^="Stitches"]');
   // prostokąt
-  await p.clickEl('nav.ftools button[title^="Fill"]');
+  await p.clickEl('nav.ftools button[title*="(Shift+4)"]');
   await p.clickEl('.toolbar button[title^="Rectangle"]');
   await p.drag(420, 650, 600, 760);
   await sleep(1500);

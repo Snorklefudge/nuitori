@@ -247,6 +247,9 @@ pub struct Params {
     pub spacing: f32,
     pub stitch_len: f32,
     pub pull_comp: f32,
+    /// Kompensacja pchania (0 w starszych projektach).
+    #[serde(default)]
+    pub push_comp: f32,
     pub underlay: bool,
     /// Poziom podkładu z presetu materiału (None = Auto, jak w starszych projektach).
     #[serde(default)]
@@ -281,7 +284,7 @@ impl Params {
     }
 
     pub fn stitch(&self) -> StitchParams {
-        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, underlay: if self.underlay { self.underlay_level.unwrap_or_default() } else { crate::fill::Underlay::None } }
+        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, push_comp: self.push_comp, underlay: if self.underlay { self.underlay_level.unwrap_or_default() } else { crate::fill::Underlay::None } }
     }
 }
 

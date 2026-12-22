@@ -171,3 +171,45 @@ Forma: przycisk w panelu kontroli projektu (checks.rs już ma część ostrzeże
 - **Błąd naprawiony:** `Mask::grown` przesuwał wynik o promień w prawo/dół → zakładka 0,4 mm była 0,8 mm z prawej/dołu i 0 z lewej/góry. Teraz symetryczna (test `grown_is_centered`).
 - **Fale wokół doom (18.12):** porównanie z kupionym wzorem Oni (Wilcom): nici na mm² tyle samo, ale doom ma 6,1 ściegu/mm² wobec 3,0 — średni ścieg 1,6 mm wobec 2,9 (Oni: tatami 4,0 mm, doom 3,0; doom 17 % ściegów < 0,5 mm, Oni 7 %). Więcej wkłuć = dziurawienie i ściąganie dzianiny. Presety zmienione na wartości komercyjne: tatami 0,40 mm (Hatch: na dzianinie < 0,35 = „tektura”), ścieg 4 mm, pull comp wg tabeli Wilcom (koszulka 0,35, polar 0,40, bawełna 0,20). Domyślne parametry = preset Koszulka. Narzędzie: test `density_probe` (FILES=…) w fixes.rs. Do zbadania: skąd 5 tys. ściegów < 0,5 mm w doom (cienkie satyny obrysów? końce rzędów?).
 - Zmiana „wypełnienie pod obrysami” (161ee2a) cofnięta: na zdjęciach zieleń wychodziła ZA obrys (nie prześwit) — to był błąd `grown` (zakładka 0,8 mm w prawo/dół).
+
+## Sesja 2026-12-22: gęstość (błędna jednostka w 0.6.0), nowy podgląd, błędy
+- **Jednostka odstępu rzędów.** Wilcom / Hatch / Bernina mierzą między rzędami w tę samą stronę (co drugi rząd), Nuitori i Ink/Stitch między sąsiednimi. Ich 0,40 mm = tutaj 0,20 mm. Zmiana z 18.12 (0,40 w presetach, wydana w 0.6.0) szyła wypełnienia o połowę za rzadko. Zmierzone pliki komercyjne: 0,17–0,28 między sąsiednimi rzędami.
+- Presety: koszulka 0,22, polar/polo 0,20, bawełna 0,20, ręcznik 0,18, skóra 0,25; ścieg 4 mm i pull comp bez zmian. Panel Ściegi ostrzega, gdy projekt ma odstęp > 1,35 × standard materiału (stare projekty), z przyciskiem „Ustaw standard”. Próbnik: rząd 1 = 0,18–0,30.
+- Tatami: rząd zawraca na wspólnym wkłuciu (bez łącznika 0,2–0,4 mm), igły przesunięte co 1/4 ściegu (4 rzędy), podkład 1,5 mm / ścieg 4 mm, od 100 mm² też ścieg po brzegu. Doom: ściegi < 0,5 mm 17 % → 7 % (Oni 7 %).
+- Rygiel wejściowy: wypełnienie po obcięciu go nie dostawało (ścieg w miejscu zużywał flagę). Test `fill_after_trim_is_locked_and_has_no_zero_stitches`.
+- Widok realistyczny od nowa (realistic.ts, WebGL2): nić z wysokością, bufor głębi, cienie z mapy wysokości, połysk, skręt; działa też w symulatorze. Bez WebGL2 zwykłe ściegi. `out` w App.svelte jest surowy, reaktywne są tylko `out.objects`.
+- Inne błędy: uszkodzony plik kasował otwarty projekt; F5 tuż po zmianie eksportował stary wzór; nazwa eksportu z obrazu zamiast z projektu; licznik ST w DST bez skoków obcięcia; ostrzeżenie o tamborku liczyło obraz, nie haft.
+- Przeciąganie pól liczbowych: odpowiedź backendu na wartość pośrednią nadpisywała nowszą i taka się zapisywała. Zmiany czekające w kolejce (`now` w `enqueue`) wracają teraz po każdej odpowiedzi.
+- Testy okna: znany stary błąd w `outliner` (layer above Original) i `rotscale` (liczba wywołań przy przeciąganiu) — tak samo w 0.6.0, do przejrzenia. Selektor przycisku brył poprawiony.
+
+### Stan na koniec sesji 22.12 i od czego zacząć
+- Wszystko powyżej jest **niezacommitowane** na `nuitori-editor`; build testowy gotowy (`src-tauri/target/release/nuitori.exe`). Czeka decyzja: commit + wydanie 0.6.1 (0.6.0 ma presety o połowę za rzadkie).
+- Nowy renderer zaakceptowany („wygląda o wiele lepiej”).
+- Próbnik do uszycia: `probnik-v2.pes` na pulpicie (kopia w `out/`, 87 × 59 mm, ok. 13 min, 3 kolory). Stary `Desktop/Haft/probnik.pes` nieaktualny.
+- Jak czytać próbnik (kolumny 1–5 od lewej, tyle kresek pod spodem):
+  - rząd 1, odstęp rzędów: 0,18 / 0,20 / 0,22 / 0,25 / 0,30 mm → najrzadszy, który jeszcze kryje i nie jest sztywny;
+  - rząd 2, kompensacja: 0 / 0,2 / 0,35 / 0,5 / 0,7 mm → ten, gdzie zieleń dochodzi do czarnego obrysu bez szpary i nie wychodzi za niego;
+  - rząd 3, szerokość satyny: 0,6 / 1,0 / 1,5 / 2,5 / 4,0 mm → od której wygląda czysto.
+- Do zapytania: wynik próbnika (najlepiej zdjęcie) i jak wyszły hafty z weekendu 19–20.12.
+
+### Wynik próbnika (probnik-v2, uszyty 22.12)
+Cienka czarna koszulka, cutaway 80 g + cieńsza tearaway pod spodem, nici zielona i szara. Zdjęcia: `test/`. Ocena użytkownika + pomiar ze zdjęcia wyprostowanego do mm (jedna próba, dokładność ok. 0,2 mm). Skala sprawdzona linijką po wyjęciu z tamborka: rząd obrysów 86,5 mm, w pliku 86,8.
+- Gęstość: 0,18 i 0,20 kryją i nie są sztywne, 0,22 lekko prześwituje, 0,25–0,30 wyraźnie. **Koszulka 0,22 → 0,20** (= standard 0,40 Wilcoma).
+- Kompensacja: przy obrysie 0,8 mm bez kompensacji 0 i 0,2 zostawiają szparę po bokach, 0,35 minimalną, 0,7 pasuje najlepiej, ale przy 0,5 i 0,7 wystaje podkład satyny. Zostaje 0,35 (w projekcie obrys na wypełnieniu dostaje jeszcze 0,21 na stronę).
+- Pchanie: wypełnienie wychodzi ok. 0,9 mm za brzeg po stronie, od której zaczyna się szycie (ok. 0,4 mm poza obrys), we wszystkich 5 kwadratach; po stronie końca równo. Pasuje do tego też romb w rzędzie 1 (rzędy 45°; kwadrat 1 ma przekątne 18 i 20 mm linijką). **Zrobione:** `push_comp` — brzeg startu wypełnień cofnięty o 0,6 mm na koszulce i bluzie (pełne od 12 mm wysokości, niżej proporcjonalnie; reszta materiałów 0, bo niezmierzona). Pole „Cofnięcie startu” w panelu Ściegi. Stare projekty mają 0 — trzeba ponownie wybrać materiał. Doom / kotek / badge: zero nowych dziur, obcięcia 169 → 173, 79 → 85, 13 → 13. Niesprawdzone na maszynie: `out/probnik-mini.pes` (`--sampler-mini`: 2 kwadraty z obrysem + satyna 4 mm, 43 × 15 mm, ok. 4 min; kopia na pulpicie, użytkownik doszywa obok probnik-v2) albo pełny `out/probnik-v3.pes` (tu kwadraty 1, 3, 5 rzędu 2 startują od góry, a 2 i 4 od dołu).
+- Satyna bez kompensacji: 4,0 → 3 mm (linijka), 2,5 → 1,6–1,9, 1,5 → 0,9–1,0, 1,0 → ok. 0,8 (zdjęcie), czyli do ok. 0,5 mm na stronę przy 4 mm. Preset 0,35 na stronę wystarcza do ok. 2,5–3 mm, przy 4 mm brakuje łącznie ok. 0,3 mm. Zostaje bez zmian; kompensacja zależna od szerokości dopiero, gdy szerokie satyny wyjdą za wąskie w prawdziwym projekcie.
+- Supły pod obrysami: **naprawione** (`SEAM_LEAD` w fill.rs; najgęstsze miejsce 14–16 → 10 wkłuć w promieniu 0,5 mm, szew dalej od narożnika). Niesprawdzone na maszynie.
+
+- **Mały próbnik (probnik-mini) uszyty 22.12**, obok starego, obrócony o 90°, obrys złotą nicią: zieleń nie wychodzi za obrys z żadnej strony i nie ma szpar (poza drobną kropką zielonej nici przy lewym dolnym rogu kwadratu 1, zapewne rygiel końcowy). Obrysy 15,0 × 15,0 mm (w pliku 15,2). Satyna 4 mm wyszła ok. 4,1 mm, ale szyta wzdłuż dzianiny, a nie w poprzek jak poprzednio, więc porównanie z 3 mm niepełne. Supły od spodu (zdjęcie): najgorsze zgrubienie przy starym obrysie ok. 3 × 2 mm, przy nowym kwadracie 2 ok. 1 × 1,5 mm; przy kwadracie 1 tylko postrzępiony koniec złotej nici w miejscu, gdzie zaczyna się ten kolor.
+- Linijka na małym próbniku: satyna minimalnie ponad 4 mm, obrysy 1 mm (narysowane 0,8, szyte 1,22). Użytkownik: supły OK; spod satyny i kwadratu z rzędami wzdłuż dzianiny minimalnie widać czarny materiał. Zostaje 0,20 (standard, Kunai tak samo); na ciemny materiał z jasną nicią 0,18. Gęstość satyny jest stała (`SATIN_SPACING` 0,2), nie ma jej w panelu.
+- Wzorzec komercyjny: kupiony „Naruto Kunai” (Bernina, `Desktop/Haft/Naruto kunai`, tylko do testów). We wszystkich 3 rozmiarach tatami 0,20 mm między sąsiednimi rzędami, satyna co drugi ścieg 0,40 mm, ścieg tatami do 4 mm — dokładnie nasze ustawienia. LG 84 × 198 mm, 28 448 ściegów, 4,2/mm²; MED 6,3/mm²; SM 11/mm² (za gęsty na dzianinę).
+
+### Pomysły na funkcje (kolejność = polecana)
+1. Autozapis i odzyskiwanie po awarii (dziś nie ma żadnego).
+2. Eksport realistycznego PNG (mockup dla klienta) z nowego renderera; obecny „Podgląd haftu PNG” rysuje backend po staremu.
+3. Tatami lepiej omijające dziury: mniej obcięć, zacznie się opłacać wycinanie zakrytych części.
+4. Eksport VP3 (Husqvarna / Pfaff).
+5. Rozpoznawanie satyny / wypełnień wprost z pliku ściegów (dziś przez obraz).
+6. Import SVG: clipPath i zagnieżdżone grupy.
+7. Dziurki na guziki.
+Niesprawdzone jeszcze pod kątem błędów: konwersja zdjęć (photo.rs), część api.rs.

@@ -109,7 +109,8 @@ pub fn write_dst(design: &Design, name: &str) -> Vec<u8> {
     let sign = |v: i32| if v >= 0 { '+' } else { '-' };
     let mut out = format!(
         "LA:{:<16}\rST:{:>7}\rCO:{:>3}\r+X:{:>5}\r-X:{:>5}\r+Y:{:>5}\r-Y:{:>5}\rAX:{}{:>5}\rAY:{}{:>5}\rMX:+{:>5}\rMY:+{:>5}\rPD:{:>6}\r",
-        label(name), cmds.len(), colors, maxx.abs(), minx.abs(), maxy.abs(), miny.abs(),
+        // Obcięcie to w pliku trzy skoki (niżej).
+        label(name), cmds.len() + 2 * cmds.iter().filter(|c| c.2 == Cmd::Trim).count(), colors, maxx.abs(), minx.abs(), maxy.abs(), miny.abs(),
         sign(ax), ax.abs(), sign(ay), ay.abs(), 0, 0, "******"
     )
     .into_bytes();
@@ -335,6 +336,9 @@ mod tests {
         let dst = write_dst(&d, "test");
         assert_eq!(&dst[..3], b"LA:");
         assert_eq!((dst.len() - 512) % 3, 0);
+        // ST w nagłówku = liczba rekordów w pliku (bez końcowego).
+        let st: usize = std::str::from_utf8(&dst[23..30]).unwrap().trim().parse().unwrap();
+        assert_eq!(st, (dst.len() - 512) / 3 - 1);
         assert_eq!(&dst[dst.len() - 3..], &[0, 0, 0xF3]);
         let jef = write_jef(&d);
         let off = i32::from_le_bytes(jef[..4].try_into().unwrap()) as usize;

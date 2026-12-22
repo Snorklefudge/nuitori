@@ -6,7 +6,7 @@ use crate::fill::Mask;
 use crate::objects::{Kind, Object};
 use crate::threads::Thread;
 
-pub const SPACINGS: [f32; 5] = [0.30, 0.35, 0.40, 0.45, 0.50];
+pub const SPACINGS: [f32; 5] = [0.18, 0.20, 0.22, 0.25, 0.30];
 pub const PULL_COMPS: [f32; 5] = [0.0, 0.2, 0.35, 0.5, 0.7];
 pub const SATIN_WIDTHS: [f32; 5] = [0.6, 1.0, 1.5, 2.5, 4.0];
 /// Kolumny: lewy brzeg, szerokość kwadratu (mm).
@@ -44,7 +44,7 @@ pub fn sampler() -> Vec<Object> {
     let y2 = 20.0;
     for (i, &c) in PULL_COMPS.iter().enumerate() {
         let mut o = square(format!("Kompensacja {c:.2}"), &green, i as f32 * COL, y2, 0.0);
-        (o.opts.spacing, o.opts.pull_comp) = (Some(0.40), Some(c));
+        (o.opts.spacing, o.opts.pull_comp) = (Some(0.20), Some(c));
         out.push(o);
     }
     // Rząd 3: satyny o rosnącej szerokości, 12 mm wysokości.
@@ -81,4 +81,47 @@ pub fn sampler() -> Vec<Object> {
         }
     }
     out
+}
+
+/// Mały próbnik kontrolny (ok. 43 × 15 mm, 2 kolory) na zwykłych ustawieniach materiału, do doszycia obok dużego:
+/// kwadrat z rzędami poziomymi, kwadrat 45° (oba z obrysem 0,8 mm jak na wypełnieniu) i satyna 4 mm.
+pub fn mini() -> Vec<Object> {
+    let green = thread([0, 150, 70], "Green");
+    let grey = thread([150, 150, 150], "Grey");
+    let step = SQ + 5.0;
+    let mut out: Vec<Object> = [0.0, 45.0].iter().enumerate()
+        .map(|(i, &a)| square(format!("Kwadrat {a:.0}°"), &green, i as f32 * step, 0.0, a)).collect();
+    for i in 0..2 {
+        let (x0, x1) = (i as f32 * step, i as f32 * step + SQ);
+        let mut o = Object::line(format!("Obrys {}", i + 1), grey.clone(), vec![(x0, 0.0), (x1, 0.0), (x1, SQ), (x0, SQ), (x0, 0.0)], 0.8).unwrap();
+        (o.kind, o.layer) = (Kind::Satin, 1);
+        // Obrys leży na krawędzi, więc „na wypełnieniu” nie wykryje się samo.
+        o.opts.pull_comp = Some(0.35 * crate::objects::ON_FILL_COMP);
+        out.push(o);
+    }
+    let x = 2.0 * step + 2.0;
+    let mut o = Object::line("Satyna 4.0".into(), grey, vec![(x, 0.0), (x, SQ)], 4.0).unwrap();
+    (o.kind, o.layer) = (Kind::Satin, 1);
+    out.push(o);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::Move;
+    use crate::fill::Underlay;
+
+    /// Szew obrysu: start, podkład i koniec nie mogą zbić wkłuć w jednym punkcie (supeł pod spodem na próbniku z 22.12: 14–17).
+    #[test]
+    fn outlines_have_no_knot_at_the_seam() {
+        let p = crate::objects::StitchParams { spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.0, underlay: Underlay::Auto };
+        let d = crate::objects::stitch(&mut sampler(), p);
+        let mut worst = Vec::new();
+        for run in d.blocks[2].points.split(|p| p.kind != Move::Stitch).filter(|r| r.len() > 100) {
+            let near = |a: &crate::design::Pt| run.iter().filter(|b| (a.x - b.x).hypot(a.y - b.y) <= 0.5).count();
+            worst.push(run.iter().map(near).max().unwrap());
+        }
+        assert!(worst.len() == 5 && worst.iter().all(|&n| n <= 11), "wkłucia w promieniu 0,5 mm: {worst:?}");
+    }
 }

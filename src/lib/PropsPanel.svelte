@@ -144,9 +144,20 @@
         {#if PRESETS[preset]?.stabilizer}<div class="dim small">{t("Flizelina")}: {PRESETS[preset].stabilizer}</div>{/if}
       </Panel>
       <Panel title={t("Ściegi")}>
-        <NumField label={t("Odstęp rzędów")} bind:value={params.spacing} min={0.2} max={1} step={0.01} decimals={2} unit=" mm" />
+        <div class="row-inline fullrow">
+          <NumField label={t("Odstęp rzędów")} bind:value={params.spacing} min={0.12} max={1} step={0.01} decimals={2} unit=" mm" />
+          <span class="info" title={t("Odstęp między sąsiednimi rzędami. Wilcom, Hatch i Bernina podają wartość dwa razy większą (co drugi rząd): ich 0,40 mm to tutaj 0,20 mm.")}>ⓘ</span>
+        </div>
+        {#if PRESETS[preset] && params.spacing > PRESETS[preset].spacing * 1.35}
+          <div class="warn">{t("Rzadko — materiał będzie prześwitywał. Standard dla tego materiału: {0} mm.", PRESETS[preset].spacing.toFixed(2))}
+            <button class="flat" onclick={() => applyPreset(preset)}>{t("Ustaw standard")}</button></div>
+        {/if}
         <NumField label={t("Długość ściegu")} bind:value={params.stitch_len} min={2} max={6} step={0.1} decimals={1} unit=" mm" />
         <NumField label={t("Kompensacja")} bind:value={params.pull_comp} min={0} max={0.8} step={0.05} decimals={2} unit=" mm" />
+        <div class="row-inline fullrow">
+          <NumField label={t("Cofnięcie startu")} bind:value={params.push_comp} min={0} max={1.5} step={0.05} decimals={2} unit=" mm" />
+          <span class="info" title={t("Kolejne rzędy rozpychają dzianinę w stronę, od której zaczęło się szycie, i wypełnienie wychodzi tam za brzeg. Tyle cofamy ten brzeg.")}>ⓘ</span>
+        </div>
         <div class="field"><span class="dim">{t("Podkład")}</span>
           <Dropdown value={params.underlay ? params.underlay_level ?? "auto" : "none"} options={UNDERLAYS}
             onchange={(v: Underlay) => { params.underlay = v !== "none"; params.underlay_level = v; }} /></div>
@@ -230,7 +241,7 @@
               <Dropdown value={obj.opts.underlay} options={UNDERLAYS} onchange={(v: Underlay) => edit({ underlay: v })} /></div>
             {#if obj.width == null && obj.kind !== "auto"}
               <div class="row-inline fullrow">
-                <NumField label={t("Odstęp rzędów")} value={obj.opts.spacing ?? params.spacing} min={0.2} max={1.5} step={0.01} decimals={2} unit=" mm" onchange={(v) => edit({ spacing: v })} />
+                <NumField label={t("Odstęp rzędów")} value={obj.opts.spacing ?? params.spacing} min={0.12} max={1.5} step={0.01} decimals={2} unit=" mm" onchange={(v) => edit({ spacing: v })} />
                 {#if obj.opts.spacing != null}<button class="flat" title={t("Jak w materiale")} onclick={() => edit({ spacing: 0 })}>↺</button>{/if}
               </div>
             {/if}

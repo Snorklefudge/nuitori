@@ -59,6 +59,7 @@
     shapeOpts = { sides: 6, points: 5, inner: 45 }, // bryły: boki wielokąta, ramiona gwiazdy, wcięcie (%)
     onrefscale, // (id, cx, cy, w) – podkład przeskalowany za róg
     wire = false, // obrysy i punkty wszystkich obiektów
+    pull = 0.3, // kompensacja ściągania (mm): tyle materiał ściągnie, widok realistyczny pokazuje kształt po uszyciu
   }: {
     out: Output | null; view: string; hoop: Hoop; fabric: string; sourceImage?: string | null; selected?: number | null;
     oneToOne: number; onpick?: (x: number, y: number, add?: boolean) => void; onsample?: (fx: number, fy: number) => void;
@@ -73,7 +74,7 @@
     sim?: number | null; refs?: RefView[];
     ongroup?: (g: { idx: number[]; refs: number[]; pivot: Pt; M: number[]; d: Pt; rot: number }) => void; onboxselect?: (idx: number[], refs: number[], add: boolean) => void;
     refSel?: number[]; onrefscale?: (id: number, cx: number, cy: number, w: number) => void;
-    wire?: boolean; snap?: SnapCfg; selExtra?: number[]; shapeOpts?: { sides: number; points: number; inner: number };
+    wire?: boolean; pull?: number; snap?: SnapCfg; selExtra?: number[]; shapeOpts?: { sides: number; points: number; inner: number };
   } = $props();
 
   let canvas: HTMLCanvasElement;
@@ -275,7 +276,7 @@
 
   $effect(() => {
     // Zależności rysowania.
-    void [w, h, scale, center, view, fabric, selected, srcImg, selImg, hoop, dc, edOn, editMode, density, sim, refs, refSel, snap, selExtra, wire];
+    void [w, h, scale, center, view, fabric, selected, srcImg, selImg, hoop, dc, edOn, editMode, density, sim, refs, refSel, snap, selExtra, wire, pull];
     draw();
   });
 
@@ -440,12 +441,16 @@
         ctx.lineWidth = 0.16;
         ctx.stroke(path);
       };
-      if (sim == null && view === "real" && !realQuick) {
+      // Realistycznie: połowa kompensacji, bo gęsty podkład trzyma materiał i pełnego ściągnięcia zwykle nie widać. Bez WebGL2 — zwykłe ściegi.
+      const real = () => {
+        if (view !== "real" || realQuick || !out) return false;
         const t0 = performance.now();
-        paintRealistic(ctx, out?.blocks ?? [], dpr * scale, dpr * tx, dpr * ty,
-          [-tx / scale, -ty / scale, (w - tx) / scale, (h - ty) / scale], (o) => hidden.includes(o), opacityOf);
+        const ok = paintRealistic(ctx, out.blocks, dpr * scale, dpr * tx, dpr * ty, { hidden, alpha: opacityOf, pull: pull / 2, sim });
         realSlow = performance.now() - t0 > 30;
-      } else if (sim == null) {
+        return ok;
+      };
+      if (sim == null) {
+        if (!real())
         for (const p of paths) for (const s of p.parts) {
           if (hidden.includes(s.obj)) continue;
           ctx.globalAlpha = opacityOf(s.obj);
@@ -457,6 +462,8 @@
         ctx.globalAlpha = 0.12;
         for (const p of paths) stroke(p, p.p);
         ctx.globalAlpha = 1;
+        const drawn = real();
+        toMm();
         let left = sim;
         let needle = null as [number, number] | null;
         (out?.blocks ?? []).forEach((b, i) => {
@@ -470,7 +477,7 @@
             needle = [r[2 * n - 2], r[2 * n - 1]];
             left -= n;
           }
-          stroke(paths[i], part);
+          if (!drawn) stroke(paths[i], part);
         });
         if (needle) {
           const [nx, ny] = needle;
@@ -591,7 +598,7 @@
       clearTimeout(realTimer);
       realTimer = setTimeout(draw, 240);
     }
-    const key = [realQuick, sim, hidden.join(":"), hiddenRefs.join(":"), cw, ch, dpr, scale, center.x, center.y, view, fabric, hoop.w, hoop.h, dataVer, !!srcImg, refs.map((r) => `${r.id},${r.x},${r.y},${r.w},${r.rot},${r.opacity},${r.top}`).join("|")].join();
+    const key = [realQuick, sim, hidden.join(":"), hiddenRefs.join(":"), cw, ch, dpr, scale, center.x, center.y, view, pull, fabric, hoop.w, hoop.h, dataVer, !!srcImg, refs.map((r) => `${r.id},${r.x},${r.y},${r.w},${r.rot},${r.opacity},${r.top}`).join("|")].join();
     if (key !== baseKey || !baseCanvas) {
       baseKey = key;
       baseCanvas ??= document.createElement("canvas");

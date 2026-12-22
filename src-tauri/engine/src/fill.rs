@@ -114,6 +114,8 @@ pub struct FillParams {
     pub stitch_len: f32,
     /// Wydłużenie rzędów na końcach (kompensacja ściągania), mm.
     pub pull_comp: f32,
+    /// Cofnięcie brzegu, od którego zaczyna się szycie (kompensacja pchania), mm; pełne od PUSH_FULL mm wysokości.
+    pub push_comp: f32,
     /// Odstęp rzędów na drugim końcu obszaru (gradient); 0 = jak `spacing`.
     pub spacing_end: f32,
     /// Losowe skracanie końców rzędów (postrzępiona krawędź), mm.
@@ -141,10 +143,18 @@ impl Rng {
 
 /// Odległość, do której przechodzimy ściegiem zamiast obcinać nić.
 const MAX_TRAVEL_STITCH: f32 = 3.0;
+/// Koniec rzędu i początek następnego bliżej niż to (mm): jedno wspólne wkłucie zamiast mikrościegu wzdłuż brzegu.
+/// Tak zawracają rzędy w plikach komercyjnych; ściegi < 0,5 mm rwą nić i dziurawią materiał.
+const MIN_LINK: f32 = 0.6;
+/// Co ile rzędów powtarza się układ wkłuć (przesunięcie o 1/4 ściegu — jak w Ink/Stitch i zmierzonych plikach Wilcom).
+const STAGGERS: usize = 4;
 /// Maks. przesunięcie końców między rzędami, żeby jeszcze łączyć je wężykiem.
 const MAX_ROW_LINK: f32 = 3.0;
 const MIN_RUN: f32 = 0.5;
 const LOCK: f32 = 0.4;
+/// Kolejne rzędy odpychają wyszyte wcześniej w stronę startu. Próbnik 22.12: 14 mm wypełnienia wyszło tam 0,9 mm za brzeg,
+/// na końcu równo. Niższe kształty pchają mniej, więc cofnięcie rośnie z wysokością do tej wartości (mm).
+const PUSH_FULL: f32 = 12.0;
 
 #[derive(Clone, Copy)]
 struct Seg {
@@ -256,6 +266,10 @@ impl PathBuilder {
     }
 
     pub fn stitch(&mut self, x: f32, y: f32) {
+        // Ścieg w miejscu nic nie szyje, a po obcięciu zużywał rygiel wejściowy (wypełnienie zaczynało się bez zabezpieczenia nici).
+        if self.cur.is_some_and(|c| dist(c, (x, y)) < 0.05) {
+            return;
+        }
         if std::mem::take(&mut self.tie_in) {
             // Rygiel wejściowy wzdłuż pierwszego ściegu — schowa się pod nim, nie wystaje poza kształt.
             if let Some((cx, cy)) = self.cur {
@@ -263,6 +277,14 @@ impl PathBuilder {
             }
         }
         self.push(x, y, Move::Stitch);
+    }
+
+    /// Przesuwa ostatnie wkłucie (wspólny zakręt dwóch rzędów).
+    fn move_last(&mut self, p: (f32, f32)) {
+        if let Some(l) = self.pts.last_mut() {
+            (l.x, l.y) = p;
+            self.cur = Some(p);
+        }
     }
 
     /// Dwa krótkie ściegi tam i z powrotem od `at` w stronę `to` (do LOCK mm, nie dalej niż pół odcinka).
@@ -399,6 +421,37 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         v += spacing_at(v);
     }
 
+    // Kompensacja pchania: rząd bez części, za którą (przeciwnie do kierunku szycia `up`) zaraz kończy się kształt. None = cały odpada.
+    let push_clip = |v: f32, seg: Seg, up: bool| -> Option<Seg> {
+        if p.push_comp <= 0.0 {
+            return Some(seg);
+        }
+        let dv = if up { -1.0 } else { 1.0 };
+        let edge = |u: f32| {
+            let inside = |d: f32| {
+                let (x, y) = to_xy(u, v + dv * d);
+                mask.get_mm(x, y)
+            };
+            if inside(-p.push_comp) {
+                return false;
+            }
+            let mut ahead = 0.0;
+            while ahead < PUSH_FULL && inside(ahead + 0.5) {
+                ahead += 0.5;
+            }
+            !inside(-p.push_comp * ahead / PUSH_FULL)
+        };
+        let (mut a, mut b) = (seg.a + p.pull_comp, seg.b - p.pull_comp);
+        while a <= b && edge(a) {
+            a += step;
+        }
+        while b >= a && edge(b) {
+            b -= step;
+        }
+        let out = Seg { a: a - p.pull_comp, b: b + p.pull_comp, used: true };
+        (a <= b && out.b - out.a >= MIN_RUN).then_some(out)
+    };
+
     // 2. Łączenie w bloki wężykiem.
     let mut rings: Option<Vec<Vec<(f32, f32)>>> = None; // brzeg (liczony dopiero, gdy potrzebny)
     let end_xy = |rows: &[(f32, Vec<Seg>)], r: usize, s: usize, at_b: bool| {
@@ -432,12 +485,23 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
         };
         let best = cands.iter().take(40).take_while(|c| c.3 <= MAX_COVERED_TRAVEL).find(|c| reachable(c)).or(cands.first()).copied();
         let Some((mut r, mut s, mut from_b, _)) = best else { break };
-        let (x, y) = end_xy(&rows, r, s, from_b);
         // Kierunek wężyka: w stronę nieużytych sąsiadów, trzymany do końca bloku.
         let mut dir_up = rows.get(r.wrapping_sub(1)).is_some_and(|row| {
             let g = rows[r].1[s];
             row.1.iter().any(|n| !n.used && n.a < g.a.max(g.b) && n.b > g.a.min(g.b))
         });
+        // Rzędy odcięte kompensacją pchania: blok zaczyna się od pierwszego, który zostaje.
+        let mut clipped = push_clip(rows[r].0, rows[r].1[s], dir_up);
+        while clipped.is_none() {
+            let g = rows[r].1[s];
+            rows[r].1[s].used = true;
+            let nr = if dir_up { r.wrapping_sub(1) } else { r + 1 };
+            let Some(i) = rows.get(nr).and_then(|row| row.1.iter().position(|n| !n.used && n.a < g.b && n.b > g.a)) else { break };
+            (r, s) = (nr, i);
+            clipped = push_clip(rows[r].0, rows[r].1[s], dir_up);
+        }
+        let Some(first) = clipped else { continue };
+        let (x, y) = to_xy(if from_b { first.b } else { first.a }, rows[r].0);
         // Przejście po rzędach jeszcze niewyszytych (zakryją je) — zamiast obcięcia.
         match path.pos() {
             Some(here) if unsewn_path(&rows, sin, cos, here, (x, y)) || (p.hidden && in_mask(mask, here, (x, y))) => {
@@ -459,11 +523,25 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
             }
             _ => path.go(x, y),
         }
+        let mut turning = false;
         loop {
             rows[r].1[s].used = true;
-            let seg = rows[r].1[s];
+            let Some(seg) = push_clip(rows[r].0, rows[r].1[s], dir_up) else { break };
             let (a, b) = if from_b { (seg.b, seg.a) } else { (seg.a, seg.b) };
+            let start = to_xy(a, rows[r].0);
+            // Zakręt wężyka: poprzedni rząd i ten dzielą jedno wkłucie — to, które sięga dalej na zewnątrz.
+            let shared = turning && path.pos().is_some_and(|q| dist(q, start) < MIN_LINK);
+            if shared {
+                let end = path.pos().unwrap();
+                let (ue, dir) = (end.0 * cos + end.1 * sin, if b > a { 1.0 } else { -1.0 });
+                if (ue - a) * dir > 0.0 {
+                    path.move_last(start);
+                }
+            } else {
+                path.stitch(start.0, start.1);
+            }
             run_row(path, &to_xy, rows[r].0, a, b, r, p.stitch_len, p.len_jitter, &mut rng);
+            turning = true;
             // Sąsiedni rząd (wyżej lub niżej): nieużyty odcinek nakładający się, najbliższy końcówce.
             let (lo, hi) = (seg.a.min(seg.b), seg.a.max(seg.b));
             let cand = [r.wrapping_sub(1), r + 1]
@@ -490,7 +568,7 @@ pub fn tatami(mask: &Mask, p: FillParams, path: &mut PathBuilder) {
     }
 }
 
-/// Jeden rząd od `a` do `b`; wkłucia na siatce przesuniętej co rząd o 1/3 długości (wzór tatami).
+/// Jeden rząd od `a` (igła już tam stoi) do `b`; wkłucia na siatce przesuniętej co rząd o 1/STAGGERS długości (wzór tatami).
 fn run_row(
     path: &mut PathBuilder,
     to_xy: &impl Fn(f32, f32) -> (f32, f32),
@@ -502,8 +580,6 @@ fn run_row(
     jitter: f32,
     rng: &mut Rng,
 ) {
-    let (x, y) = to_xy(a, v);
-    path.stitch(x, y);
     let dir = if b > a { 1.0 } else { -1.0 };
     if jitter > 0.0 {
         // Losowe długości: nieregularna faktura (sierść).
@@ -517,7 +593,7 @@ fn run_row(
         path.stitch(x, y);
         return;
     }
-    let phase = (row % 3) as f32 * len / 3.0;
+    let phase = (row % STAGGERS) as f32 * len / STAGGERS as f32;
     let margin = len * 0.3;
     // Kolejne punkty siatki k*len + phase między a i b.
     let mut k = ((a - phase) / len).floor() as i32;
@@ -560,7 +636,7 @@ pub fn resample(poly: &[(f32, f32)], step: f32) -> Vec<(f32, f32)> {
 }
 
 /// Odcinek a→b (do MAX_COVERED_TRAVEL) w całości wewnątrz maski.
-fn in_mask(mask: &Mask, a: (f32, f32), b: (f32, f32)) -> bool {
+pub(crate) fn in_mask(mask: &Mask, a: (f32, f32), b: (f32, f32)) -> bool {
     let l = (b.0 - a.0).hypot(b.1 - a.1);
     let n = (l / 0.3).ceil().max(1.0) as usize;
     l <= MAX_COVERED_TRAVEL && (0..=n).map(|i| i as f32 / n as f32).filter(|t| t * l >= 0.6 && (1.0 - t) * l >= 0.6).all(|t| mask.get_mm(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
@@ -664,6 +740,8 @@ const SATIN_MAX_STITCH: f32 = 7.0;
 /// Gęsto (wewnętrzna strona łuku, zbieg szyn): co drugi ścieg skrócony, gdy nakłucia po tej stronie są bliżej niż to (mm).
 const SHORT_DIST: f32 = 0.3;
 const SHORT_INSET: f32 = 0.25;
+/// Zamknięta satyna po obcięciu: podkład wchodzi tyle przejść (3 mm) przed szwem, w którym zaczyna się i kończy krycie.
+const SEAM_LEAD: usize = 15;
 
 /// Satyna wzdłuż łamanej o stałej szerokości.
 pub fn satin(line: &[(f32, f32)], width: f32, pull_comp: f32, underlay: Underlay, path: &mut PathBuilder) {
@@ -771,7 +849,7 @@ pub fn satin_var(line: &[(f32, f32)], widths: &[f32], pull_comp: f32, underlay: 
                 // Koszt: droga od poprzedniego i do następnego elementu + kara za narożnik (szew w rogu go nie domyka).
                 let near = |e: (f32, f32), (a, b): Pair| dist(e, a).min(dist(e, b));
                 let corner = |i: usize| {
-                    let (a, b, q) = (at(i, -8), c[i], at(i, 8));
+                    let (a, b, q) = (at(i, -15), c[i], at(i, 15));
                     let (u, v) = ((b.0 - a.0, b.1 - a.1), (q.0 - b.0, q.1 - b.1));
                     let l = (u.0.hypot(u.1) * v.0.hypot(v.1)).max(1e-6);
                     1.0 - (u.0 * v.0 + u.1 * v.1) / l
@@ -836,11 +914,17 @@ fn satin_pairs(dense: &[Pair], pull_comp: f32, underlay: Underlay, path: &mut Pa
         Underlay::Medium | Underlay::Heavy if width <= 1.2 => Underlay::Light,
         u => u,
     };
+    // Obrys (pętla) po obcięciu: rygiel startu, zawrócenie podkładu i rygiel końca wypadały w jednym punkcie — supeł
+    // pod spodem (próbnik 22.12: 17 wkłuć w promieniu 0,5 mm). Podkład zaczyna się wcześniej, środkowy idzie raz w koło.
+    let n = rungs.len() - 1;
+    let seam = n > 4 * SEAM_LEAD && dist(rungs[0].0, rungs[n].0) < 0.05 && dist(rungs[0].1, rungs[n].1) < 0.05
+        && path.pos().map_or(true, |p| dist(p, mid[0]) > MAX_TRAVEL_STITCH);
+    let lead_in = |v: &[(f32, f32)]| if seam { [&v[n - SEAM_LEAD..n], v].concat() } else { v.to_vec() };
     if matches!(level, Underlay::Medium | Underlay::Heavy) {
         // krawędzie: tam wzdłuż jednej, z powrotem wzdłuż drugiej (kotwiczą brzegi)
         let ea: Vec<(f32, f32)> = rungs.iter().map(|&(a, b)| inset(a, b, 0.4, 0.25)).collect();
         let eb: Vec<(f32, f32)> = rungs.iter().rev().map(|&(a, b)| inset(b, a, 0.4, 0.25)).collect();
-        running(&ea, 2.0, path);
+        running(&lead_in(&ea), 2.0, path);
         stitch_line(&eb, 2.0, path);
         if level == Underlay::Heavy {
             // zygzak podkładu tam i z powrotem (krzyżujące się warstwy)
@@ -849,9 +933,11 @@ fn satin_pairs(dense: &[Pair], pull_comp: f32, underlay: Underlay, path: &mut Pa
             stitch_line(&zigzag_underlay(&back, 0.6, 2.0, 1), 3.0, path);
         }
     } else if level == Underlay::Light {
-        // środkiem tam i z powrotem
-        running(&mid, 2.5, path);
-        stitch_line(&mid.iter().rev().copied().collect::<Vec<_>>(), 2.5, path);
+        // środkiem tam i z powrotem (pętla sama wraca na początek)
+        running(&lead_in(&mid), 2.5, path);
+        if !seam {
+            stitch_line(&mid.iter().rev().copied().collect::<Vec<_>>(), 2.5, path);
+        }
     }
     let order = rungs;
 
@@ -955,6 +1041,40 @@ mod satin_tests {
         assert!(ys[edge..].windows(2).all(|w| (w[1] - w[0]).abs() < 0.6), "wężyk wraca na środek: {ys:?}");
     }
 
+    /// Wypełnienie po obcięciu zaczyna się ryglem (nić się nie wypruje) i nie ma ściegów w miejscu.
+    #[test]
+    fn fill_after_trim_is_locked_and_has_no_zero_stitches() {
+        let mut m = Mask::new(100, 100, 10.0);
+        m.data.fill(true);
+        let mut p = PathBuilder::default();
+        tatami(&m, FillParams { angle_deg: 0.0, spacing: 0.4, stitch_len: 4.0, ..Default::default() }, &mut p);
+        let q: Vec<(f32, f32)> = p.pts.iter().map(|q| (q.x, q.y)).collect();
+        assert!(q.windows(2).all(|w| dist(w[0], w[1]) > 0.05), "ścieg w miejscu");
+        assert!(q[1..5].iter().all(|&x| dist(x, q[0]) <= LOCK + 0.01), "brak rygla na początku: {:?}", &q[..6]);
+    }
+
+    /// Odstęp rzędów = między sąsiednimi rzędami; zakręty bez mikrościegów; pełny zasięg aż do brzegów.
+    #[test]
+    fn tatami_rows_turn_on_one_shared_penetration() {
+        let mut m = Mask::new(200, 100, 10.0);
+        m.data.fill(true);
+        for angle in [0.0, 30.0, 45.0] {
+            let pts = stitches(|p| {
+                p.go(0.0, 0.0);
+                tatami(&m, FillParams { angle_deg: angle, spacing: 0.2, stitch_len: 4.0, ..Default::default() }, p);
+            });
+            let l: Vec<f32> = pts.windows(2).map(|w| dist(w[0], w[1])).collect();
+            let short = l.iter().filter(|&&d| d < 0.5).count();
+            assert!(short * 50 < l.len(), "{angle}°: {short} z {} ściegów < 0,5 mm", l.len());
+            assert!(l.iter().all(|&d| d < 5.5), "{angle}°: za długi ścieg");
+            // 200 mm² / 0,2 mm = 1000 mm nici.
+            let total: f32 = l.iter().sum();
+            assert!((950.0..1080.0).contains(&total), "{angle}°: {total} mm nici");
+            let (x1, y1) = pts.iter().fold((0.0f32, 0.0f32), |a, q| (a.0.max(q.0), a.1.max(q.1)));
+            assert!(x1 > 19.7 && y1 > 9.7, "{angle}°: nie sięga brzegu ({x1}, {y1})");
+        }
+    }
+
     #[test]
     fn underlay_levels_add_stitches() {
         let n = |u| stitches(|p| satin(&[(0.0, 0.0), (30.0, 0.0)], 5.0, 0.0, u, p)).len();
@@ -970,6 +1090,30 @@ mod satin_tests {
         assert!((y1 - y0 - 12.0).abs() < 0.2, "szerokość {}", y1 - y0);
         let longest = s.windows(2).map(|w| dist(w[0], w[1])).fold(0.0, f32::max);
         assert!(longest <= SATIN_MAX_STITCH + 0.01, "najdłuższy ścieg {longest}");
+    }
+
+    #[test]
+    fn push_comp_pulls_in_only_the_starting_edge() {
+        // Kwadrat 14 mm, rzędy poziome: brzeg startu cofnięty o 0,6 mm, koniec i boki bez zmian.
+        let mut m = Mask::new(140, 140, 10.0);
+        m.data.iter_mut().for_each(|b| *b = true);
+        let range = |from: f32, push: f32| {
+            let s = stitches(|p| {
+                p.go(7.0, from);
+                tatami(&m, FillParams { spacing: 0.2, stitch_len: 4.0, push_comp: push, ..Default::default() }, p);
+            });
+            let s = &s[s.iter().position(|q| (q.0 - 7.0).abs() > 0.5).unwrap()..];
+            let f = |g: fn(&(f32, f32)) -> f32| s.iter().map(g).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v), a.1.max(v)));
+            (f(|q| q.1), f(|q| q.0))
+        };
+        for from in [0.0, 14.0] {
+            let ((y0, y1), x) = range(from, 0.0);
+            let ((p0, p1), px) = range(from, 0.6);
+            let (start, end) = if from == 0.0 { (p0 - y0, y1 - p1) } else { (y1 - p1, p0 - y0) };
+            assert!((0.4..=0.8).contains(&start), "start {from}: cofnięcie {start}");
+            assert!(end.abs() < 0.05, "start {from}: koniec przesunięty o {end}");
+            assert!((x.0 - px.0).abs() < 0.05 && (x.1 - px.1).abs() < 0.05, "boki {x:?} {px:?}");
+        }
     }
 
     #[test]

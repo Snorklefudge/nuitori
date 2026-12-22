@@ -141,7 +141,24 @@ pub fn paste(dst: &mut Mask, part: &Mask) {
 /// Podkład obrysowy: ścieg prosty wzdłuż brzegów `inset` mm do środka.
 pub fn edge_run(mask: &Mask, inset: f32, path: &mut PathBuilder) {
     let dist = distance(mask);
-    for l in iso_lines(mask, &dist, inset).into_iter().filter(|l| poly_len(l) > 1.0) {
+    let mut lines: Vec<_> = iso_lines(mask, &dist, inset).into_iter().filter(|l| poly_len(l) > 1.0).collect();
+    // Najbliższy obrys najpierw, od punktu najbliższego igle; przejście wewnątrz kształtu ściegami (zakryje je wierzch), nie obcięciem.
+    while !lines.is_empty() {
+        let here = path.pos().unwrap_or((0.0, 0.0));
+        let near = |l: &[(f32, f32)]| (0..l.len()).min_by(|&a, &b| dist2(l[a], here).total_cmp(&dist2(l[b], here))).unwrap();
+        let i = (0..lines.len()).min_by(|&a, &b| dist2(lines[a][near(&lines[a])], here).total_cmp(&dist2(lines[b][near(&lines[b])], here))).unwrap();
+        let mut l = lines.swap_remove(i);
+        if dist2(l[0], *l.last().unwrap()) < 0.01 {
+            l.pop();
+            let k = near(&l).min(l.len() - 1);
+            l.rotate_left(k);
+            l.push(l[0]);
+        }
+        if path.pos().is_some() && crate::fill::in_mask(mask, here, l[0]) {
+            for &(x, y) in &resample(&[here, l[0]], 2.0)[1..] {
+                path.stitch(x, y);
+            }
+        }
         crate::fill::running(&l, 2.0, path);
     }
 }

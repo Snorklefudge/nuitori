@@ -378,7 +378,7 @@ pub struct StitchKey {
     kind: Kind,
     angle: u32,
     width: u32,
-    params: [u32; 3],
+    params: [u32; 4],
     underlay: Underlay,
     next: Option<(u32, u32)>,
     /// Odcisk mapy pokrycia przez późniejsze obiekty (przejścia schowane pod nimi).
@@ -727,6 +727,8 @@ pub struct StitchParams {
     pub spacing: f32,
     pub stitch_len: f32,
     pub pull_comp: f32,
+    /// Kompensacja pchania wypełnień (cofnięcie brzegu startu), mm.
+    pub push_comp: f32,
     pub underlay: Underlay,
 }
 
@@ -886,7 +888,7 @@ fn stitch_unit(obj: &mut Object, thread: &Thread, p: StitchParams, path: &mut Pa
         kind: obj.kind,
         angle: obj.angle.to_bits(),
         width: match obj.geom { Geom::Line { width, .. } => width.to_bits(), _ => 0 },
-        params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits()],
+        params: [p.spacing.to_bits(), p.stitch_len.to_bits(), p.pull_comp.to_bits(), p.push_comp.to_bits()],
         underlay: p.underlay,
         start: obj.opts.start.map(f32::to_bits),
         run: (obj.opts.run().0.to_bits(), obj.opts.run().1),
@@ -991,6 +993,12 @@ pub fn frame_metrics(v: &Vector) -> Option<(f32, f32, f32)> {
     Some((w, h, (p1[1] - p0[1]).atan2(p1[0] - p0[0]).to_degrees()))
 }
 
+/// Podkład tatami (prostopadle do wierzchu): odstęp rzędów i ścieg jak w zmierzonych plikach komercyjnych (mm).
+const UNDERLAY_SPACING: f32 = 1.5;
+const UNDERLAY_LEN: f32 = 4.0;
+/// Od tej powierzchni (mm²) podkład Auto / Średni dostaje też ścieg wzdłuż brzegu.
+const EDGE_RUN_AREA: f32 = 100.0;
+
 /// Satyna dla kształtów węższych niż to (mm).
 pub const AUTO_SATIN_MAX_W: f32 = 7.0;
 
@@ -1002,15 +1010,18 @@ pub fn elongated(m: &Mask) -> bool {
 }
 
 fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathBuilder) {
-    let base = FillParams { angle_deg: angle, spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, ..Default::default() };
+    let base = FillParams { angle_deg: angle, spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, push_comp: p.push_comp, ..Default::default() };
     let underlay = |m: &Mask, path: &mut PathBuilder| {
-        if matches!(p.underlay, Underlay::Light | Underlay::Heavy) {
-            edge_run(m, 0.6, path);
+        // Większe wypełnienia: najpierw obrys, potem tatami (typowa para wg Wilcom, tak samo szyte są zmierzone pliki).
+        let big = || m.data.iter().filter(|&&b| b).count() as f32 / (m.ppm * m.ppm) >= EDGE_RUN_AREA;
+        // Pod cofniętym brzegiem startu (kompensacja pchania) podkład by wystawał.
+        let inset = |d: f32| if big() { d.max(p.push_comp + 0.2) } else { d };
+        if matches!(p.underlay, Underlay::Light | Underlay::Heavy) || (p.underlay != Underlay::None && big()) {
+            edge_run(m, inset(0.6), path);
         }
         if matches!(p.underlay, Underlay::Auto | Underlay::Medium | Underlay::Heavy) {
-            // Jak w Ink/Stitch: podkład prostopadle, odstęp rzędów 3× odstęp wierzchu.
-            let up = FillParams { angle_deg: angle + 90.0, spacing: p.spacing * 3.0, stitch_len: 3.0, hidden: true, ..Default::default() };
-            tatami(&m.eroded(0.5), up, path);
+            let up = FillParams { angle_deg: angle + 90.0, spacing: UNDERLAY_SPACING, stitch_len: UNDERLAY_LEN, hidden: true, ..Default::default() };
+            tatami(&m.eroded(inset(0.5)), up, path);
         }
     };
     match kind {
@@ -1061,7 +1072,7 @@ fn region(mask: &Mask, kind: Kind, angle: f32, p: StitchParams, path: &mut PathB
                     ),
                     Kind::Cross => {
                         for a in [angle, angle + 90.0] {
-                            tatami(comp, FillParams { angle_deg: a, spacing: 2.0, stitch_len: 3.0, ..base }, path);
+                            tatami(comp, FillParams { angle_deg: a, spacing: 2.0, stitch_len: 3.0, push_comp: 0.0, ..base }, path);
                         }
                     }
                     _ => {
@@ -1376,7 +1387,7 @@ mod vector_tests {
             o.kind = Kind::Running;
             o.opts.repeats = reps;
             let mut objs = vec![o];
-            stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: crate::fill::Underlay::Auto });
+            stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, push_comp: 0.0, underlay: crate::fill::Underlay::Auto });
             objs[0].stitches
         };
         // 10 mm co 2,5 mm = 4 ściegi; każde powtórzenie tam i z powrotem dodaje 2 na ściegu (rygle bez zmian).
@@ -1397,7 +1408,7 @@ mod vector_tests {
             o.kind = Kind::Satin;
             o
         };
-        let p = StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.5, underlay: crate::fill::Underlay::Auto };
+        let p = StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.5, push_comp: 0.0, underlay: crate::fill::Underlay::Auto };
         // Rozpiętość satyny w poprzek kolumny (y) w ostatnim bloku (nić satyny).
         let span = |objs: &mut Vec<Object>| {
             let d = stitch(objs, p);
@@ -1424,7 +1435,7 @@ mod vector_tests {
             o.kind = Kind::Tatami;
             o
         };
-        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.0, underlay: crate::fill::Underlay::None };
+        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.0, push_comp: 0.0, underlay: crate::fill::Underlay::None };
         let d = stitch(&mut vec![rect(&th[0], 0.0), rect(&th[1], 10.0)], p);
         let xs = |b: usize| d.blocks[b].points.iter().map(|q| q.x).collect::<Vec<_>>();
         let left_max = xs(0).into_iter().fold(f32::MIN, f32::max);
@@ -1472,7 +1483,7 @@ mod vector_tests {
         assert!(o.rebuild());
         assert!(matches!(o.geom, Geom::Line { .. }));
         let mut objs = vec![o];
-        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: crate::fill::Underlay::Auto });
+        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, push_comp: 0.0, underlay: crate::fill::Underlay::Auto });
         // Satyna idzie po obwodzie: żadnego ściegu w środku prostokąta.
         let inner = d.blocks[0].points.iter().filter(|p| p.x > 4.0 && p.x < 26.0 && p.y > 4.0 && p.y < 16.0).count();
         assert_eq!(inner, 0, "ściegi w środku: {inner}");
@@ -1505,7 +1516,7 @@ mod vector_tests {
         let th = crate::threads::polyneon().remove(0);
         let mut objs = vec![Object::from_vector("s".into(), th, v).expect("obiekt")];
         assert_eq!(objs[0].kind, super::Kind::Satin);
-        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: crate::fill::Underlay::Auto });
+        let d = stitch(&mut objs, StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, push_comp: 0.0, underlay: crate::fill::Underlay::Auto });
         assert!(objs[0].stitches > 40, "ściegi: {}", objs[0].stitches);
         // Wszystkie ściegi satyny mieszczą się między szynami (z kompensacją).
         let pts = &d.blocks[0].points;

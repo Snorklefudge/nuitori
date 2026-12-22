@@ -38,18 +38,20 @@ export const HOOPS: { name: string; w: number; h: number; m: MachineId }[] = [
   { name: "200 × 300 mm", w: 200, h: 300, m: "other" },
 ];
 // Materiał → parametry ściegów + flizelina (podpowiedź jak w Hatch „Auto Fabric”).
-// Wartości jak w programach komercyjnych: Wilcom/Hatch — tatami 0,40 mm, ścieg 4 mm (jak w kupionym wzorze Oni),
-// pull comp wg tabeli Wilcom (koszulka 0,35, polar/sweter 0,40, bawełna 0,20); na dzianinie gęściej niż 0,35 = „tektura” i fale.
+// Odstęp = między SĄSIEDNIMI rzędami (jak w Ink/Stitch, domyślnie 0,25). Wilcom / Hatch / Bernina podają odstęp między rzędami
+// w tę samą stronę, czyli dwa razy większy: ich standard 0,40 mm to tutaj 0,20 mm. Zmierzone pliki komercyjne: 0,17–0,28.
+// Ścieg 4 mm, pull comp na stronę wg tabeli Wilcom (koszulka 0,35, polar/sweter 0,40, bawełna 0,20).
+// push_comp: cofnięcie brzegu startu wypełnień; na dzianinie zmierzone 0,9 mm wypchnięcia (próbnik 22.12), reszta materiałów niezmierzona = 0.
 export const PRESETS = [
-  { name: t("Koszulka (dzianina)"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.35, underlay: "medium" as const,
+  { name: t("Koszulka (dzianina)"), spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania (cutaway / no-show mesh), najlepiej termo. Nie używaj odrywanej — dzianina się rozciąga.") },
-  { name: t("Bluza / polo"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.4, underlay: "medium" as const,
+  { name: t("Bluza / polo"), spacing: 0.2, stitch_len: 4.0, pull_comp: 0.4, push_comp: 0.6, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania, średnia (ok. 75 g/m²). Na polar i grubą pętelkę dodaj na wierzch folię rozpuszczalną w wodzie.") },
-  { name: t("Tkanina (płótno, jeans)"), spacing: 0.4, stitch_len: 4.0, pull_comp: 0.2, underlay: "auto" as const,
+  { name: t("Tkanina (płótno, jeans)"), spacing: 0.2, stitch_len: 4.0, pull_comp: 0.2, push_comp: 0, underlay: "auto" as const,
     stabilizer: t("Flizelina odrywana (tearaway), średnia. Przy gęstym wzorze dwie warstwy.") },
-  { name: t("Ręcznik (frotte)"), spacing: 0.35, stitch_len: 4.0, pull_comp: 0.35, underlay: "heavy" as const,
+  { name: t("Ręcznik (frotte)"), spacing: 0.18, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0, underlay: "heavy" as const,
     stabilizer: t("Pod spód flizelina odrywana, na wierzch folia rozpuszczalna w wodzie — pętelki nie przebijają ściegu. Ustaw mocny podkład.") },
-  { name: t("Skóra / winyl"), spacing: 0.45, stitch_len: 4.0, pull_comp: 0.1, underlay: "light" as const,
+  { name: t("Skóra / winyl"), spacing: 0.25, stitch_len: 4.0, pull_comp: 0.1, push_comp: 0, underlay: "light" as const,
     stabilizer: t("Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.") },
 ];
 export const KIND_LABELS = {

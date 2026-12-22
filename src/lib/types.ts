@@ -11,7 +11,7 @@ export interface Thread { code: string; name: string; rgb: RGB }
 
 export interface Params {
   width_mm: number; colors: number; remove_bg: boolean; bg_rgb: RGB; bg_tol: number; detail_mm: number;
-  spacing: number; stitch_len: number; pull_comp: number; underlay: boolean; underlay_level?: Underlay; img_x: number; img_y: number; image_ref: boolean; img_rot?: number; full_frame?: boolean;
+  spacing: number; stitch_len: number; pull_comp: number; push_comp: number; underlay: boolean; underlay_level?: Underlay; img_x: number; img_y: number; image_ref: boolean; img_rot?: number; full_frame?: boolean;
 }
 
 export interface Rail { pts: Pt[]; handles: Handles[]; types: HandleTypes[] }

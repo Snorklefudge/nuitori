@@ -7,7 +7,7 @@ use stitch_engine::design::{ColorBlock, Design};
 use stitch_engine::fill::{tatami, FillParams, Mask, PathBuilder};
 
 const CLI_STITCH: objects::StitchParams =
-    objects::StitchParams { spacing: 0.4, stitch_len: 4.0, pull_comp: 0.35, underlay: stitch_engine::fill::Underlay::Auto };
+    objects::StitchParams { spacing: 0.20, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: stitch_engine::fill::Underlay::Auto };
 
 /// Zapis pliku maszyny (format wg rozszerzenia: pes, dst, jef, exp) + podglądu PNG (tryby bez okna, do testów).
 fn export(objs: &mut [objects::Object], out: &str) {
@@ -54,6 +54,11 @@ fn main() {
         // nuitori --sampler próbnik.pes  (próbnik gęstości / kompensacji / satyn na koszulkę)
         [_, "--sampler", out] => {
             export(&mut stitch_engine::sampler::sampler(), out);
+            return;
+        }
+        // nuitori --sampler-mini próbnik.pes  (mały próbnik kontrolny na ustawieniach koszulki)
+        [_, "--sampler-mini", out] => {
+            export(&mut stitch_engine::sampler::mini(), out);
             return;
         }
         [_, "--test", out] => {
@@ -169,8 +174,8 @@ fn test_design() -> Design {
         }
     }
     let mut path = PathBuilder::default();
-    tatami(&mask.eroded(0.6), FillParams { angle_deg: 135.0, spacing: 2.0, stitch_len: 3.0, ..Default::default() }, &mut path);
-    tatami(&mask, FillParams { angle_deg: 45.0, spacing: 0.4, stitch_len: 3.5, pull_comp: 0.2, ..Default::default() }, &mut path);
+    tatami(&mask.eroded(0.6), FillParams { angle_deg: 135.0, spacing: 1.5, stitch_len: 4.0, ..Default::default() }, &mut path);
+    tatami(&mask, FillParams { angle_deg: 45.0, spacing: 0.22, stitch_len: 4.0, pull_comp: 0.2, ..Default::default() }, &mut path);
     path.finish();
     let red = ColorBlock { thread: by_code("1747"), points: path.pts };
 

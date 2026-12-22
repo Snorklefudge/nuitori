@@ -39,7 +39,7 @@ try {
   await sleep(800);
   await p.clickEl('.vmodes button[title^="Stitches"]');
   // trapez: prostokąt, potem jeden róg przesunięty w Edit Mode
-  await p.clickEl('nav.ftools button[title^="Fill"]');
+  await p.clickEl('nav.ftools button[title*="(Shift+4)"]');
   await p.clickEl('.toolbar button[title^="Rectangle"]');
   await p.drag(420, 600, 620, 740);
   await sleep(1500);

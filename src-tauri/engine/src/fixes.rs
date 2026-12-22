@@ -237,7 +237,7 @@ mod tests {
     use super::*;
     use crate::threads::polyneon;
 
-    const SP: StitchParams = StitchParams { spacing: 0.25, stitch_len: 3.0, pull_comp: 0.0, underlay: crate::fill::Underlay::Auto };
+    const SP: StitchParams = StitchParams { spacing: 0.25, stitch_len: 3.0, pull_comp: 0.0, push_comp: 0.0, underlay: crate::fill::Underlay::Auto };
 
     fn rect(x0: usize, y0: usize, x1: usize, y1: usize) -> Mask {
         let mut m = Mask::new(300, 300, 10.0);
@@ -313,6 +313,7 @@ mod grown_probe {
 }
 
 /// Prawdziwy projekt: `NUI=ścieżka.nui cargo test --release real_project -- --ignored --nocapture`.
+/// `OUT=plik.pes` zapisuje wynik, `SP=0.2,4,0.35,0.6` podmienia odstęp, ścieg, kompensację i (opcjonalnie) cofnięcie startu.
 #[cfg(test)]
 mod real {
     #[test]
@@ -321,14 +322,22 @@ mod real {
         let path = std::env::var("NUI").expect("NUI");
         let p: crate::project::Project = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let mut objs: Vec<_> = p.objects.into_iter().filter_map(|o| o.into_object().unwrap()).collect();
-        let sp = p.params.stitch();
+        let mut sp = p.params.stitch();
+        if let Ok(v) = std::env::var("SP") {
+            let v: Vec<f32> = v.split(',').map(|x| x.parse().unwrap()).collect();
+            (sp.spacing, sp.stitch_len, sp.pull_comp, sp.push_comp) = (v[0], v[1], v[2], v.get(3).copied().unwrap_or(0.0));
+        }
         let t0 = std::time::Instant::now();
         let plan = super::plan(&objs, sp);
         eprintln!("plan {:?} ({} obiektów)", t0.elapsed(), objs.len());
         for f in &plan {
             eprintln!("  {} {} {:.2}", f.code, objs[f.obj].name, f.value);
         }
-        let before = crate::objects::stitch(&mut objs, sp).stats();
+        let design = crate::objects::stitch(&mut objs, sp);
+        if let Ok(out) = std::env::var("OUT") {
+            std::fs::write(out, crate::pes::write_pes(&design, "TEST")).unwrap();
+        }
+        let before = design.stats();
         let all: Vec<String> = super::CODES.iter().map(|s| s.to_string()).collect();
         super::apply(&mut objs, &all, sp);
         let after = crate::objects::stitch(&mut objs, sp).stats();

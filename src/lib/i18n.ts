@@ -295,7 +295,9 @@ const EN = {
     "Colors and shapes come from the file. Covered parts are cut out, strokes are sewn as satin or running stitch.",
   "Liczba kolorów": "Number of colors", "Min. detal": "Min. detail", Tło: "Background", "Usuń tło (nie wyszywaj)": "Remove background (don't stitch)",
   "Kolor tła": "Background color", Wskaż: "Pick", Ściegi: "Stitches", "Odstęp rzędów": "Row spacing", "Długość ściegu": "Stitch length",
-  Kompensacja: "Pull compensation", Flizelina: "Stabilizer", "Ręcznik (frotte)": "Towel (terry)",
+  Kompensacja: "Pull compensation", "Cofnięcie startu": "Push compensation",
+  "Kolejne rzędy rozpychają dzianinę w stronę, od której zaczęło się szycie, i wypełnienie wychodzi tam za brzeg. Tyle cofamy ten brzeg.": "Each new row pushes the knit back towards the side where stitching started, so the fill spills over that edge. The edge is pulled in by this much.",
+  Flizelina: "Stabilizer", "Ręcznik (frotte)": "Towel (terry)",
   "Kontrola wzoru": "Design check", "Aplikacja (naszywany materiał)": "Appliqué (fabric patch)", "stop, ta sama nić": "stop, same thread",
   "Maszyna zatrzyma się dwa razy: 1) po linii położenia — połóż kawałek materiału, 2) po przyszyciu — wytnij nadmiar tuż przy ściegu. Potem satyna obszyje brzeg (3 mm).": "The machine stops twice: 1) after the placement line, lay the fabric piece down; 2) after the tack-down, trim the excess close to the stitches. Then a satin covers the edge (3 mm).", "Tryb obrazu": "Image mode", "Tylko podkład do rysowania (bez zamiany na ściegi)": "Reference only, for tracing (no conversion to stitches)", Krycie: "Opacity",
   "Obraz leży pod haftem w rozmiarze wzoru. Rysuj po nim narzędziami kształtów — rysunek trafia na warstwę haftu. Ukryj warstwę Oryginał, żeby zobaczyć sam haft.": "The image sits under the embroidery at design size. Trace it with the shape tools; drawings go to an embroidery layer. Hide the Original layer to see only the embroidery.", "Ściegi wczytane z pliku — szyte bez zmian. Można je przesuwać, obracać, skalować, zmieniać nić i kolejność.": "Stitches loaded from a file, sewn as they are. You can move, rotate, scale them, change the thread and order.",
@@ -371,6 +373,9 @@ const EN = {
   "Liczba ściegów": "Stitch count", "Skóra / winyl": "Leather / vinyl", "Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.": "Tearaway stabilizer, no pins (they leave holes). Lighter density and no heavy underlay: every needle hole stays in the material.", "Zaimportowano {0}": "Imported {0}", "Góra listy = szyte na końcu": "Top of the list = sewn last", "Potem edycja punktów": "Then edit points",
   // ThreadPicker
   "Szukaj koloru lub numeru…": "Search color or number…",
+  "Odstęp między sąsiednimi rzędami. Wilcom, Hatch i Bernina podają wartość dwa razy większą (co drugi rząd): ich 0,40 mm to tutaj 0,20 mm.": "Distance between neighbouring rows. Wilcom, Hatch and Bernina quote twice that (every second row): their 0.40 mm is 0.20 mm here.",
+  "Rzadko — materiał będzie prześwitywał. Standard dla tego materiału: {0} mm.": "Sparse: the fabric will show through. Standard for this fabric: {0} mm.",
+  "Ustaw standard": "Use standard",
   // Popraw projekt
   "Popraw projekt": "Fix design", "Napraw": "Fix", "Napraw wszystko": "Fix all", "Nic do poprawienia": "Nothing to fix",
   "Duplikaty (ten sam kształt i nić)": "Duplicates (same shape and thread)", "szyte dwa razy — twarde, grube miejsce; usuwa późniejszą kopię": "sewn twice: a hard, thick spot; removes the later copy",

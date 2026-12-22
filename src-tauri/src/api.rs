@@ -634,20 +634,23 @@ pub async fn open_file(state: tauri::State<'_, AppState>, path: Option<String>, 
     }
     if is_machine(&path) {
         // Plik maszyny otwierany = nowy pusty projekt z warstwą wczytanych ściegów.
-        let info = blank_core(&mut lock(&state))?;
+        // Najpierw odczyt: uszkodzony plik nie może skasować otwartego projektu.
+        let design = read_stitches(&path)?;
         let mut core = lock(&state);
+        let info = blank_core(&mut core)?;
         core.layers.retain(|l| l.raster);
-        add_stitch_layer(&mut core, &path)?;
+        add_stitch_layer(&mut core, &path, design);
         core.dirty = false;
         return Ok(Some(SourceInfo { name: file_name(&path), ..info }));
     }
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
     if is_svg {
         // SVG = nowy projekt z edytowalnymi kształtami (grupy → warstwy, obrazy → obiekty-obrazy).
-        let info = blank_core(&mut lock(&state))?;
         let mut core = lock(&state);
+        let layers = read_svg(&core, &path, fit.unwrap_or([200.0, 200.0]))?;
+        let info = blank_core(&mut core)?;
         core.layers.retain(|l| l.raster);
-        add_svg_layers(&mut core, &path, fit.unwrap_or([200.0, 200.0]))?;
+        add_svg_layers(&mut core, &path, layers);
         core.dirty = false;
         return Ok(Some(SourceInfo { name: file_name(&path), ..info }));
     }
@@ -684,11 +687,13 @@ fn is_machine(path: &std::path::Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["pes", "dst", "jef", "exp"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Nowa warstwa z plikiem maszyny: jeden obiekt „Ściegi” na blok koloru.
-fn add_stitch_layer(core: &mut Core, path: &std::path::Path) -> Res<u32> {
+fn read_stitches(path: &std::path::Path) -> Res<Design> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let design = formats::read_machine(&bytes, ext)?;
+    formats::read_machine(&bytes, path.extension().and_then(|e| e.to_str()).unwrap_or(""))
+}
+
+/// Nowa warstwa z plikiem maszyny: jeden obiekt „Ściegi” na blok koloru.
+fn add_stitch_layer(core: &mut Core, path: &std::path::Path, design: Design) {
     let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
     core.layers.push(Layer { id, name: file_name(path), visible: true, raster: false, opacity: 1.0 });
     for (n, b) in design.blocks.into_iter().enumerate() {
@@ -699,17 +704,20 @@ fn add_stitch_layer(core: &mut Core, path: &std::path::Path) -> Res<u32> {
         }
     }
     core.dirty = true;
-    Ok(id)
 }
 
-/// Warstwy z SVG (kształty wektorowe i obrazy) dodane na wierzch projektu.
-fn add_svg_layers(core: &mut Core, path: &std::path::Path, fit: [f32; 2]) -> Res<()> {
+fn read_svg(core: &Core, path: &std::path::Path, fit: [f32; 2]) -> Res<Vec<vector::SvgLayer>> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let tree = vector::load_from(&bytes, path.parent())?;
     let layers = vector::import(&tree, fit, &core.usable_threads());
     if layers.is_empty() {
         return Err("SVG has no shapes or images".into());
     }
+    Ok(layers)
+}
+
+/// Warstwy z SVG (kształty wektorowe i obrazy) dodane na wierzch projektu.
+fn add_svg_layers(core: &mut Core, path: &std::path::Path, layers: Vec<vector::SvgLayer>) {
     let single = layers.len() == 1;
     for l in layers {
         let id = core.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
@@ -726,14 +734,15 @@ fn add_svg_layers(core: &mut Core, path: &std::path::Path, fit: [f32; 2]) -> Res
         }
     }
     core.dirty = true;
-    Ok(())
 }
 
 /// SVG dodany do otwartego projektu: nowe warstwy z kształtami.
 #[tauri::command]
 pub async fn import_svg(state: tauri::State<'_, AppState>, params: Params, path: String, fit: [f32; 2]) -> Res<Output> {
     let mut core = lock(&state);
-    add_svg_layers(&mut core, std::path::Path::new(&path), fit)?;
+    let path = std::path::Path::new(&path);
+    let layers = read_svg(&core, path, fit)?;
+    add_svg_layers(&mut core, path, layers);
     let out = recompute(&mut core, &params);
     core.commit("Import SVG", &params);
     Ok(out)
@@ -743,7 +752,9 @@ pub async fn import_svg(state: tauri::State<'_, AppState>, params: Params, path:
 #[tauri::command]
 pub async fn import_stitches(state: tauri::State<'_, AppState>, params: Params, path: String) -> Res<Output> {
     let mut core = lock(&state);
-    add_stitch_layer(&mut core, std::path::Path::new(&path))?;
+    let path = std::path::Path::new(&path);
+    let design = read_stitches(path)?;
+    add_stitch_layer(&mut core, path, design);
     let out = recompute(&mut core, &params);
     core.commit("Import stitches", &params);
     Ok(out)
@@ -974,7 +985,7 @@ fn apply_patch(o: &mut Object, patch: &ObjPatch, thread: Option<Thread>) {
         o.opts.start = (v >= 0.0).then_some(v.min(1.0));
     }
     if let Some(v) = patch.spacing.filter(|v| v.is_finite()) {
-        o.opts.spacing = (v > 0.0).then_some(v.clamp(0.2, 5.0));
+        o.opts.spacing = (v > 0.0).then_some(v.clamp(0.12, 5.0));
     }
     if let Some(v) = patch.pull_comp.filter(|v| v.is_finite()) {
         o.opts.pull_comp = (v >= 0.0).then_some(v.min(2.0));
@@ -2062,10 +2073,12 @@ pub async fn set_settings(state: tauri::State<'_, AppState>, settings: Settings)
     Ok(())
 }
 
+/// Proponowana nazwa pliku: jak zapisany projekt, inaczej jak wczytany obraz.
 fn stem(core: &Core) -> String {
-    core.source
-        .as_ref()
-        .and_then(|s| s.path.file_stem())
+    core.project_path
+        .as_deref()
+        .or(core.source.as_ref().map(|s| s.path.as_path()))
+        .and_then(|p| p.file_stem())
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "projekt".into())
 }

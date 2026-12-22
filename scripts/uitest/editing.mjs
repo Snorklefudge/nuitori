@@ -10,7 +10,7 @@ await step("new", async () => {
   await p.clickEl("button.mitem", "New project"); await sleep(800);
 });
 await step("rect+edit", async () => {
-  await p.clickEl('nav.ftools button[title^="Fill"]');
+  await p.clickEl('nav.ftools button[title*="(Shift+4)"]');
   await p.clickEl('.toolbar button[title^="Rectangle"]');
   await p.drag(450, 400, 650, 520);
   await sleep(1500);

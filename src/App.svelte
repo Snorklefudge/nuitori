@@ -37,14 +37,20 @@
 
   let params = $state<Params>({
     width_mm: 90, colors: 5, remove_bg: false, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.0,
-    spacing: 0.4, stitch_len: 4.0, pull_comp: 0.35, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0, full_frame: false,
+    spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0, full_frame: false,
   });
   let hoopIdx = $state(2);
   let preset = $state(0);
   let fabric = $state("#ffffff");
   let source = $state<Source | null>(null);
   let projectFile = $state<string | null>(null); // nazwa otwartego/zapisanego pliku .nui
-  let out = $state<Output | null>(null);
+  // Reaktywne w środku są tylko obiekty (panel zmienia je od razu, przed odpowiedzią backendu);
+  // ściegi to dziesiątki tysięcy liczb, więc bez proxy.
+  let out = $state.raw<Output | null>(null);
+  function setOut(r: Output) {
+    const objects = $state(r.objects);
+    out = { ...r, objects };
+  }
   let aspect = $state(1);
   let selected = $state<number | null>(null);
   let refSel = $state<number[]>([]); // zaznaczone obrazy-podkłady (id)
@@ -173,7 +179,8 @@
   const noRaster = $derived(!source || source.is_svg || source.blank || params.image_ref); // brak zdjęcia do edycji (podkład: nie konwertujemy)
   const heightMm = $derived(params.width_mm * aspect);
   // Obraz jako podkład: półprzezroczysty pod haftem, w miejscu i rozmiarze wzoru (mm).
-  const fits = $derived(params.width_mm <= hoop.w && heightMm <= hoop.h);
+  // Rozmiar samego haftu, nie obrazu (rysowane projekty i SVG obrazu nie mają).
+  const fits = $derived(!out?.stitches || (out.width_mm <= hoop.w && out.height_mm <= hoop.h));
   const catThreads = $derived(catalogs.find((c) => c.name === catalog)?.threads ?? catalogs[0]?.threads ?? []);
   const ownedThreads = $derived(catalogs.flatMap((c) => c.threads).filter((t) => owned.includes(t.code)));
   // „Wszystkie” w palecie: aktywny katalog + posiadane nici z innych firm.
@@ -190,12 +197,15 @@
   });
 
   // ---- kolejka wywołań backendu: po kolei, kolejne zmiany tego samego rodzaju się scalają ----
-  let queue: { key: string; fn: () => Promise<Output | null | undefined> }[] = [];
+  // now: ta sama zmiana od razu w interfejsie. Powtarzana po odpowiedziach na wcześniejsze zadania, bo niosą starszy stan
+  // (bez tego przeciągane pole wracało do wartości pośredniej i taka się zapisywała).
+  let queue: { key: string; fn: () => Promise<Output | null | undefined>; now?: () => void }[] = [];
   let running = false;
-  function enqueue(key, fn) {
+  function enqueue(key, fn, now?: () => void) {
+    now?.();
     const q = queue.find((q) => q.key === key);
-    if (q) q.fn = fn;
-    else queue.push({ key, fn });
+    if (q) (q.fn = fn), (q.now = now);
+    else queue.push({ key, fn, now });
     pump();
   }
   async function pump() {
@@ -209,7 +219,8 @@
         const pl = (window as any).__pumpLog; // pomiary scripts/uitest
         if (pl) pl.push([key.split(":")[0], performance.now() - t0], ...(r ? Object.entries(r).map(([k, v]) => ["size." + k, JSON.stringify(v ?? null).length / 1000]) : []));
         if (r) {
-          out = r;
+          setOut(r);
+          for (const q of queue) q.now?.();
           aspect = r.aspect;
           if (selected != null && selected >= r.objects.length) selected = null;
           status = nextStatus ?? (r.stitches ? t("Gotowe · {0} obiektów", r.objects.length)
@@ -249,7 +260,7 @@
     if (imp && source && path && /\.svg$/i.test(path)) {
       // SVG na otwarty projekt: nowe warstwy z edytowalnymi kształtami i obrazami.
       try {
-        out = await invoke<Output>("import_svg", { params: snap(), path, fit: [hoop.w - 4, hoop.h - 4] });
+        setOut(await invoke<Output>("import_svg", { params: snap(), path, fit: [hoop.w - 4, hoop.h - 4] }));
         status = t("Zaimportowano {0}", path.split(/[\\/]/).pop()!);
       } catch (err) {
         status = String(err);
@@ -259,7 +270,7 @@
     if (imp && source && path && /\.(pes|dst|jef|exp)$/i.test(path)) {
       // Plik maszyny upuszczony na otwarty projekt: nowa warstwa ze ściegami.
       try {
-        out = await invoke<Output>("import_stitches", { params: snap(), path });
+        setOut(await invoke<Output>("import_stitches", { params: snap(), path }));
         status = t("Zaimportowano ściegi {0}", path.split(/[\\/]/).pop()!);
       } catch (err) {
         status = String(err);
@@ -350,7 +361,13 @@
     });
   }
 
-  async function save(kind) {
+  /// Eksport w kolejce, po wszystkich oczekujących zmianach — inaczej do maszyny trafiał wzór sprzed ostatniej zmiany.
+  function save(kind) {
+    clearTimeout(timer);
+    if (source && JSON.stringify(params) !== synced) requestUpdate();
+    enqueue(`save:${kind}`, () => saveNow(kind));
+  }
+  async function saveNow(kind): Promise<null> {
     try {
       const rgb = [1, 3, 5].map((i) => parseInt(fabric.slice(i, i + 2), 16));
       const path = await invoke<string | null>("save", { kind, fabric: rgb, price: out ? money(price) : null });
@@ -358,6 +375,7 @@
     } catch (e) {
       status = t("Błąd zapisu: ") + e;
     }
+    return null;
   }
 
   // ---- obiekty ----
@@ -366,14 +384,15 @@
     const i = selected;
     if (i == null || !out) return;
     const more = selExtra.filter((k) => out!.objects[k]);
-    for (const k of [i, ...more]) {
-      const o = out.objects[k];
+    const now = () => { for (const k of [i, ...more]) {
+      const o = out?.objects[k];
+      if (!o) continue;
       if (patch.visible !== undefined) o.visible = patch.visible;
       if (patch.angle !== undefined) o.angle = patch.angle;
       if (patch.width !== undefined && o.width != null) o.width = patch.width;
       if (patch.kind !== undefined && o.kinds.includes(patch.kind)) o.kind = patch.kind;
-    }
-    enqueue(`edit:${i}:${more}:${Object.keys(patch)}`, () => invoke<Output>("edit_object", { params: snap(), index: i, patch, more }));
+    } };
+    enqueue(`edit:${i}:${more}:${Object.keys(patch)}`, () => invoke<Output>("edit_object", { params: snap(), index: i, patch, more }), now);
   }
 
   function toggleVisible(i: number) {
@@ -780,9 +799,12 @@
       const d = (vector.rot ?? 0) - (o.vector?.rot ?? 0);
       if (Math.abs(d) > 1e-6) angle = X.angleRotated(o.angle, d);
     }
-    o.vector = vector; // od razu w interfejsie
-    if (angle != null) o.angle = angle;
-    enqueue(`vec:${index}`, () => invoke<Output>("set_vector", { params: snap(), index, vector, angle: angle ?? null }));
+    enqueue(`vec:${index}`, () => invoke<Output>("set_vector", { params: snap(), index, vector, angle: angle ?? null }), () => {
+      const o = out?.objects[index];
+      if (!o) return;
+      o.vector = vector;
+      if (angle != null) o.angle = angle;
+    });
   }
   const E = () => vp?.editor();
 
@@ -1135,7 +1157,7 @@
 
   function applyPreset(i) {
     const p = PRESETS[i];
-    Object.assign(params, { spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, underlay: true, underlay_level: p.underlay });
+    Object.assign(params, { spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, push_comp: p.push_comp, underlay: true, underlay_level: p.underlay });
   }
 
   (window as any).__nuiSave = (path: string) => saveProject(false, path);
@@ -1337,7 +1359,7 @@
           {editObj} {editMode} onvector={setVector} onedit={(st) => (ed = st)} oncontext={rmbMenu}
           nav={settings.ui ?? {}} onhover={() => (hoverOrig = false)} onhint={(h) => (hintMain = h)} toolbarW={showToolbar && !(split && source?.image) ? 52 : 0}
           {tool} {selImage} onwand={(fx, fy, m) => doSelect("wand", [[fx, fy]], m)} onlasso={(pts, m) => doSelect("lasso", pts, m)}
-            brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} sim={view === "original" && !split ? null : simPos} {wire} />
+            brush={brushR / 100} onbrush={(pts) => doEdit("brush", pts)} sim={view === "original" && !split ? null : simPos} {wire} pull={params.pull_comp} />
         <SimBar bind:this={simBar} {out} bind:pos={simPos} />
         {#if showToolbar}<Tools {tool} {source} {noRaster} {setTool} />{/if}
         <div class="navgz" style:right="{sidebar ? sidebarW + 34 : 30}px" role="presentation" onpointerdown={(e) => e.stopPropagation()}>

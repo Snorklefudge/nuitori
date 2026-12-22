@@ -15,11 +15,11 @@ try {
   }
   await p.clickEl("button.mitem", "New project");
   await sleep(800);
-  await p.clickEl('nav.ftools button[title^="Fill"]');
+  await p.clickEl('nav.ftools button[title*="(Shift+4)"]');
   await p.clickEl('.toolbar button[title^="Rectangle"]');
   await p.drag(420, 300, 500, 380);
   await sleep(1500);
-  await p.clickEl('nav.ftools button[title^="Fill"]');
+  await p.clickEl('nav.ftools button[title*="(Shift+4)"]');
   await p.clickEl('.toolbar button[title^="Rectangle"]');
   await p.drag(420, 500, 500, 580);
   await sleep(1500);

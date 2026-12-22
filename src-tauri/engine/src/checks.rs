@@ -138,7 +138,7 @@ mod applique_tests {
         }
         let mut o = Object::region("a".into(), t.clone(), 45.0, m).unwrap();
         o.kind = Kind::Applique;
-        let p = crate::objects::StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, underlay: crate::fill::Underlay::Auto };
+        let p = crate::objects::StitchParams { spacing: 0.45, stitch_len: 3.0, pull_comp: 0.3, push_comp: 0.0, underlay: crate::fill::Underlay::Auto };
         let mut objs = [o];
         let d = stitch(&mut objs, p);
         assert_eq!(d.blocks.len(), 3);

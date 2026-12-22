@@ -572,7 +572,7 @@ mod tests {
         assert!(((o.bbox.3 - o.bbox.1) - bh2).abs() < 0.05);
         o.vector.as_mut().unwrap().scale = None;
         assert!(o.rebuild());
-        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, underlay: crate::fill::Underlay::None };
+        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, push_comp: 0.0, underlay: crate::fill::Underlay::None };
         let d1 = stitch(std::slice::from_mut(&mut o), p);
         assert!(o.stitches > 50);
         // Drugie przeliczenie z pamięci ściegów — identyczny wynik.
@@ -596,7 +596,7 @@ mod tests {
         let Some((name, _)) = list().into_iter().find(|(n, _)| n.contains("Abril")) else { return };
         let th = crate::threads::Thread { code: "1".into(), name: "t".into(), rgb: [0, 0, 0] };
         let spec = |mono| TextSpec { text: "Nu".into(), font: format!("{PREFIX}{name}"), size: 20.0, bold: false, italic: false, spacing: 0.0, angle: 0.0, mono };
-        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, underlay: crate::fill::Underlay::None };
+        let p = StitchParams { spacing: 0.4, stitch_len: 3.0, pull_comp: 0.2, push_comp: 0.0, underlay: crate::fill::Underlay::None };
         let mut o = Object::new_lettering("t".into(), th.clone(), spec(false), 0.0, 0.0).unwrap();
         let d = stitch(std::slice::from_mut(&mut o), p);
         let colors: std::collections::HashSet<_> = o.parts.iter().map(|q| q.thread.code.clone()).collect();
