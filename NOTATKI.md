@@ -206,8 +206,8 @@ Cienka czarna koszulka, cutaway 80 g + cieńsza tearaway pod spodem, nici zielon
 - Linijka na małym próbniku: satyna minimalnie ponad 4 mm, obrysy 1 mm (narysowane 0,8, szyte 1,22). Użytkownik: supły OK; spod satyny i kwadratu z rzędami wzdłuż dzianiny minimalnie widać czarny materiał. Zostaje 0,20 (standard, Kunai tak samo); na ciemny materiał z jasną nicią 0,18. Gęstość satyny jest stała (`SATIN_SPACING` 0,2), nie ma jej w panelu.
 - Wzorzec komercyjny: kupiony „Naruto Kunai” (Bernina, `Desktop/Haft/Naruto kunai`, tylko do testów). We wszystkich 3 rozmiarach tatami 0,20 mm między sąsiednimi rzędami, satyna co drugi ścieg 0,40 mm, ścieg tatami do 4 mm — dokładnie nasze ustawienia. LG 84 × 198 mm, 28 448 ściegów, 4,2/mm²; MED 6,3/mm²; SM 11/mm² (za gęsty na dzianinę).
 
-### Plan po commicie 3484a19 (do ustalenia z użytkownikiem, 22.12)
-- Gęstość satyny jako parametr (materiał + obiekt): na pewno. Zmierzone kupione pliki: Kunai i Oni 0,38–0,40 mm co drugi ścieg niezależnie od szerokości 1–7 mm, Samurai 0,30–0,32; u nas stałe 0,40. Wilcom: tryb auto (tabela długość → odstęp, regulacja w %) albo stały odstęp w mm.
+### Plan po 0.6.1 (ustalony 22.12): łączenie konturów → nowe wypełnienia → przebudowa UI w stylu Blendera
+- Gęstość satyny: zrobione (po 0.6.1): „Odstęp satyny” w materiale i na obiekcie, `satin_spacing` 0,12–0,5 mm, domyślnie 0,20 = 0,40 w Wilcomie, wynik domyślny bez zmian; test okna `satin.mjs`. Bez trybu „auto wg szerokości”: kupione pliki (Kunai, Oni) mają stałe 0,38–0,40 mm przy 1–7 mm szerokości, Samurai 0,30–0,32.
 - Automatyczne łączenie konturów (branching w Wilcomie, auto-route w Ink/Stitch): Kunai LG ma 35 obcięć na 28 tys. ściegów i całą czerń jednym ciągiem, doom ok. 170 na 24 tys.
 - UI: podpisane zakładki, materiał i tamborek zawsze widoczne, „Szerokość 90 mm” przy wzorze 49 mm (mylące), jedna jednostka gęstości (0,40 jak w innych programach?).
 - Kunai: w PES zapisana nazwa źródła „.EMB” = Wilcom (EmbroideryStudio albo Hatch); MED i SM to pomniejszony LG (te same odcinki), dlatego SM jest za gęsty.

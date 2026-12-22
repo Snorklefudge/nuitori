@@ -43,15 +43,15 @@ export const HOOPS: { name: string; w: number; h: number; m: MachineId }[] = [
 // Ścieg 4 mm, pull comp na stronę wg tabeli Wilcom (koszulka 0,35, polar/sweter 0,40, bawełna 0,20).
 // push_comp: cofnięcie brzegu startu wypełnień; na dzianinie zmierzone 0,9 mm wypchnięcia (próbnik 22.12), reszta materiałów niezmierzona = 0.
 export const PRESETS = [
-  { name: t("Koszulka (dzianina)"), spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: "medium" as const,
+  { name: t("Koszulka (dzianina)"), spacing: 0.2, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania (cutaway / no-show mesh), najlepiej termo. Nie używaj odrywanej — dzianina się rozciąga.") },
-  { name: t("Bluza / polo"), spacing: 0.2, stitch_len: 4.0, pull_comp: 0.4, push_comp: 0.6, underlay: "medium" as const,
+  { name: t("Bluza / polo"), spacing: 0.2, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.4, push_comp: 0.6, underlay: "medium" as const,
     stabilizer: t("Flizelina do wycinania, średnia (ok. 75 g/m²). Na polar i grubą pętelkę dodaj na wierzch folię rozpuszczalną w wodzie.") },
-  { name: t("Tkanina (płótno, jeans)"), spacing: 0.2, stitch_len: 4.0, pull_comp: 0.2, push_comp: 0, underlay: "auto" as const,
+  { name: t("Tkanina (płótno, jeans)"), spacing: 0.2, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.2, push_comp: 0, underlay: "auto" as const,
     stabilizer: t("Flizelina odrywana (tearaway), średnia. Przy gęstym wzorze dwie warstwy.") },
-  { name: t("Ręcznik (frotte)"), spacing: 0.18, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0, underlay: "heavy" as const,
+  { name: t("Ręcznik (frotte)"), spacing: 0.18, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0, underlay: "heavy" as const,
     stabilizer: t("Pod spód flizelina odrywana, na wierzch folia rozpuszczalna w wodzie — pętelki nie przebijają ściegu. Ustaw mocny podkład.") },
-  { name: t("Skóra / winyl"), spacing: 0.25, stitch_len: 4.0, pull_comp: 0.1, push_comp: 0, underlay: "light" as const,
+  { name: t("Skóra / winyl"), spacing: 0.25, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.1, push_comp: 0, underlay: "light" as const,
     stabilizer: t("Flizelina odrywana, bez szpilek (zostają dziury). Rzadziej i bez gęstego podkładu — każde wkłucie to dziura w materiale.") },
 ];
 export const KIND_LABELS = {

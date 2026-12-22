@@ -37,7 +37,7 @@
 
   let params = $state<Params>({
     width_mm: 90, colors: 5, remove_bg: false, bg_rgb: [255, 255, 255], bg_tol: 12, detail_mm: 1.0,
-    spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0, full_frame: false,
+    spacing: 0.2, satin_spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: true, underlay_level: "medium", img_x: 0, img_y: 0, image_ref: false, img_rot: 0, full_frame: false,
   });
   let hoopIdx = $state(2);
   let preset = $state(0);
@@ -1157,7 +1157,7 @@
 
   function applyPreset(i) {
     const p = PRESETS[i];
-    Object.assign(params, { spacing: p.spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, push_comp: p.push_comp, underlay: true, underlay_level: p.underlay });
+    Object.assign(params, { spacing: p.spacing, satin_spacing: p.satin_spacing, stitch_len: p.stitch_len, pull_comp: p.pull_comp, push_comp: p.push_comp, underlay: true, underlay_level: p.underlay });
   }
 
   (window as any).__nuiSave = (path: string) => saveProject(false, path);

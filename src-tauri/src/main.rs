@@ -7,7 +7,7 @@ use stitch_engine::design::{ColorBlock, Design};
 use stitch_engine::fill::{tatami, FillParams, Mask, PathBuilder};
 
 const CLI_STITCH: objects::StitchParams =
-    objects::StitchParams { spacing: 0.20, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, underlay: stitch_engine::fill::Underlay::Auto };
+    objects::StitchParams { spacing: 0.20, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.6, satin_spacing: 0.2, underlay: stitch_engine::fill::Underlay::Auto };
 
 /// Zapis pliku maszyny (format wg rozszerzenia: pes, dst, jef, exp) + podglądu PNG (tryby bez okna, do testów).
 fn export(objs: &mut [objects::Object], out: &str) {

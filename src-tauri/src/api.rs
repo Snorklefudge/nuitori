@@ -412,6 +412,7 @@ pub struct ObjPatch {
     /// ≤ 0 = wartość z presetu.
     start: Option<f32>,
     spacing: Option<f32>,
+    satin_spacing: Option<f32>,
     /// < 0 = wartość z presetu.
     pull_comp: Option<f32>,
     /// Ścieg prosty: powtórzenia (1, 3, 5…).
@@ -986,6 +987,9 @@ fn apply_patch(o: &mut Object, patch: &ObjPatch, thread: Option<Thread>) {
     }
     if let Some(v) = patch.spacing.filter(|v| v.is_finite()) {
         o.opts.spacing = (v > 0.0).then_some(v.clamp(0.12, 5.0));
+    }
+    if let Some(v) = patch.satin_spacing.filter(|v| v.is_finite()) {
+        o.opts.satin_spacing = (v > 0.0).then_some(v.clamp(0.12, 1.0));
     }
     if let Some(v) = patch.pull_comp.filter(|v| v.is_finite()) {
         o.opts.pull_comp = (v >= 0.0).then_some(v.min(2.0));

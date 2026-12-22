@@ -115,7 +115,7 @@ mod tests {
     /// Szew obrysu: start, podkład i koniec nie mogą zbić wkłuć w jednym punkcie (supeł pod spodem na próbniku z 22.12: 14–17).
     #[test]
     fn outlines_have_no_knot_at_the_seam() {
-        let p = crate::objects::StitchParams { spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.0, underlay: Underlay::Auto };
+        let p = crate::objects::StitchParams { spacing: 0.2, stitch_len: 4.0, pull_comp: 0.35, push_comp: 0.0, satin_spacing: 0.2, underlay: Underlay::Auto };
         let d = crate::objects::stitch(&mut sampler(), p);
         let mut worst = Vec::new();
         for run in d.blocks[2].points.split(|p| p.kind != Move::Stitch).filter(|r| r.len() > 100) {

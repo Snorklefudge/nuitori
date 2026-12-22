@@ -250,6 +250,9 @@ pub struct Params {
     /// Kompensacja pchania (0 w starszych projektach).
     #[serde(default)]
     pub push_comp: f32,
+    /// Odstęp przejść satyny (mm). Starsze projekty: stałe 0,2 jak wtedy.
+    #[serde(default = "satin_spacing")]
+    pub satin_spacing: f32,
     pub underlay: bool,
     /// Poziom podkładu z presetu materiału (None = Auto, jak w starszych projektach).
     #[serde(default)]
@@ -270,6 +273,10 @@ pub struct Params {
     pub full_frame: bool,
 }
 
+fn satin_spacing() -> f32 {
+    crate::fill::SATIN_SPACING
+}
+
 impl Params {
     pub fn photo(&self) -> PhotoParams {
         PhotoParams {
@@ -284,7 +291,7 @@ impl Params {
     }
 
     pub fn stitch(&self) -> StitchParams {
-        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, push_comp: self.push_comp, underlay: if self.underlay { self.underlay_level.unwrap_or_default() } else { crate::fill::Underlay::None } }
+        StitchParams { spacing: self.spacing, stitch_len: self.stitch_len, pull_comp: self.pull_comp, push_comp: self.push_comp, satin_spacing: self.satin_spacing, underlay: if self.underlay { self.underlay_level.unwrap_or_default() } else { crate::fill::Underlay::None } }
     }
 }
 

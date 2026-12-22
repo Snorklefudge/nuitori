@@ -73,6 +73,7 @@
     { value: "auto", label: t("Auto (jak w materiale)"), short: t("Auto") }, { value: "none", label: t("Brak") },
     { value: "light", label: t("Lekki") }, { value: "medium", label: t("Średni") }, { value: "heavy", label: t("Mocny") },
   ];
+  const SATIN_INFO = t("Odstęp między kolejnymi ściegami satyny: mniej = gęściej i sztywniej. Wilcom, Hatch i Ink/Stitch liczą co drugi ścieg: ich 0,40 mm to tutaj 0,20 mm.");
   const tabs = [
     // Kolory jak ikony zakładek Properties w Blenderze (scena, świat, materiał, obiekt, wyjście).
     { id: "wzor", icon: "hoop", title: t("Rozmiar i tamborek"), color: "#c6c6c6" },
@@ -152,6 +153,10 @@
           <div class="warn">{t("Rzadko — materiał będzie prześwitywał. Standard dla tego materiału: {0} mm.", PRESETS[preset].spacing.toFixed(2))}
             <button class="flat" onclick={() => applyPreset(preset)}>{t("Ustaw standard")}</button></div>
         {/if}
+        <div class="row-inline fullrow">
+          <NumField label={t("Odstęp satyny")} bind:value={params.satin_spacing} min={0.12} max={0.5} step={0.01} decimals={2} unit=" mm" />
+          <span class="info" title={SATIN_INFO}>ⓘ</span>
+        </div>
         <NumField label={t("Długość ściegu")} bind:value={params.stitch_len} min={2} max={6} step={0.1} decimals={1} unit=" mm" />
         <NumField label={t("Kompensacja")} bind:value={params.pull_comp} min={0} max={0.8} step={0.05} decimals={2} unit=" mm" />
         <div class="row-inline fullrow">
@@ -239,10 +244,17 @@
           {#if obj.kind !== "running" && obj.kind !== "cross" && obj.kind !== "stitches" && obj.kind !== "applique"}
             <div class="field"><span class="dim">{t("Podkład")}</span>
               <Dropdown value={obj.opts.underlay} options={UNDERLAYS} onchange={(v: Underlay) => edit({ underlay: v })} /></div>
-            {#if obj.width == null && obj.kind !== "auto"}
+            {#if obj.width == null && obj.kind !== "auto" && (obj.kind !== "satin" || obj.vector?.text)}
               <div class="row-inline fullrow">
                 <NumField label={t("Odstęp rzędów")} value={obj.opts.spacing ?? params.spacing} min={0.12} max={1.5} step={0.01} decimals={2} unit=" mm" onchange={(v) => edit({ spacing: v })} />
                 {#if obj.opts.spacing != null}<button class="flat" title={t("Jak w materiale")} onclick={() => edit({ spacing: 0 })}>↺</button>{/if}
+              </div>
+            {/if}
+            {#if obj.kind === "satin"}
+              <div class="row-inline fullrow">
+                <NumField label={t("Odstęp satyny")} value={obj.opts.satin_spacing ?? params.satin_spacing} min={0.12} max={0.5} step={0.01} decimals={2} unit=" mm" onchange={(v) => edit({ satin_spacing: v })} />
+                {#if obj.opts.satin_spacing != null}<button class="flat" title={t("Jak w materiale")} onclick={() => edit({ satin_spacing: 0 })}>↺</button>{/if}
+                <span class="info" title={SATIN_INFO}>ⓘ</span>
               </div>
             {/if}
             <div class="row-inline fullrow">

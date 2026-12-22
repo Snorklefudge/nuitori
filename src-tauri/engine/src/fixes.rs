@@ -237,7 +237,7 @@ mod tests {
     use super::*;
     use crate::threads::polyneon;
 
-    const SP: StitchParams = StitchParams { spacing: 0.25, stitch_len: 3.0, pull_comp: 0.0, push_comp: 0.0, underlay: crate::fill::Underlay::Auto };
+    const SP: StitchParams = StitchParams { spacing: 0.25, stitch_len: 3.0, pull_comp: 0.0, push_comp: 0.0, satin_spacing: 0.2, underlay: crate::fill::Underlay::Auto };
 
     fn rect(x0: usize, y0: usize, x1: usize, y1: usize) -> Mask {
         let mut m = Mask::new(300, 300, 10.0);

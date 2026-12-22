@@ -11,7 +11,7 @@ export interface Thread { code: string; name: string; rgb: RGB }
 
 export interface Params {
   width_mm: number; colors: number; remove_bg: boolean; bg_rgb: RGB; bg_tol: number; detail_mm: number;
-  spacing: number; stitch_len: number; pull_comp: number; push_comp: number; underlay: boolean; underlay_level?: Underlay; img_x: number; img_y: number; image_ref: boolean; img_rot?: number; full_frame?: boolean;
+  spacing: number; stitch_len: number; pull_comp: number; push_comp: number; satin_spacing: number; underlay: boolean; underlay_level?: Underlay; img_x: number; img_y: number; image_ref: boolean; img_rot?: number; full_frame?: boolean;
 }
 
 export interface Rail { pts: Pt[]; handles: Handles[]; types: HandleTypes[] }
@@ -35,7 +35,7 @@ export interface Obj {
 }
 
 export type Underlay = "auto" | "none" | "light" | "medium" | "heavy";
-export interface StitchOpts { underlay: Underlay; spacing: number | null; pull_comp: number | null; start?: number | null; repeats?: number | null; run_len?: number | null }
+export interface StitchOpts { underlay: Underlay; spacing: number | null; satin_spacing: number | null; pull_comp: number | null; start?: number | null; repeats?: number | null; run_len?: number | null }
 
 export interface Layer { id: number; name: string; visible: boolean; raster: boolean; opacity?: number }
 
@@ -80,7 +80,7 @@ export type MenuItem = { label: string; fn?: () => unknown; key?: string; hot?: 
 
 export interface Hoop { name: string; w: number; h: number }
 export interface ObjPatch { visible?: boolean; locked?: boolean; opacity?: number; thread_code?: string; kind?: string; angle?: number; width?: number;
-  underlay?: Underlay; spacing?: number; pull_comp?: number; start?: number; repeats?: number; run_len?: number }
+  underlay?: Underlay; spacing?: number; satin_spacing?: number; pull_comp?: number; start?: number; repeats?: number; run_len?: number }
 /** Obiekt w trybie edycji kształtu. */
 export interface EditObj { index: number; vector: Vector }
 

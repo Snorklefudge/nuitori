@@ -294,7 +294,10 @@ const EN = {
   "Kolory i kształty pochodzą z pliku. Zakryte części są wycinane, obrysy szyte satyną albo ściegiem prostym.":
     "Colors and shapes come from the file. Covered parts are cut out, strokes are sewn as satin or running stitch.",
   "Liczba kolorów": "Number of colors", "Min. detal": "Min. detail", Tło: "Background", "Usuń tło (nie wyszywaj)": "Remove background (don't stitch)",
-  "Kolor tła": "Background color", Wskaż: "Pick", Ściegi: "Stitches", "Odstęp rzędów": "Row spacing", "Długość ściegu": "Stitch length",
+  "Kolor tła": "Background color", Wskaż: "Pick", Ściegi: "Stitches", "Odstęp rzędów": "Row spacing", "Odstęp satyny": "Satin spacing",
+  "Odstęp między kolejnymi ściegami satyny: mniej = gęściej i sztywniej. Wilcom, Hatch i Ink/Stitch liczą co drugi ścieg: ich 0,40 mm to tutaj 0,20 mm.":
+    "Distance between consecutive satin stitches: lower = denser and stiffer. Wilcom, Hatch and Ink/Stitch count every second stitch: their 0.40 mm is 0.20 mm here.",
+  "Długość ściegu": "Stitch length",
   Kompensacja: "Pull compensation", "Cofnięcie startu": "Push compensation",
   "Kolejne rzędy rozpychają dzianinę w stronę, od której zaczęło się szycie, i wypełnienie wychodzi tam za brzeg. Tyle cofamy ten brzeg.": "Each new row pushes the knit back towards the side where stitching started, so the fill spills over that edge. The edge is pulled in by this much.",
   Flizelina: "Stabilizer", "Ręcznik (frotte)": "Towel (terry)",
