@@ -294,6 +294,11 @@ const EN = {
   "Nowa warstwa haftu (nad aktywną)": "New stitch layer (above the active one)", "Usuń zaznaczony obiekt albo aktywną warstwę (X)": "Delete selected object or active layer (X)",
   "Wyżej — szyty później": "Up — sewn later", "Niżej — szyty wcześniej": "Down — sewn earlier",
   // panele
+  "Haft po uszyciu": "Sewn size", "Szerokość oryginału": "Original width", "Zmiana rozmiaru: zaznacz wszystko (A), potem S i przeciągnij.": "To resize: select all (A), then press S and drag.",
+  Zaawansowane: "Advanced", "własne wartości": "own values", "gęstość, podkład…": "density, underlay…",
+  "podkład, gęstość…": "underlay, density…",
+  "Wyślij do maszyny (Wi-Fi)": "Send to machine (Wi-Fi)", "Zapisano {0}. W Design Database Transfer wybierz ten folder i kliknij Transfer.": "Saved {0}. In Design Database Transfer pick this folder and click Transfer.", "długość ściegu": "stitch length", Kontrola: "Check",
+  "Materiał: ustawia gęstość, kompensację i podkład": "Fabric: sets density, compensation and underlay", "Rozmiar haftu po uszyciu": "Sewn size of the design",
   Tamborek: "Hoop", "Rozmiar wzoru": "Design size", "Dopasuj do tamborka": "Fit to hoop", "Wzór nie mieści się w tamborku": "The design does not fit the hoop",
   "Kolory i kształty pochodzą z pliku. Zakryte części są wycinane, obrysy szyte satyną albo ściegiem prostym.":
     "Colors and shapes come from the file. Covered parts are cut out, strokes are sewn as satin or running stitch.",

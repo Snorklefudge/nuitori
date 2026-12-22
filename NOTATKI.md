@@ -216,8 +216,9 @@ Cienka czarna koszulka, cutaway 80 g + cieńsza tearaway pod spodem, nici zielon
 - Kontur: odnogi szyte po kolei i przejścia wewnątrz kształtu (`travel` w `regions.rs`): 7051 → 660 obcięć na 292 losowych kształtach, krycie bez strat; szpary łatane na małej masce (5,1 → 0,3 s przy 90 × 75 mm).
 - Testy losowe `fuzz.rs` (60 projektów przy każdym `cargo test`, dłużej: `fuzz_long`, jeden przypadek: `fuzz_one`, krycie i obcięcia każdego wypełnienia: `fill_cover`). Znalazły: kształt za mały na ścieg zostawiał w pliku pusty kolor (maszyna prosiła o nić bez powodu) — naprawione w `drop_idle`.
 - Import SVG z wieloma warstwami daje bardzo dużo zmian nici (`pawciodrums.svg` 70, `drums.svg` 37) — podpowiadać „Mniej zmian nici” zaraz po imporcie?
-- Wi-Fi: NV880E przyjmuje pliki z PC przez darmowy Design Database Transfer Brothera (Windows, wysyła PES / DST). Wilcom 2026 wysyła sam, protokół nieopisany publicznie; otwartej biblioteki nie znalazłem.
-- UI: makieta do akceptacji `out/ui-propozycja.png` (podpisane zakładki, materiał/tamborek/rozmiar w pasku, „Zaawansowane” zwinięte).
+- UI przebudowane według makiety (22.12): podpisane zakładki, materiał / tamborek / rozmiar haftu zawsze w nagłówku widoku (`SetupChips.svelte`; w pasku narzędzia nie mieściły się przy Tekście), trudne pola pod „Zaawansowane” (stan pamiętany w `ui.advanced`, napis „własne wartości”, gdy obiekt ma coś zmienione). „Szerokość oryginału” tylko dla projektu z obrazem. Test `layout.mjs`; inne testy startują z rozwiniętym „Zaawansowane”.
+- „Wyślij do maszyny (Wi-Fi)”: PES do `Dokumenty/Nuitori` i start Design Database Transfer (`EmbDBT.exe`), jeśli jest zainstalowany; program Brothera nie ma opisanego sposobu przyjęcia pliku, folder wybiera się w nim ręcznie.
+- Kolory Polyneon (paleta z Ink/Stitch) kontra karta Madeiry ze Smartboxa 8047: 12 z 18 zgodne, 6 wyraźnie innych: 1678, 1971, 1670, 1801, 1938, 1866 (`out/kolory-do-sprawdzenia.png`). Czekamy na porównanie ze szpulkami, potem poprawić w palecie.
 - UI: podpisane zakładki, materiał i tamborek zawsze widoczne, „Szerokość 90 mm” przy wzorze 49 mm (mylące), jedna jednostka gęstości (0,40 jak w innych programach?).
 - Kunai: w PES zapisana nazwa źródła „.EMB” = Wilcom (EmbroideryStudio albo Hatch); MED i SM to pomniejszony LG (te same odcinki), dlatego SM jest za gęsty.
 

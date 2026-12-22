@@ -28,7 +28,7 @@ export async function launch(file) {
   const cfg = join(env, "roaming", "nuitori", "config.json");
   mkdirSync(dirname(cfg), { recursive: true });
   const c = existsSync(cfg) ? JSON.parse(readFileSync(cfg, "utf8")) : {};
-  c.ui = { ...(c.ui ?? {}), setupDone: !process.env.NUI_SETUP, supported: true };
+  c.ui = { ...(c.ui ?? {}), setupDone: !process.env.NUI_SETUP, supported: true, advanced: !process.env.NUI_SIMPLE };
   writeFileSync(cfg, JSON.stringify(c));
   const ink = join(process.env.APPDATA, "inkscape");
   if (existsSync(ink) && !existsSync(join(env, "roaming", "inkscape"))) symlinkSync(ink, join(env, "roaming", "inkscape"), "junction");

@@ -61,6 +61,7 @@ export interface Source { name: string; is_svg: boolean; image: string; bg_rgb: 
 export interface UiSettings {
   zoomToMouse: boolean; invertWheel: boolean; lmbPan: boolean; editAfterDraw: boolean; liveLight?: boolean;
   palette: "owned" | "all"; currency?: string; keymap: Record<string, string[]>; keymapVer?: number;
+  advanced?: boolean; // rozwinięte „Zaawansowane” w panelach
   launches?: number; supported?: boolean; // okno wsparcia
   machine?: string; hoop?: number; setupDone?: boolean; keyPreset?: string; // kreator startowy: maszyna (format eksportu), domyślny tamborek
 }

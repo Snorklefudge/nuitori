@@ -160,6 +160,7 @@ fn main() {
             api::set_settings,
             api::save,
             api::startup_file,
+            api::can_send,
             api::open_link,
         ])
         .run(tauri::generate_context!())

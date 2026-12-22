@@ -392,22 +392,32 @@
   min-height: 0;
 }
 :root .tabs {
-  width: 34px;
+  width: 66px;
   flex: none;
   background: var(--header);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 3px;
+  padding: 6px 4px;
 }
 :root .tab {
-  width: 28px;
-  height: 28px;
+  width: 58px;
+  height: 44px;
   padding: 0;
+  flex-direction: column;
+  gap: 3px;
   justify-content: center;
   background: transparent;
   border-color: transparent;
   color: var(--text-dim);
+}
+:root .tab span {
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-dim);
+}
+:root .tab.on span {
+  color: var(--text);
 }
 :root .tab.on {
   background: var(--panel);

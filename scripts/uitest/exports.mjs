@@ -6,10 +6,12 @@ const p = await launch(process.argv[2]);
 const ok = (c, m) => console.log(c ? "ok" : "FAIL", m);
 try {
   await sleep(4000);
-  for (const [label, file] of [["Realistic picture (PNG)", "real.png"], ["Realistic picture, no background (PNG)", "clear.png"], ["Printable 1:1 template (PDF)", "template.pdf"], ["Export PES (machine)", "design.pes"]]) {
+  for (const [label, file] of [["Realistic picture (PNG)", "real.png"], ["Realistic picture, no background (PNG)", "clear.png"], ["Printable 1:1 template (PDF)", "template.pdf"], ["Export PES (machine)", "design.pes"],
+    ["Send to machine (Wi-Fi)", "wifi/lucky-cat.pes"]]) {
     const to = join(OUT, file);
     rmSync(to, { force: true });
-    await p.eval(`window.__nuiSaveTo = ${JSON.stringify(to)}`);
+    // Wi-Fi: podaje się folder; w teście program Brothera się nie otwiera.
+    await p.eval(`window.__nuiSaveTo = ${JSON.stringify(file.startsWith("wifi") ? join(OUT, "wifi") : to)}`);
     await p.clickEl("button", "File");
     await sleep(300);
     await p.clickEl("button", label);

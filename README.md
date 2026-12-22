@@ -45,6 +45,7 @@ appliqué. Per object: underlay, row spacing, pull compensation, stitch length.
 - Live design check: satin too wide or too narrow, fill too narrow, text too small, objects with many very
   short stitches. Each group has a **Select** button; too-narrow satins can become triple stitch in one click.
 - **Fill textures and motifs**: brick, chevron, wave and diamond textures, bent rows, and light motif fills (scales, hearts, stars…).
+- **Send to machine (Wi-Fi)** through Brother Design Database Transfer, when it is installed.
 - **Autosave**: unsaved work is copied every minute and offered back after a crash.
 - **Realistic picture export** (PNG), on the fabric colour or with a transparent background.
 - **1:1 placement template**: a printable PDF with a crosshair, a cutting frame and a 50 mm scale check.

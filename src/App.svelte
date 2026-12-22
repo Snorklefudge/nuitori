@@ -12,6 +12,7 @@
   import { realisticPng } from "./lib/realistic.ts";
   import { booleanOp, closedShape, type BoolOp } from "./lib/boolean.ts";
   import SnapMenu from "./lib/SnapMenu.svelte";
+  import SetupChips from "./lib/SetupChips.svelte";
   import { SNAP_DEFAULT, type SnapCfg } from "./lib/snap.ts";
   import TopBar from "./lib/TopBar.svelte";
   import Tools from "./lib/Tools.svelte";
@@ -381,7 +382,7 @@
       // Obrazek jak w widoku realistycznym (ta sama połowa kompensacji); „png_clear” bez tła, do sklepu i na koszulkę.
       const image = out && kind.startsWith("png") ? realisticPng(out.blocks, kind === "png" ? fabric : null, params.pull_comp / 2) : null;
       const path = await invoke<string | null>("save", { path: (window as any).__nuiSaveTo, image, kind, fabric: rgb, price: out ? money(price) : null, texts });
-      if (path) status = t("Zapisano {0}", path);
+      if (path) status = kind === "wifi" ? t("Zapisano {0}. W Design Database Transfer wybierz ten folder i kliknij Transfer.", path) : t("Zapisano {0}", path);
     } catch (e) {
       status = t("Błąd zapisu: ") + e;
     }
@@ -773,6 +774,7 @@
   }
 
   // ---- autozapis: co minutę kopia niezapisanego projektu, po awarii pytanie o odzyskanie ----
+  let canSend = $state(false); // zainstalowany program Brothera do wysyłania po Wi-Fi
   let recovered: { path: string; name: string; minutes: number }[] = $state([]);
   async function autosave() {
     // Zmiany w toku: ten zapis przepada, następny za minutę.
@@ -1217,6 +1219,7 @@
       if (!s.ui.supported && n >= 3 && (n - 3) % 5 === 0) setTimeout(() => (showSupport = true), 1500);
       const f = await invoke<string | null>("startup_file");
       if (f) open(f);
+      canSend = await invoke("can_send");
       recovered = await invoke("recoveries");
     })();
     const saver = setInterval(autosave, 60_000);
@@ -1308,7 +1311,7 @@
 
 <div class="app">
   <!-- Górny pasek -->
-  <TopBar {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1} {traceRef}
+  <TopBar {canSend} {source} {out} {projectFile} {busy} {noRaster} {open} {saveProject} {save} {doUndo} {bake} {key1} {traceRef}
     convertId={tracing == null ? (refSel.length === 1 ? refSel[0] : (out?.refs?.length === 1 ? out.refs[0].id : null)) : null} fmt={exportFmt} bind:showSetup bind:showFeedback
     bind:showDensity bind:showThreads bind:showCalib bind:showPrefs bind:showSupport {checkUpdate} />
 
@@ -1353,6 +1356,7 @@
             {:else}<div class="msep"></div>{/if}
           {/each}
         </Popup>
+        <SetupChips {out} {fits} machine={settings.ui?.machine ?? "brother"} {applyPreset} bind:preset bind:hoopIdx />
         <div class="grow"></div>
         <SnapMenu bind:cfg={snapCfg} />
         <div class="grow"></div>

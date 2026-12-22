@@ -3,13 +3,13 @@
   import Icon from "./Icon.svelte";
   import Popup from "./Popup.svelte";
   import type { Source, Output } from "./types.ts";
-  let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, convertId = null, traceRef = null, key1, checkUpdate, fmt = "pes",
+  let { source, out, projectFile, busy, noRaster, open, saveProject, save, doUndo, bake, convertId = null, traceRef = null, key1, checkUpdate, fmt = "pes", canSend = false,
     showSetup = $bindable(), showFeedback = $bindable(),
     showDensity = $bindable(), showThreads = $bindable(), showCalib = $bindable(), showPrefs = $bindable(), showSupport = $bindable() }: {
     source: Source | null; out: Output | null; projectFile: string | null; busy: boolean; noRaster: boolean;
     open: (path?: string | null, blank?: boolean, imp?: boolean) => void; saveProject: (saveAs: boolean) => void;
     save: (kind: string) => void; doUndo: (dir: number) => void; bake: () => void; convertId?: number | null; traceRef?: ((id: number) => void) | null; key1: (id: string) => string; checkUpdate: (quiet?: boolean) => void; fmt?: string;
-    showSetup: boolean; showFeedback: boolean;
+    canSend?: boolean; showSetup: boolean; showFeedback: boolean;
     showDensity: boolean; showThreads: boolean; showCalib: boolean; showPrefs: boolean; showSupport: boolean;
   } = $props();
   let fileMenu = $state(false), editMenu = $state(false), helpMenu = $state(false);
@@ -57,6 +57,7 @@
         item(t("Zapisz projekt jako…"), "Ctrl Shift S", () => saveProject(true), !source),
         null,
         item(t("Eksport {0} (maszyna)", fmt.toUpperCase()), "F5", () => save(fmt), !out?.stitches),
+        ...(canSend ? [item(t("Wyślij do maszyny (Wi-Fi)"), "", () => save("wifi"), !out?.stitches)] : []),
         item(t("Eksport do innej maszyny (DST, JEF, EXP)…"), "", () => save("machine"), !out?.stitches),
         item(t("Realistyczny obrazek (PNG)"), "", () => save("png"), !out?.stitches),
         item(t("Realistyczny obrazek bez tła (PNG)"), "", () => save("png_clear"), !out?.stitches),

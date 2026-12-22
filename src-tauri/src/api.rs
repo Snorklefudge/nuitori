@@ -2273,6 +2273,18 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
         std::fs::write(&path, data).map_err(|e| e.to_string())?;
         return Ok(Some(path.display().to_string()));
     }
+    // Stały folder zamiast okna zapisu: program Brothera pokazuje zawartość wybranego folderu, więc wybiera się go raz.
+    if kind == "wifi" {
+        let test = path.is_some();
+        let dir = path.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Documents").join("Nuitori"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join(format!("{stem}.pes"));
+        std::fs::write(&file, stitch_engine::pes::write_pes(&core.design, &stem)).map_err(|e| e.to_string())?;
+        if !test {
+            open_transfer()?;
+        }
+        return Ok(Some(file.display().to_string()));
+    }
     let (name, ext) = match kind.as_str() {
         "pes" => (stem.clone(), "pes"),
         "png" => (format!("{stem}_podglad"), "png"),
@@ -2303,6 +2315,32 @@ pub async fn save(state: tauri::State<'_, AppState>, kind: String, fabric: [u8; 
         }
     }
     Ok(Some(path.display().to_string()))
+}
+
+/// Brother Design Database Transfer (wysyłanie do maszyny po Wi-Fi), jeśli jest zainstalowany.
+fn transfer_exe() -> Option<PathBuf> {
+    ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(|v| std::env::var(v).ok())
+        .map(|d| PathBuf::from(d).join("Brother").join("Design Database Transfer").join("EmbDBT.exe")).find(|p| p.exists())
+}
+
+/// Uruchamia program Brothera, chyba że już działa.
+fn open_transfer() -> Res<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        let list = std::process::Command::new("tasklist").args(["/FI", "IMAGENAME eq EmbDBT.exe", "/NH"]).creation_flags(NO_WINDOW).output();
+        if list.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("EmbDBT")) {
+            return Ok(());
+        }
+    }
+    let exe = transfer_exe().ok_or("Design Database Transfer is not installed")?;
+    std::process::Command::new(&exe).current_dir(exe.parent().unwrap()).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn can_send() -> bool {
+    transfer_exe().is_some()
 }
 
 /// Plik podany przy uruchomieniu (np. „Otwórz za pomocą”).

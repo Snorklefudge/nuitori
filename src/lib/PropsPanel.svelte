@@ -30,6 +30,11 @@
     small_text: { title: t("Napis za mały (< 5 mm)"), hint: t("litery się zaleją"), val: (v) => `${v.toFixed(1)} mm` },
     short_stitches: { title: t("Dużo bardzo krótkich ściegów (< 0,3 mm)"), hint: t("igła trafia prawie w tę samą dziurkę — nić się przeciera i rwie; zwykle za mały kształt na wypełnienie: zmień na satynę albo Auto"), val: (v) => `${v.toFixed(0)} %` },
   };
+  // „Zaawansowane” zapamiętane w ustawieniach: kto raz rozwinie, ma rozwinięte zawsze.
+  const toggleAdvanced = () => ((settings.ui.advanced = !settings.ui.advanced), saveSettings());
+  /// Własne wartości obiektu schowane pod „Zaawansowane” — mają być widoczne także po zwinięciu.
+  const ownValues = $derived(!!obj && (obj.opts.spacing != null || obj.opts.satin_spacing != null || obj.opts.pull_comp != null || obj.opts.start != null
+    || obj.opts.run_len != null || !!obj.opts.bend || obj.opts.underlay !== "auto"));
   const issueGroups = $derived.by(() => {
     const g = new Map<Issue["code"], Issue[]>();
     for (const is of out?.issues ?? []) g.set(is.code, [...(g.get(is.code) ?? []), is]);
@@ -76,19 +81,25 @@
   const SATIN_INFO = t("Odstęp między kolejnymi ściegami satyny: mniej = gęściej i sztywniej. Wilcom, Hatch i Ink/Stitch liczą co drugi ścieg: ich 0,40 mm to tutaj 0,20 mm.");
   const tabs = [
     // Kolory jak ikony zakładek Properties w Blenderze (scena, świat, materiał, obiekt, wyjście).
-    { id: "wzor", icon: "hoop", title: t("Rozmiar i tamborek"), color: "#c6c6c6" },
-    { id: "obraz", icon: "palette", title: t("Kolory i tło"), color: "#e06666" },
-    { id: "material", icon: "shirt", title: t("Materiał i ściegi"), color: "#e0719d" },
-    { id: "obiekt", icon: "object", title: t("Obiekt"), color: "#f0a14a" },
-    { id: "opt", icon: "check", title: t("Kontrola i optymalizacja"), color: "#7bc96f" },
-    { id: "wynik", icon: "chart", title: t("Wynik i cena"), color: "#6ea6e6" },
+    { id: "wzor", name: t("Rozmiar"), icon: "hoop", title: t("Rozmiar i tamborek"), color: "#c6c6c6" },
+    { id: "obraz", name: t("Obraz"), icon: "palette", title: t("Kolory i tło"), color: "#e06666" },
+    { id: "material", name: t("Materiał"), icon: "shirt", title: t("Materiał i ściegi"), color: "#e0719d" },
+    { id: "obiekt", name: t("Obiekt"), icon: "object", title: t("Obiekt"), color: "#f0a14a" },
+    { id: "opt", name: t("Kontrola"), icon: "check", title: t("Kontrola i optymalizacja"), color: "#7bc96f" },
+    { id: "wynik", name: t("Wynik"), icon: "chart", title: t("Wynik i cena"), color: "#6ea6e6" },
   ];
 </script>
 
 <section class="area props">
+  {#snippet advanced(what: string, own: boolean)}
+    <button class="adv flat" onclick={toggleAdvanced}>
+      <span class="tri" class:open={settings.ui?.advanced}><Icon name="chevron" size={12} /></span>{t("Zaawansowane")}
+      <span class="what" class:own>{own ? t("własne wartości") : what}</span>
+    </button>
+  {/snippet}
   <div class="tabs">
     {#each tabs as tabItem}
-      <button class="tab" class:on={tab === tabItem.id} title={tabItem.title} style="color:{tabItem.color}" onclick={() => (tab = tabItem.id)}><Icon name={tabItem.icon} size={16} /></button>
+      <button class="tab" class:on={tab === tabItem.id} title={tabItem.title} style="color:{tabItem.color}" onclick={() => (tab = tabItem.id)}><Icon name={tabItem.icon} size={16} /><span>{tabItem.name}</span></button>
     {/each}
   </div>
   <div class="pcontent">
@@ -98,9 +109,16 @@
         <Dropdown bind:value={hoopIdx} options={HOOPS.map((h, i) => ({ value: i, label: h.name, m: h.m })).filter((h) => h.m === (settings.ui?.machine ?? "brother") || h.value === hoopIdx)} />
       </Panel>
       <Panel title={t("Rozmiar wzoru")}>
-        <NumField label={t("Szerokość")} bind:value={params.width_mm} min={10} max={Math.max(hoop.w, hoop.h)} step={1} unit=" mm" />
+        {#if out?.stitches}
+          <div class="kv"><span class="dim">{t("Haft po uszyciu")}</span><b>{out.width_mm.toFixed(0)} × {out.height_mm.toFixed(0)} mm</b></div>
+        {/if}
+        {#if source && !source.blank}
+        <NumField label={t("Szerokość oryginału")} bind:value={params.width_mm} min={10} max={Math.max(hoop.w, hoop.h)} step={1} unit=" mm" />
         <div class="kv"><span class="dim">{t("Wysokość")}</span><span>{heightMm.toFixed(0)} mm</span></div>
-        <button onclick={fitHoop} disabled={!source}><Icon name="fit" size={13} /> {t("Dopasuj do tamborka")}</button>
+        <button onclick={fitHoop}><Icon name="fit" size={13} /> {t("Dopasuj do tamborka")}</button>
+        {:else if out?.stitches}
+          <div class="dim small">{t("Zmiana rozmiaru: zaznacz wszystko (A), potem S i przeciągnij.")}</div>
+        {/if}
         {#if source && !fits}<div class="warn">{t("Wzór nie mieści się w tamborku")}</div>{/if}
       </Panel>
     {:else if tab === "obraz"}
@@ -143,16 +161,18 @@
       <Panel title={t("Materiał")}>
         <Dropdown bind:value={preset} options={PRESETS.map((p, i) => ({ value: i, label: p.name }))} onchange={applyPreset} />
         {#if PRESETS[preset]?.stabilizer}<div class="dim small">{t("Flizelina")}: {PRESETS[preset].stabilizer}</div>{/if}
+        {#if PRESETS[preset] && params.spacing > PRESETS[preset].spacing * 1.35}
+          <div class="warn">{t("Rzadko — materiał będzie prześwitywał. Standard dla tego materiału: {0} mm.", PRESETS[preset].spacing.toFixed(2))}
+            <button class="flat" onclick={() => applyPreset(preset)}>{t("Ustaw standard")}</button></div>
+        {/if}
       </Panel>
+      {@render advanced(t("gęstość, podkład…"), false)}
+      {#if settings.ui?.advanced}
       <Panel title={t("Ściegi")}>
         <div class="row-inline fullrow">
           <NumField label={t("Odstęp rzędów")} bind:value={params.spacing} min={0.12} max={1} step={0.01} decimals={2} unit=" mm" />
           <span class="info" title={t("Odstęp między sąsiednimi rzędami. Wilcom, Hatch i Bernina podają wartość dwa razy większą (co drugi rząd): ich 0,40 mm to tutaj 0,20 mm.")}>ⓘ</span>
         </div>
-        {#if PRESETS[preset] && params.spacing > PRESETS[preset].spacing * 1.35}
-          <div class="warn">{t("Rzadko — materiał będzie prześwitywał. Standard dla tego materiału: {0} mm.", PRESETS[preset].spacing.toFixed(2))}
-            <button class="flat" onclick={() => applyPreset(preset)}>{t("Ustaw standard")}</button></div>
-        {/if}
         <div class="row-inline fullrow">
           <NumField label={t("Odstęp satyny")} bind:value={params.satin_spacing} min={0.12} max={0.5} step={0.01} decimals={2} unit=" mm" />
           <span class="info" title={SATIN_INFO}>ⓘ</span>
@@ -167,6 +187,7 @@
           <Dropdown value={params.underlay ? params.underlay_level ?? "auto" : "none"} options={UNDERLAYS}
             onchange={(v: Underlay) => { params.underlay = v !== "none"; params.underlay_level = v; }} /></div>
       </Panel>
+      {/if}
     {:else if tab === "obiekt"}
       {#if obj}
         {@const help = obj.vector?.text?.font.startsWith("✿ ") ? t("Czcionka haftu: gotowe satyny liter, generowane od nowa po każdej zmianie.")
@@ -223,14 +244,6 @@
             <NumField label={obj.kind === "gradient" ? t("Kierunek") : t("Kąt")} value={obj.angle} min={0} max={180} unit="°" onchange={(v) => edit({ angle: v })} />
           {:else if obj.kind === "satin"}
             <NumField label={t("Szerokość")} value={obj.width!} min={0.8} max={8} step={0.1} decimals={1} unit=" mm" onchange={(v) => edit({ width: v })} />
-            {#if obj.vector?.closed && !obj.vector.rail}
-              <div class="row-inline fullrow">
-                <NumField label={obj.opts.start == null ? t("Początek pętli (auto)") : t("Początek pętli")} value={Math.round((obj.opts.start ?? 0) * 100)} min={0} max={100} step={1} unit=" %"
-                  onchange={(v) => edit({ start: v / 100 })} />
-                {#if obj.opts.start != null}<button class="flat" title={t("Automatycznie")} onclick={() => edit({ start: -1 })}>↺</button>{/if}
-                <span class="info" title={t("Gdzie zaczyna i kończy się satyna dookoła kształtu (zielony znacznik w widoku). Auto omija narożniki.")}>ⓘ</span>
-              </div>
-            {/if}
           {/if}
           {#if obj.kind === "motif"}
             <div class="field"><span class="dim">{t("Wzorek")}</span>
@@ -240,6 +253,23 @@
           {#if obj.width == null && (obj.kind === "tatami" || obj.kind === "gradient")}
             <div class="field" title={t("Układ wkłuć na powierzchni. Krycie bez zmian; romby mają ok. 20% więcej ściegów.")}><span class="dim">{t("Faktura")}</span>
               <Dropdown value={obj.opts.pattern ?? "plain"} options={PATTERNS} onchange={(v: string) => edit({ pattern: v })} /></div>
+          {/if}
+          {#if obj.kind === "running" && obj.width != null}
+            <div class="field"><span class="dim">{t("Grubość")}</span>
+              <Dropdown value={obj.opts.repeats ?? 1} options={RUN_REPEATS} onchange={(v: number) => edit({ repeats: v })} /></div>
+          {/if}
+          {#if obj.kind !== "stitches" && obj.kind !== "applique" && obj.kind !== "cross" && obj.kind !== "motif" && !(obj.kind === "running" && obj.width == null)}
+            {@render advanced(obj.kind === "running" ? t("długość ściegu") : t("podkład, gęstość…"), ownValues)}
+            {#if settings.ui?.advanced}
+          {#if obj.kind === "satin" && obj.width != null}
+            {#if obj.vector?.closed && !obj.vector.rail}
+              <div class="row-inline fullrow">
+                <NumField label={obj.opts.start == null ? t("Początek pętli (auto)") : t("Początek pętli")} value={Math.round((obj.opts.start ?? 0) * 100)} min={0} max={100} step={1} unit=" %"
+                  onchange={(v) => edit({ start: v / 100 })} />
+                {#if obj.opts.start != null}<button class="flat" title={t("Automatycznie")} onclick={() => edit({ start: -1 })}>↺</button>{/if}
+                <span class="info" title={t("Gdzie zaczyna i kończy się satyna dookoła kształtu (zielony znacznik w widoku). Auto omija narożniki.")}>ⓘ</span>
+              </div>
+            {/if}
           {/if}
           {#if obj.width == null && (obj.kind === "tatami" || obj.kind === "gradient" || obj.kind === "fur")}
             <div class="row-inline fullrow" title={t("Rzędy idą łukiem zamiast prosto. Mocniejszy łuk = krótsze ściegi, więc jest ich więcej.")}>
@@ -251,8 +281,6 @@
             {/if}
           {/if}
           {#if obj.kind === "running" && obj.width != null}
-            <div class="field"><span class="dim">{t("Grubość")}</span>
-              <Dropdown value={obj.opts.repeats ?? 1} options={RUN_REPEATS} onchange={(v: number) => edit({ repeats: v })} /></div>
             <div class="row-inline fullrow">
               <NumField label={t("Długość ściegu")} value={obj.opts.run_len ?? 2.5} min={0.8} max={6} step={0.1} decimals={1} unit=" mm" onchange={(v) => edit({ run_len: v })} />
               {#if obj.opts.run_len != null}<button class="flat" title={t("Domyślnie (2,5 mm)")} onclick={() => edit({ run_len: 0 })}>↺</button>{/if}
@@ -279,6 +307,8 @@
               <NumField label={t("Kompensacja")} value={obj.opts.pull_comp ?? params.pull_comp} min={0} max={0.8} step={0.05} decimals={2} unit=" mm" onchange={(v) => edit({ pull_comp: v })} />
               {#if obj.opts.pull_comp != null}<button class="flat" title={t("Jak w materiale")} onclick={() => edit({ pull_comp: -1 })}>↺</button>{/if}
             </div>
+          {/if}
+            {/if}
           {/if}
         </Panel>
       {:else if refsSelected.length}
@@ -392,6 +422,19 @@
     cursor: help;
     padding: 0 2px;
   }
+  .adv {
+    width: 100%;
+    margin-top: 4px;
+    padding: 0 2px;
+    border-top: 1px solid var(--line-2);
+    border-radius: 0;
+    height: 26px;
+    gap: 6px;
+  }
+  .adv .tri { display: flex; transition: transform 0.1s; }
+  .adv .tri.open { transform: rotate(90deg); }
+  .adv .what { margin-left: auto; font-size: 11.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }
+  .adv .what.own { color: #f0a14a; }
   .hbtn {
     width: 22px;
     height: 20px;
