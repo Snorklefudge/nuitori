@@ -10,8 +10,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const OUT = join(tmpdir(), "nuitori-uitest");
 mkdirSync(OUT, { recursive: true });
 
-const PORT = 9333;
-export const EXE = process.env.NUI_EXE ?? "E:\\AI\\haft\\src-tauri\\target-alt\\release\\nuitori.exe";
+const PORT = +(process.env.NUI_PORT ?? 9333); // inny port + inny TEMP = testy równolegle
+export const EXE = process.env.NUI_EXE ?? "E:\\AI\\haft\\src-tauri\\target\\release\\nuitori.exe";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export { sleep };
 

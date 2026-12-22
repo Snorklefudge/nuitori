@@ -1432,18 +1432,20 @@ pub async fn set_vector(state: tauri::State<'_, AppState>, params: Params, index
     let mut vector = vector;
     let text = o.vector.as_ref().and_then(|v| v.text.clone());
     if vector.text.is_none() {
-        vector.text = text;
+        vector.text = text.clone();
     }
     // Napis czcionką haftu: skalowanie ramki = skala obiektu (w osiach napisu), obrót = kąt napisu.
     if o.lettering() {
         let old_scale = o.vector.as_ref().and_then(|v| v.scale).unwrap_or([1.0, 1.0]);
+        let old_angle = text.as_ref().map_or(0.0, |t| t.angle);
         if let (Some((w0, h0, a0)), Some((w1, h1, a1))) = (o.vector.as_ref().and_then(objects::frame_metrics), objects::frame_metrics(&vector)) {
             let k = |n: f32, d: f32| if d > 0.01 && n > 0.01 { n / d } else { 1.0 };
             let r4 = |x: f32| (x * 10_000.0).round() / 10_000.0;
             let s = [r4(old_scale[0] * k(w1, w0)), r4(old_scale[1] * k(h1, h0))];
             vector.scale = Some(s).filter(|s| (s[0] - 1.0).abs() > 1e-4 || (s[1] - 1.0).abs() > 1e-4);
             if let Some(spec) = vector.text.as_mut() {
-                spec.angle = (spec.angle + a1 - a0).rem_euclid(360.0);
+                // Kąt zapisany w obiekcie, nie z interfejsu: pole wysyła tę samą zmianę kilka razy (przeciąganie, zatwierdzenie) ze starym kątem.
+                spec.angle = (old_angle + a1 - a0).rem_euclid(360.0);
             }
         }
     }

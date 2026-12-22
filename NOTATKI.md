@@ -181,6 +181,8 @@ Forma: przycisk w panelu kontroli projektu (checks.rs już ma część ostrzeże
 - Inne błędy: uszkodzony plik kasował otwarty projekt; F5 tuż po zmianie eksportował stary wzór; nazwa eksportu z obrazu zamiast z projektu; licznik ST w DST bez skoków obcięcia; ostrzeżenie o tamborku liczyło obraz, nie haft.
 - Przeciąganie pól liczbowych: odpowiedź backendu na wartość pośrednią nadpisywała nowszą i taka się zapisywała. Zmiany czekające w kolejce (`now` w `enqueue`) wracają teraz po każdej odpowiedzi.
 - Testy okna: znany stary błąd w `outliner` (layer above Original) i `rotscale` (liczba wywołań przy przeciąganiu) — tak samo w 0.6.0, do przejrzenia. Selektor przycisku brył poprawiony.
+- 0.6.1: obrót napisu czcionką haftu z panelu N ginął (pole wysyła zmianę 2×, `set_vector` brał kąt z interfejsu zamiast z obiektu) — poprawione. Testy `polish` / `rotscale` „no backend calls” zakładają tryb lekki, `photo` szuka usuniętego przycisku „Original” — do aktualizacji, tak samo w 0.6.0. Testy można puszczać równolegle: osobne `NUI_PORT` i `TEMP`.
+- Plik maszyny otwarty i wyeksportowany ponownie: wszystkie wkłucia oryginału zostają, dochodzi ok. 1 % ściegów zabezpieczających przy obcięciach (Kunai LG 28 484 → 28 758).
 
 ### Stan na koniec sesji 22.12 i od czego zacząć
 - Wszystko powyżej jest **niezacommitowane** na `nuitori-editor`; build testowy gotowy (`src-tauri/target/release/nuitori.exe`). Czeka decyzja: commit + wydanie 0.6.1 (0.6.0 ma presety o połowę za rzadkie).
@@ -203,6 +205,12 @@ Cienka czarna koszulka, cutaway 80 g + cieńsza tearaway pod spodem, nici zielon
 - **Mały próbnik (probnik-mini) uszyty 22.12**, obok starego, obrócony o 90°, obrys złotą nicią: zieleń nie wychodzi za obrys z żadnej strony i nie ma szpar (poza drobną kropką zielonej nici przy lewym dolnym rogu kwadratu 1, zapewne rygiel końcowy). Obrysy 15,0 × 15,0 mm (w pliku 15,2). Satyna 4 mm wyszła ok. 4,1 mm, ale szyta wzdłuż dzianiny, a nie w poprzek jak poprzednio, więc porównanie z 3 mm niepełne. Supły od spodu (zdjęcie): najgorsze zgrubienie przy starym obrysie ok. 3 × 2 mm, przy nowym kwadracie 2 ok. 1 × 1,5 mm; przy kwadracie 1 tylko postrzępiony koniec złotej nici w miejscu, gdzie zaczyna się ten kolor.
 - Linijka na małym próbniku: satyna minimalnie ponad 4 mm, obrysy 1 mm (narysowane 0,8, szyte 1,22). Użytkownik: supły OK; spod satyny i kwadratu z rzędami wzdłuż dzianiny minimalnie widać czarny materiał. Zostaje 0,20 (standard, Kunai tak samo); na ciemny materiał z jasną nicią 0,18. Gęstość satyny jest stała (`SATIN_SPACING` 0,2), nie ma jej w panelu.
 - Wzorzec komercyjny: kupiony „Naruto Kunai” (Bernina, `Desktop/Haft/Naruto kunai`, tylko do testów). We wszystkich 3 rozmiarach tatami 0,20 mm między sąsiednimi rzędami, satyna co drugi ścieg 0,40 mm, ścieg tatami do 4 mm — dokładnie nasze ustawienia. LG 84 × 198 mm, 28 448 ściegów, 4,2/mm²; MED 6,3/mm²; SM 11/mm² (za gęsty na dzianinę).
+
+### Plan po commicie 3484a19 (do ustalenia z użytkownikiem, 22.12)
+- Gęstość satyny jako parametr (materiał + obiekt): na pewno. Zmierzone kupione pliki: Kunai i Oni 0,38–0,40 mm co drugi ścieg niezależnie od szerokości 1–7 mm, Samurai 0,30–0,32; u nas stałe 0,40. Wilcom: tryb auto (tabela długość → odstęp, regulacja w %) albo stały odstęp w mm.
+- Automatyczne łączenie konturów (branching w Wilcomie, auto-route w Ink/Stitch): Kunai LG ma 35 obcięć na 28 tys. ściegów i całą czerń jednym ciągiem, doom ok. 170 na 24 tys.
+- UI: podpisane zakładki, materiał i tamborek zawsze widoczne, „Szerokość 90 mm” przy wzorze 49 mm (mylące), jedna jednostka gęstości (0,40 jak w innych programach?).
+- Kunai: w PES zapisana nazwa źródła „.EMB” = Wilcom (EmbroideryStudio albo Hatch); MED i SM to pomniejszony LG (te same odcinki), dlatego SM jest za gęsty.
 
 ### Pomysły na funkcje (kolejność = polecana)
 1. Autozapis i odzyskiwanie po awarii (dziś nie ma żadnego).
